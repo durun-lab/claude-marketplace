@@ -49,6 +49,7 @@ import { recordRateLimits } from './rateLimits.ts';
 import { searchSessions, warmSearch } from './search.ts';
 import { linkParent } from './handover.ts';
 import { badgeUrls, buildSnapshot, timelineRows, conversationOf, moveToTheme, onLogWarmed, renameTheme, warmLogs } from './snapshot.ts';
+import { updateTask } from './agentTasks.ts';
 import { DATA_DIR, newId, onChange, save, state, touch } from './store.ts';
 import { type Conversation, explainTerm, peekReplies, sessionGlossary, suggestTitle, summarize, summaryText, termKey } from './suggest.ts';
 import { hasJev } from './jev.ts';
@@ -864,6 +865,14 @@ const setRelated = (id: string, body: unknown): void => {
   touch();
 };
 
+/** 人間がタスクの状態を手で変える。エージェントの update_tasks と同じく、下の手順が残るタスクは完了にしない。 */
+const setTaskStatus = (id: string, body: unknown): void => {
+  const meta = sessionMeta(id);
+  const result = updateTask(meta, field<string>(body, 'task', 'string'), state.sessions, { status: field<string>(body, 'status', 'string') });
+  if (result.isError) throw new HttpError(400, result.text);
+  touch();
+};
+
 const setTheme = (id: string, body: unknown): void => {
   moveToTheme(Object.values(state.sessions), sessionMeta(id).id, field<string>(body, 'theme', 'string').trim() || undefined);
   touch();
@@ -1388,6 +1397,7 @@ const POST_ROUTES: Route[] = [
   [/^\/api\/sessions\/([^/]+)\/theme$/, ([, id = ''], b) => setTheme(id, b)],
   [/^\/api\/sessions\/([^/]+)\/parent$/, ([, id = ''], b) => setParent(id, b)],
   [/^\/api\/sessions\/([^/]+)\/related$/, ([, id = ''], b) => setRelated(id, b)],
+  [/^\/api\/sessions\/([^/]+)\/tasks\/status$/, ([, id = ''], b) => setTaskStatus(id, b)],
   [/^\/api\/themes\/rename$/, (_, b) => setThemeName(b)],
   [/^\/api\/themes\/order$/, (_, b) => orderThemes(b)],
   [/^\/api\/dashboards$/, (_, b) => saveDashboard(b)],
