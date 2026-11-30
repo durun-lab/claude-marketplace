@@ -28,6 +28,7 @@ import { useTypewriter } from './typewriter.ts';
 import { type MenuItem, XpContextMenu } from './XpMenu.tsx';
 
 const TASK_LABEL: Record<AgentTask['status'], string> = { pending: '未着手', in_progress: '作業中', completed: '完了' };
+const TASK_MENU_ID = 'task-status-menu';
 
 /**
  * 親のタスクの下に手順のタスクを、親が無ければ待つタスクの下に待っているタスクを並べる木。待つタスクが複数あれば、最初のものの下に置く。
@@ -103,7 +104,7 @@ const TaskRow = ({ t, s, children, folds, seen = new Set() }: { t: AgentTask; s:
   };
   const tip = light ? t.description : undefined;
   return (
-    <li class={`task task-${t.status}`}>
+    <li class={`task task-${t.status}`} data-task={t.id} data-status={t.status}>
       <div class={`task-head${below.length ? ' is-foldable' : ''}`}>
         {below.length > 0 ? (
           <button
@@ -176,13 +177,28 @@ export const TaskList = ({ s, sessions }: { s: Session; sessions: Session[] }) =
   const { roots, children } = taskTree(tasks);
   const delegated = tasks.find((t) => t.delegatedFrom);
   const folds = useTaskFolds(s.id);
+  const [menu, setMenu] = useState<LinkMenu>();
+  // 右クリックしたタスクの状態を、人間が手で変える。下の手順が残るタスクは、エージェントと同じく完了にできない。
+  const onContextMenu = (e: MouseEvent) => {
+    const row = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-task]') : null;
+    const id = row?.dataset.task;
+    if (!id) return;
+    e.preventDefault();
+    const items: MenuItem[] = (Object.keys(TASK_LABEL) as AgentTask['status'][]).map((status) => ({
+      label: TASK_LABEL[status],
+      checked: row.dataset.status === status,
+      onClick: () => void attempt('タスクの状態の変更', () => api.taskStatus(s.id, id, status)),
+    }));
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
   return (
     <WidgetPanel title="タスク" count={tasks.length}>
       {tasks.length === 0 ? <Empty>エージェントが登録したタスクはありません。</Empty> : (
         <>
           {delegated && <ParentTask task={delegated} sessions={sessions} />}
           <p class="help">{done} / {tasks.length} 完了</p>
-          <ul class="tasks"><Siblings tasks={roots} s={s} children={children} folds={folds} /></ul>
+          <ul class="tasks" onContextMenu={onContextMenu}><Siblings tasks={roots} s={s} children={children} folds={folds} /></ul>
+          {menu && <XpContextMenu id={TASK_MENU_ID} x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(undefined)} />}
         </>
       )}
     </WidgetPanel>
