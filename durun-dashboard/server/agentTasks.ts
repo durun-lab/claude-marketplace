@@ -142,6 +142,8 @@ export const delegateTask = (parent: Owner & { id: string }, taskId: string, chi
   Object.assign(child, { agentTasks: [root, ...tasks], agentTaskSeq: Number(id), rootTask: id });
   Object.assign(task, { delegatedTo: child.id, updatedAt: now });
   if (task.status === 'pending') Object.assign(task, { status: 'in_progress', startedAt: now });
+  // 親がこのタスクの下に置いていた手順も、子セッションに移す。
+  moveStepsTo(parent, task, child);
   return { text: '任せました。', changed: true };
 };
 
@@ -152,6 +154,49 @@ const follow = (sessions: Sessions, id: string): (Owner & { id: string }) | unde
   let m = sessions[id];
   for (const seen = new Set<string>(); m?.movedTo && sessions[m.movedTo] && !seen.has(m.id); m = sessions[m.movedTo]) seen.add(m.id);
   return m;
+};
+
+/**
+ * 任せたタスク task の下にある owner の手順を、子セッション child の手順へ移す。任せたタスクの下の手順は子セッションが持ち、親子のどちらの画面にも同じものを並べるため。
+ * 移した手順の id は子セッションで振り直し、owner に残るタスクが移した手順を待っていたら、待つのをやめる。移した手順をさらに孫セッションに任せていたら、孫のルートの指す先も直す。
+ */
+const moveStepsTo = (owner: Owner, task: AgentTask, child: Owner & { id: string }, sessions?: Sessions): boolean => {
+  const own = owner.agentTasks ?? [];
+  const moved: AgentTask[] = [];
+  const collect = (id: string): void => {
+    for (const t of own) {
+      if (t.parent !== id || moved.includes(t)) continue;
+      moved.push(t);
+      collect(t.id);
+    }
+  };
+  collect(task.id);
+  if (!moved.length) return false;
+  let seq = Math.max(child.agentTaskSeq ?? 0, ...(child.agentTasks ?? []).map((t) => Number(t.id) || 0));
+  const ids = new Map(moved.map((t) => [t.id, String(++seq)]));
+  const copied = moved.map((t): AgentTask => {
+    const blockedBy = t.blockedBy?.flatMap((b) => ids.get(b) ?? []);
+    return { ...t, id: ids.get(t.id) ?? t.id, parent: t.parent === task.id ? child.rootTask : ids.get(t.parent ?? ''), blockedBy: blockedBy?.length ? blockedBy : undefined };
+  });
+  for (const t of copied) {
+    const grand = t.delegatedTo && sessions ? follow(sessions, t.delegatedTo) : undefined;
+    const root = grand?.agentTasks?.find((x) => x.id === grand.rootTask);
+    if (root?.delegatedFrom) root.delegatedFrom = { session: child.id, task: t.id };
+  }
+  const gone = new Set(moved.map((t) => t.id));
+  owner.agentTasks = own.filter((t) => !gone.has(t.id)).map((t) => (t.blockedBy?.some((b) => gone.has(b)) ? { ...t, blockedBy: t.blockedBy.filter((b) => !gone.has(b)) } : t));
+  Object.assign(child, { agentTasks: [...(child.agentTasks ?? []), ...copied], agentTaskSeq: seq });
+  return true;
+};
+
+/** owner が子セッションに任せたタスクの下に、owner の手順が残っていたら、子セッションへ移す。移したら true を返す。 */
+export const moveDelegatedSteps = (owner: Owner, sessions: Sessions): boolean => {
+  let changed = false;
+  for (const t of owner.agentTasks ?? []) {
+    const child = t.delegatedTo && owner.agentTasks?.includes(t) ? follow(sessions, t.delegatedTo) : undefined;
+    if (child) changed = moveStepsTo(owner, t, child, sessions) || changed;
+  }
+  return changed;
 };
 
 /** 子セッションが任されたタスクの実体。親セッションのタスクで、子セッションのルートのタスクは、これを写して見せる。 */
@@ -188,7 +233,12 @@ export const updateTask = (owner: Owner, id: string | undefined, sessions: Sessi
   const target = source ?? { owner, task: owner.agentTasks?.find((t) => t.id === id) };
   const left = change.status === 'completed' && target.task ? unfinishedSteps(target.owner, target.task, sessions) : [];
   if (left.length) return { text: `更新しませんでした。下の手順 ${left.map((t) => `${t.id} ${t.subject}`).join('、')} が終わっていません。先に完了にするか、要らなければ消してください。`, isError: true };
-  if (!source) return changeTask(owner, id, change, now);
+  if (!source) {
+    const result = changeTask(owner, id, change, now);
+    // 親を子セッションに任せたタスクに付け替えたら、その手順は子セッションへ移す。
+    if (!result.isError && change.parent) moveDelegatedSteps(owner, sessions);
+    return result;
+  }
   const { status, subject, description, ...rest } = change;
   const result = changeTask(source.owner, source.task.id, { status, subject, description }, now);
   return result.isError ? result : changeTask(owner, id, rest, now);

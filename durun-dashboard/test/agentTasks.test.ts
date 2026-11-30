@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addTasks, addTasksUnder, changeTask, delegateTask, listTasks, queryTasks, updateTask, viewTasks, withLiveRoot } from '../server/agentTasks.ts';
+import { addTasks, addTasksUnder, changeTask, delegateTask, moveDelegatedSteps, listTasks, queryTasks, updateTask, viewTasks, withLiveRoot } from '../server/agentTasks.ts';
 import type { AgentTask } from '../shared/types.ts';
 
 test('タスクは通し番号で登録し、状態と内容を変えて消せ、一覧は既定で完了していないものだけを返す', () => {
@@ -165,4 +165,24 @@ test('親セッションは、子セッションに任せたタスクの下に�
   assert.equal(child.agentTasks?.at(-1)?.parent, '2');
   assert.equal(addTasksUnder(parent, [{ subject: '混ぜる', parent: '1' }, '外のタスク'], sessions).isError, true);
   assert.equal(addTasksUnder(parent, ['自分のタスク'], sessions).text, '登録しました。\n- 3 [未着手] 自分のタスク');
+});
+
+test('子セッションに任せたタスクの下に親が置いた手順は、子セッションの手順へ移し、親子のどちらの画面にも同じものを並べる', () => {
+  const parent: { id: string; agentTasks?: AgentTask[]; agentTaskSeq?: number } = { id: 'p' };
+  const child: { id: string; agentTasks?: AgentTask[]; agentTaskSeq?: number; rootTask?: string } = { id: 'c' };
+  addTasks(parent, ['移行する', '別の作業']);
+  delegateTask(parent, '1', child);
+  addTasks(child, ['子の手順']);
+  // 親から子の下へ登録できる前に、親のタスクとして置かれた手順。
+  parent.agentTasks?.push({ id: '3', subject: '親が置いた手順', status: 'pending', parent: '1' }, { id: '4', subject: 'その下', status: 'pending', parent: '3', blockedBy: ['3'] });
+  parent.agentTasks?.find((t) => t.id === '2')?.blockedBy?.push('3');
+  const sessions = { p: parent, c: child };
+  assert.equal(moveDelegatedSteps(parent, sessions), true);
+  assert.deepEqual(parent.agentTasks?.map((t) => t.id), ['1', '2']);
+  assert.deepEqual(child.agentTasks?.map((t) => [t.id, t.parent, t.blockedBy]), [['1', undefined, undefined], ['2', '1', undefined], ['3', '1', undefined], ['4', '3', ['3']]]);
+  assert.deepEqual(viewTasks(parent, sessions).map((t) => t.id), ['1', '1/2', '1/3', '1/4', '2']);
+  assert.equal(moveDelegatedSteps(parent, sessions), false);
+  // 親が自分のタスクの親を、任せたタスクに付け替えても移す。
+  updateTask(parent, '2', sessions, { parent: '1' });
+  assert.deepEqual([parent.agentTasks?.map((t) => t.id), child.agentTasks?.at(-1)?.subject], [['1'], '別の作業']);
 });

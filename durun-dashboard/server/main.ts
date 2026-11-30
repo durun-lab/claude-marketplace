@@ -49,7 +49,7 @@ import { recordRateLimits } from './rateLimits.ts';
 import { searchSessions, warmSearch } from './search.ts';
 import { linkParent } from './handover.ts';
 import { badgeUrls, buildSnapshot, timelineRows, conversationOf, moveToTheme, onLogWarmed, renameTheme, warmLogs } from './snapshot.ts';
-import { updateTask } from './agentTasks.ts';
+import { moveDelegatedSteps, updateTask } from './agentTasks.ts';
 import { DATA_DIR, newId, onChange, save, state, touch } from './store.ts';
 import { type Conversation, explainTerm, peekReplies, sessionGlossary, suggestTitle, summarize, summaryText, termKey } from './suggest.ts';
 import { hasJev } from './jev.ts';
@@ -1761,6 +1761,8 @@ watch(path.join(ROOT, 'public'), false, scheduleBroadcast);
 // 起動したときにも読む。次に書かれるまで待つと、前から残っていた状態まで、そのとき書かれたものとみなしてしまう。
 mergeClaudePrCache(path.join(CLAUDE_DIR, PR_CACHE_FILE));
 watch(CLAUDE_DIR, false, (file) => file === PR_CACHE_FILE && mergeClaudePrCache(path.join(CLAUDE_DIR, PR_CACHE_FILE)));
+// 子セッションに任せたタスクの下に、親が自分のタスクとして置いた手順は、子セッションへ移す。親から子の下へ登録できるようになる前に作られたもの。
+if (Object.values(state.sessions).filter((m) => moveDelegatedSteps(m, state.sessions)).length) touch();
 startWorkflows();
 redeliverInterrupted();
 flushQueue();
