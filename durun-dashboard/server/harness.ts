@@ -201,3 +201,30 @@ export const setHarnessToggle = async (claudeDir: string, toggle: Omit<HarnessTo
   apply(settings, toggle, on);
   await fs.writeFile(file, `${JSON.stringify(settings, null, 2)}\n`);
 };
+
+/**
+ * モデルに見せない（disable-model-invocation）スキル。人間が / で呼ぶためのもので、Claude Code が会話ログに載せるスキルの一覧に入らないので、/ の補完のためにファイルから読む。
+ * ユーザーとプロジェクトのスキルは名前のまま、プラグインのスキルは「プラグイン:名前」にする。無効にしたプラグインのものは出さない。
+ */
+export const userOnlySkills = async (claudeDir: string, cwd?: string): Promise<{ name: string; description: string }[]> => {
+  const settings = JSON.parse((await read(settingsFile(claudeDir))) ?? '{}') as Settings;
+  const installed = JSON.parse((await read(path.join(claudeDir, 'plugins', 'installed_plugins.json'))) ?? '{}') as InstalledPlugins;
+  const sources = await pluginSources(claudeDir);
+  const roots: [string, string][] = [
+    [path.join(claudeDir, 'skills'), ''],
+    ...(cwd ? [[path.join(cwd, '.claude', 'skills'), ''] as [string, string]] : []),
+    ...Object.entries(installed.plugins ?? {}).flatMap(([id, list]): [string, string][] => {
+      const dir = sources.get(id) ?? list[0]?.installPath;
+      return dir && settings.enabledPlugins?.[id] !== false ? [[path.join(dir, 'skills'), `${id.split('@')[0]}:`]] : [];
+    }),
+  ];
+  const found = await Promise.all(
+    roots.map(async ([root, prefix]) =>
+      (await Promise.all((await dirs(root)).map(async (d) => {
+        const fm = frontmatterOf((await read(path.join(d, 'SKILL.md'))) ?? '');
+        return fm['disable-model-invocation'] === 'true' ? [{ name: `${prefix}${fm.name || path.basename(d)}`, description: fm.description ?? '' }] : [];
+      }))).flat(),
+    ),
+  );
+  return found.flat();
+};

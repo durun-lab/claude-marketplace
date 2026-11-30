@@ -28,7 +28,7 @@ import { handleHook, holdPermission, type HookInput } from './hooks.ts';
 import { saveFeedback } from './improve.ts';
 import { applyAgentPriority, setAgentPriority } from './agentPriority.ts';
 import { consultWorkflow, renewWorkflowSession, runWorkflow, setWorkflowEnabled, startWorkflows, updateWorkflow } from './workflow.ts';
-import { harness, setHarnessToggle } from './harness.ts';
+import { harness, setHarnessToggle, userOnlySkills } from './harness.ts';
 import { readEnvValues, writeEnvValue } from './envFile.ts';
 import { claudeSettingsFields, readClaudeSettings, writeClaudeSetting } from './claudeSettings.ts';
 import type { ClaudeSettings } from '../shared/claudeSettings.ts';
@@ -742,8 +742,9 @@ const bgOutputOf = (id: string, taskId: string): { output?: string } => {
 /**
  * / の補完に出す skills。セッションの欄では Claude Code がそのセッションに見せたものを、新規セッションの欄では入力したディレクトリのものを出す。
  * 一覧がまだ無ければ、アーカイブしていないほかのセッションから借りる。アーカイブしたものまで会話ログを読むと遅いので見ない。
+ * Claude Code の一覧に載らない、人間だけが呼ぶスキルはファイルから足す。
  */
-const skillsOf = (target: { sessionId?: string; cwd?: string }): SkillInfo[] => {
+const skillsOf = async (target: { sessionId?: string; cwd?: string }): Promise<SkillInfo[]> => {
   const meta = target.sessionId ? sessionMeta(target.sessionId) : undefined;
   const own = meta?.transcriptPath ? summarizeLog(meta.transcriptPath).skills : new Map<string, string>();
   const sources = () =>
@@ -753,7 +754,9 @@ const skillsOf = (target: { sessionId?: string; cwd?: string }): SkillInfo[] => 
       return [{ cwd: m.cwd, skills: log.skills, at: log.lastActivityAt ?? 0 }];
     });
   const skills = own.size ? own : borrowSkills(meta?.cwd ?? target.cwd, sources());
-  return [...skills].map(([name, description]) => ({ name, description }));
+  // モデルに見せないスキルは一覧に載らないので、ファイルから足す。
+  const hidden = (await userOnlySkills(CLAUDE_DIR, meta?.cwd ?? target.cwd)).filter((s) => !skills.has(s.name));
+  return [...[...skills].map(([name, description]) => ({ name, description })), ...hidden];
 };
 
 const readDoc = (id: string): Doc => {

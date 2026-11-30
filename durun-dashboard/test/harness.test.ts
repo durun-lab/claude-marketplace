@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { frontmatterOf, harness, setHarnessToggle } from '../server/harness.ts';
+import { frontmatterOf, harness, setHarnessToggle, userOnlySkills } from '../server/harness.ts';
 import { tempDir } from './tmp.ts';
 
 test('frontmatter の 1 行の値と、> で続ける複数行の値を読む', () => {
@@ -71,4 +71,22 @@ test('ローカルのディレクトリから入れたマーケットプレイ�
     { group: 'p', trigger: '元', file: path.join(market, 'plugins/p/skills/s/SKILL.md') },
     { group: 'q', trigger: '写し', file: path.join(dir, 'cache/q/skills/s/SKILL.md') },
   ]);
+});
+
+test('人間だけが呼ぶスキルを、ユーザー・プロジェクト・有効なプラグインから、プラグインのものは「プラグイン:名前」で拾う', async () => {
+  const dir = tempDir('durun-dashboard-harness-');
+  const cwd = tempDir('durun-dashboard-harness-cwd-');
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  const skill = (name: string, userOnly: boolean) => `---\nname: ${name}\ndescription: ${name} の説明\n${userOnly ? 'disable-model-invocation: true\n' : ''}---\n`;
+  write(path.join(dir, 'skills/mine/SKILL.md'), skill('mine', true));
+  write(path.join(dir, 'skills/shown/SKILL.md'), skill('shown', false));
+  write(path.join(cwd, '.claude/skills/here/SKILL.md'), skill('here', true));
+  write(path.join(dir, 'cache/p/skills/html/SKILL.md'), skill('html', true));
+  write(path.join(dir, 'cache/off/skills/x/SKILL.md'), skill('x', true));
+  write(path.join(dir, 'plugins/installed_plugins.json'), JSON.stringify({ plugins: { 'p@m': [{ installPath: path.join(dir, 'cache/p') }], 'off@m': [{ installPath: path.join(dir, 'cache/off') }] } }));
+  write(path.join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'off@m': false } }));
+  assert.deepEqual((await userOnlySkills(dir, cwd)).map((s) => s.name), ['mine', 'here', 'p:html']);
 });
