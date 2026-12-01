@@ -256,7 +256,8 @@ const buildSession = (meta: SessionMeta, live: claude.LiveSession | undefined, i
     repo,
     cwd: meta.cwd,
     branch: log?.branch,
-    status: live?.status ?? stoppedStatus(meta.archived, log),
+    // 休止したセッションは入力待ちのまま止めたので、入力待ちとして扱い、回答待ちの要対応も残す。
+    status: live?.status ?? (meta.suspendedAt && !meta.archived ? 'idle' : stoppedStatus(meta.archived, log)),
     kind: meta.kind,
     stoppable: live?.kind === 'bg' || (!!live && live.pid === meta.printPid),
     remoteUrl: meta.remoteUrl,
