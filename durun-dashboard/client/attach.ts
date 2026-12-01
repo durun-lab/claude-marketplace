@@ -1,8 +1,20 @@
 // 送信欄の + で入る「なんでも添付」。画面上の URL・ファイルパス・資料・バッジをクリックすると、その送信欄に書き足す。
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-// 書き足す値を data-attach に持つ要素と、外へのリンク。ダッシュボードの中の画面へのリンクは、Claude が読めないので拾わない。
-const ATTACHABLE = '[data-attach], a[href^="http"]';
+// 書き足す値を data-attach に持つ要素と、外へのリンクと、セッションへのリンク。ほかのダッシュボードの中の画面へのリンクは、Claude が読めないので拾わない。
+const ATTACHABLE = '[data-attach], a[href^="http"], a[href^="#/s/"]';
+// セッションの画面へのリンク。タブの後ろにファイルなどが続くリンクは、セッションを指していないので拾わない。
+const SESSION_LINK = /^#\/s\/([^/]+)(?:\/[a-z]+)?$/;
+
+/** 拾った要素から書き足す値。セッションへのリンクは、Claude が別のセッションを指せるようセッションの id にする。 */
+export const attachValueOf = (el: Element): string | undefined => {
+  const value = el.getAttribute('data-attach');
+  if (value) return value;
+  const link = el.getAttribute('href') ?? '';
+  const session = SESSION_LINK.exec(link)?.[1];
+  if (session) return decodeURIComponent(session);
+  return link.startsWith('http') ? (el as HTMLAnchorElement).href : undefined;
+};
 
 /** 資料をドラッグして送信欄へ落としたときに、書き足す値を運ぶ種類。 */
 export const ATTACH_DRAG_TYPE = 'application/x-durun-attach';
@@ -76,10 +88,11 @@ export const useAttachMode = (insert: (text: string) => void) => {
     stopOther = stop;
     const click = (e: MouseEvent) => {
       const el = e.target instanceof Element ? e.target.closest(ATTACHABLE) : null;
-      if (!el) return;
+      const value = el && attachValueOf(el);
+      if (!value) return;
       e.preventDefault();
       e.stopPropagation();
-      latest.current(el.getAttribute('data-attach') ?? (el as HTMLAnchorElement).href);
+      latest.current(value);
     };
     // 入力欄の外にフォーカスがあっても、Esc で抜ける。Cmd+D は onAttachKey が受ける。
     const key = (e: KeyboardEvent) => {
