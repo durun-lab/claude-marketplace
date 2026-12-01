@@ -681,6 +681,9 @@ export const peekLog = (file: string, includeSidechain: boolean, onReady: () => 
   return { summary: current ?? emptySummary(), ready: false };
 };
 
+/** 読み足さずに、今までに読んだ分の要約を返す。まだ読んでいなければ undefined。 */
+export const knownSummary = (file: string): LogSummary | undefined => summaries.get(file);
+
 export const findTranscript = (sessionId: string): string | undefined => {
   for (const dir of listDir(PROJECTS_DIR)) {
     const file = path.join(PROJECTS_DIR, dir, `${sessionId}.jsonl`);
