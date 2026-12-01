@@ -545,7 +545,8 @@ export const suspendIdle = async (now = Date.now()): Promise<void> => {
   const idleMs = (state.autoSuspendMinutes ?? DEFAULT_SUSPEND_MINUTES) * 60_000;
   for (const live of readLiveSessions().values()) {
     const meta = state.sessions[live.sessionId];
-    if (!meta || meta.archived || live.kind !== 'bg' || live.status !== 'idle') continue;
+    // 質問・権限の確認・レビュー依頼は、止めると終わったときのフックで片付くので、人間が答えるまで止めない。
+    if (!meta || meta.archived || live.kind !== 'bg' || live.status !== 'idle' || state.attention.some((a) => a.sessionId === live.sessionId)) continue;
     const log = summaryOf(live.sessionId);
     if (!log || log.limit || log.offlineAt || log.loginExpiredAt) continue;
     if (now - Math.max(log.lastActivityAt ?? 0, live.updatedAt ?? 0) < idleMs) continue;
