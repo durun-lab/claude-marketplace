@@ -246,7 +246,14 @@ const useSessionOrder = (snapshot: Snapshot, visible: Session[], selected: Set<s
     });
     if (!dragging && arrived) setMoved(undefined);
   }, [snapshot]);
-  const placeOf = (s: Session): string => (moved?.ids.includes(s.id) ? moved.group : groupOf(s));
+  const byId = new Map(visible.map((v) => [v.id, v]));
+  // ピン留めした親の子孫は、親の配下に並ぶよう、ピン留めのまとまりに入れる。
+  const placeOf = (s: Session, seen = new Set<string>()): string => {
+    if (moved?.ids.includes(s.id)) return moved.group;
+    const parent = s.parent ? byId.get(s.parent) : undefined;
+    if (parent && !seen.has(parent.id) && placeOf(parent, seen.add(s.id)) === PINNED) return PINNED;
+    return groupOf(s);
+  };
   const carried = !dragging ? [] : selected.has(dragging.id) ? visible.filter((v) => selected.has(v.id)) : [dragging];
   const groups = groupSessions(visible, themes, order, placeOf);
   const ids = groups.flatMap((g) => g.sessions.map((s) => s.id));
