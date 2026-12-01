@@ -5,7 +5,7 @@ import { type Attention, type BgTask, promptKind, type Session, type SessionStat
 import { authRequests, claudeLoginState } from './auth.ts';
 import { cacheVersion } from './cache.ts';
 import * as claude from './claude.ts';
-import { accountNames, autoActionOf, isAllowable, trashOf } from './deliver.ts';
+import { DEFAULT_SUSPEND_MINUTES, accountNames, autoActionOf, isAllowable, trashOf } from './deliver.ts';
 import { isHelperSession } from './haiku.ts';
 import { improveState, workflowNameOf, workflowState } from './workflow.ts';
 import { slackKeyOf, slackLinksIn } from './slack.ts';
@@ -260,6 +260,7 @@ const buildSession = (meta: SessionMeta, live: claude.LiveSession | undefined, i
     kind: meta.kind,
     stoppable: live?.kind === 'bg' || (!!live && live.pid === meta.printPid),
     remoteUrl: meta.remoteUrl,
+    suspended: !live && !!meta.suspendedAt ? true : undefined,
     attachCommand: meta.kind === 'bg' && meta.jobId ? `claude attach ${meta.jobId}` : undefined,
     startedAt: meta.startedAt,
     updatedAt: Math.max(log?.lastActivityAt ?? 0, live?.updatedAt ?? 0, meta.firstSeen),
@@ -472,6 +473,7 @@ export const buildSnapshot = (): Snapshot => {
     workflows: workflowState(),
     autoContinue: !!state.autoContinue,
     agentPriority: state.agentPriority ?? 'normal',
+    autoSuspend: { enabled: state.autoSuspend !== false, minutes: state.autoSuspendMinutes ?? DEFAULT_SUSPEND_MINUTES },
     auth: authRequests(),
     claudeLogin: claudeLoginState(),
     jiraRefreshedAt: jiraRefreshedAt(),

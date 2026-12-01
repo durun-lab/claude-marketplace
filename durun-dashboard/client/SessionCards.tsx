@@ -119,6 +119,7 @@ const SessionCard = ({ s, sel, dragging, drag }: { s: Session; sel: Selection; d
       <header class="card-head">
         <SelectBox ids={[s.id]} sel={sel} label={`${s.name} を選ぶ`} />
         <StatusBadge status={s.status} waitingFor={s.waitingFor} />
+        {s.suspended && <Chip title="セッション自動休止で止めた。メッセージを送ると再開する">休止中</Chip>}
         {drafting && <Chip tone="info" title="チャットに送っていない書きかけのメッセージがある">✎ 入力中</Chip>}
         <h3 class="card-title"><a class="stretched" href={href.session(s.id)} onClick={(e) => toggleWhileSelecting(e, s, sel)}>{s.name}</a></h3>
         <span class="muted nowrap"><Time at={s.updatedAt} /></span>

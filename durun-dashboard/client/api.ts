@@ -229,6 +229,7 @@ export const api = {
   setClaudeSetting: (key: string, value: unknown) => postJson('/api/settings/claude', { key, value }),
   harnessToggle: ({ setting, key }: HarnessToggle, on: boolean) => postJson('/api/learn/toggle', { setting, key, on }),
   autoContinue: (enabled: boolean) => postJson<void>('/api/auto-continue', { enabled }),
+  autoSuspend: (enabled: boolean, minutes: number) => postJson<void>('/api/auto-suspend', { enabled, minutes }),
   agentPriority: (priority: AgentPriority) => postJson<void>('/api/agent-priority', { priority }),
   assistant: (messages: AssistantMessage[], sessionId: string) => postJson<AssistantReply>('/api/assistant', { messages, sessionId }),
   /** 文章校正の進み具合を、届いた順に onEvent に渡す。signal で中止すると、サーバーも残りの文を読ませない。明確化では、readings に答えがある文は読み直さない。 */

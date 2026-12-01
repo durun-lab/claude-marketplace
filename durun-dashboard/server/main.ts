@@ -16,7 +16,7 @@ import { fillCallerPid } from './callerPid.ts';
 import { compress, compressedFile, compressedStream, etagOf, notModified, pickEncoding } from './compress.ts';
 import { bump, forgetCached, saveCache } from './cache.ts';
 import { CLAUDE_DIR, borrowSkills, peekLog, PROJECTS_DIR, SESSIONS_DIR, STATUSLINE_DIR, TASKS_DIR, readLiveSessions, forgetStat, readSubagents, saveLogSummaries, summarizeLog, trustWatchedDir } from './claude.ts';
-import { ACCOUNT_NAME, removeAccount, saveAccount, allowPermission, allowPermissions, answerCommand, runCommands, answerQuestion, archiveSession, compactSession, discardSession, flushArchives, flushQueue, forkSession, isWaiting, redeliverInterrupted, redeliver, resolveAttention, retryRemovals, sendMessage, sendQueued, SessionStateError, startSession, stopSession, submitReview, switchSession } from './deliver.ts';
+import { ACCOUNT_NAME, setAutoSuspend, suspendIdle, removeAccount, saveAccount, allowPermission, allowPermissions, answerCommand, runCommands, answerQuestion, archiveSession, compactSession, discardSession, flushArchives, flushQueue, forkSession, isWaiting, redeliverInterrupted, redeliver, resolveAttention, retryRemovals, sendMessage, sendQueued, SessionStateError, startSession, stopSession, submitReview, switchSession } from './deliver.ts';
 import { makeDiagram } from './diagram.ts';
 import { docAsset, inlineAssets } from './docAssets.ts';
 import { type ExportFormat, exportHtml } from './docExport.ts';
@@ -79,6 +79,7 @@ const PR_CACHE_FILE = 'gh-pr-status-cache.json';
 // アーカイブしたのに Claude Code の一覧から消せなかったセッションを、消し直す間隔。
 // ほかのセッションが作業ツリーを使い終えたことはダッシュボードから見えないので、間を置いて試す。ゴミ箱に入れたものは、人間が claude agents などから消したかだけを確かめる。
 const REMOVE_RETRY_MS = 10 * 60_000;
+const SUSPEND_CHECK_MS = 60_000;
 // 会話ログの要約を残す間隔。書くのに数十ミリ秒かかるので間を空け、起動し直した後に読み直すのはこの間に増えた分だけにする。
 const SAVE_SUMMARIES_MS = 5 * 60_000;
 
@@ -1504,6 +1505,7 @@ const POST_ROUTES: Route[] = [
   [/^\/api\/workflows\/([\w-]+)\/enabled$/, ([, id = ''], b) => workflowCall(() => setWorkflowEnabled(id, field<boolean>(b, 'enabled', 'boolean')))],
   [/^\/api\/learn\/toggle$/, (_, b) => setHarnessToggle(CLAUDE_DIR, harnessToggleOf(b), field<boolean>(b, 'on', 'boolean'))],
   [/^\/api\/auto-continue$/, (_, b) => setAutoContinue(field<boolean>(b, 'enabled', 'boolean'))],
+  [/^\/api\/auto-suspend$/, (_, b) => setAutoSuspend(field<boolean>(b, 'enabled', 'boolean'), field<number>(b, 'minutes', 'number'))],
   [/^\/api\/agent-priority$/, (_, b) => setAgentPriority((oneOf(b, 'priority', AGENT_PRIORITIES) || 'normal') as AgentPriority)],
   [/^\/api\/auth\/([^/]+)$/, ([, id = ''], b) => answerAuth(id, field<boolean>(b, 'ok', 'boolean'))],
   // ブラウザでのログインは数分かかるので、終わるのを待たずに返す。進み具合と失敗は、スナップショットで知らせる。
@@ -1775,6 +1777,13 @@ flushArchives();
 retryRemovals();
 setInterval(() => Object.values(state.sessions).some((m) => m.archived && m.removeError) && retryRemovals(), REMOVE_RETRY_MS);
 checkLimits();
+// 止めるのに 1 分を超えても、前の回が終わるまで次の回を始めない。
+let suspending = false;
+setInterval(() => {
+  if (suspending) return;
+  suspending = true;
+  void suspendIdle().finally(() => (suspending = false));
+}, SUSPEND_CHECK_MS).unref();
 
 // 落ちる前に記録して改善要望にし、これまでどおり止まる。コードが直れば node --watch が起動し直す。
 for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
