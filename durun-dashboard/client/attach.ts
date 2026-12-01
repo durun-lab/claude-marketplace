@@ -7,6 +7,23 @@ const ATTACHABLE = '[data-attach], a[href^="http"]';
 /** 資料をドラッグして送信欄へ落としたときに、書き足す値を運ぶ種類。 */
 export const ATTACH_DRAG_TYPE = 'application/x-durun-attach';
 
+// 番号やキーで指せる URL。PR や課題の中の別の画面（/files など）は、そこを指したいので縮めない。
+const GITHUB_REF = /^(https:\/\/github\.com\/[^/]+\/[^/?#]+)\/(?:pull|issues)\/(\d+)\/?(?:[?#].*)?$/;
+const JIRA_ISSUE = /^https:\/\/[^/]+\/browse\/([A-Z][A-Z0-9_]*-\d+)\/?(?:[?#].*)?$/;
+
+/**
+ * 添付する URL を、Claude にも人間にも通じる短い形にする。
+ * repos はセッションのリポジトリの URL で、その PR と Issue は #123 にする。ほかのリポジトリのものは #番号では指せないので URL のまま。JIRA の課題は PREFIX-123 にする。
+ */
+export const shortRef = (text: string, repos: string[]): string => {
+  const gh = GITHUB_REF.exec(text);
+  if (gh) return repos.some((r) => r.toLowerCase() === gh[1]?.toLowerCase()) ? `#${gh[2]}` : text;
+  return JIRA_ISSUE.exec(text)?.[1] ?? text;
+};
+
+/** 添付モードを切り替えるキー。Chrome のブックマークより先に受け取る。 */
+export const isAttachKey = (e: KeyboardEvent): boolean => e.metaKey && !e.shiftKey && !e.altKey && e.key === 'd';
+
 /** at の位置に piece を入れ、前の語とは空白で区切り、続けて書けるよう後ろにも空白を足す。入れた後のカーソル位置も返す。 */
 export const insertAt = (value: string, at: number, piece: string): { value: string; caret: number } => {
   const before = value.slice(0, at);
@@ -53,7 +70,12 @@ export const useAttachMode = (insert: (text: string) => void) => {
       e.stopPropagation();
       latest.current(el.getAttribute('data-attach') ?? (el as HTMLAnchorElement).href);
     };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && stop();
+    // 入力欄の外にフォーカスがあっても、Esc と Cmd+D で抜ける。
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && !isAttachKey(e)) return;
+      e.preventDefault();
+      stop();
+    };
     document.addEventListener('click', click, true);
     document.addEventListener('keydown', key);
     document.body.classList.add('is-attaching');
