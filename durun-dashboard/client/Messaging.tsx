@@ -2,7 +2,7 @@ import type { RefObject } from 'preact';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { EFFORT_LEVELS, MODELS, PERMISSION_MODES, type Attention, type ChatEntry, type OutboxMessage, type QueuedMessage, type Session, type SessionStatus } from '../shared/types.ts';
 import { DELIVERY_TOAST, type Launch, api, attempt } from './api.ts';
-import { ATTACH_DRAG_TYPE, insertAt, useAttachMode } from './attach.ts';
+import { ATTACH_DRAG_TYPE, insertAt, isAttachKey, shortRef, useAttachMode } from './attach.ts';
 import { type Badges, type Candidate, type Typed, badgeTypedAt, candidates, pathTypedAt, typedAt, withFavorites } from './completion.ts';
 import { useFavorites } from './explorerFavorites.ts';
 import { WidgetPanel } from './Dashboard.tsx';
@@ -181,7 +181,10 @@ export const MessageInput = ({ sessionId, cwd, badges, spaces, value, setValue, 
     el.setSelectionRange(next.caret, next.caret);
     setValue(next.value);
   };
-  const attach = useAttachMode(insert);
+  const attach = useAttachMode((piece) => insert(shortRef(piece, repos)));
+  // 添付した PR の URL を #番号に縮めるかを、セッションのリポジトリの PR と Issue の URL で決める。
+  const { data: refs = [] } = useCached((fresh) => (attach.on && (sessionId || cwd) ? api.repoRefs({ sessionId, cwd }, fresh) : Promise.resolve([])), [sessionId, cwd, attach.on]);
+  const repos = [...new Set(refs.map((r) => r.url.replace(/\/(?:pull|issues)\/\d+$/, '')))];
   const dictation = useRef<() => void>();
   const [listening, setListening] = useState(false);
   useEffect(() => () => dictation.current?.(), []);
@@ -238,7 +241,15 @@ export const MessageInput = ({ sessionId, cwd, badges, spaces, value, setValue, 
           setValue(e.currentTarget.value);
           completion.update();
         }}
-        onKeyDown={(e) => completion.onKeyDown(e) || onSubmitKey(e, onSubmit)}
+        onKeyDown={(e) => {
+          // 添付モードの間は、モードの見張りが Cmd+D で抜けさせる。
+          if (isAttachKey(e)) {
+            e.preventDefault();
+            if (!attach.on) attach.toggle();
+            return;
+          }
+          completion.onKeyDown(e) || onSubmitKey(e, onSubmit);
+        }}
         onKeyUp={completion.onKeyUp}
         onClick={completion.update}
         onBlur={completion.close}
@@ -247,7 +258,7 @@ export const MessageInput = ({ sessionId, cwd, badges, spaces, value, setValue, 
         type="button"
         class="attach-toggle"
         aria-pressed={attach.on}
-        title={attach.on ? '添付モードを終える（Esc）' : 'なんでも添付: 画面上の URL・ファイルパス・資料・バッジをクリックすると、メッセージに入れます'}
+        title={attach.on ? '添付モードを終える（Esc か ⌘D）' : 'なんでも添付（⌘D）: 画面上の URL・ファイルパス・資料・バッジをクリックすると、メッセージに入れます。PR と JIRA の課題は #123 や PREFIX-123 に縮めます'}
         aria-label="なんでも添付"
         onClick={attach.toggle}
       >
