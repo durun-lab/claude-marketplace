@@ -53,6 +53,17 @@ export const attachIcon = (icon: HTMLElement, composer: HTMLElement): void => {
 // 書き足す先は 1 つに限る。別の送信欄で入ったら、前の送信欄の添付モードを抜ける。
 let stopOther: (() => void) | undefined;
 
+// Cmd+D で添付モードに入る送信欄。最後にフォーカスした送信欄を末尾に置き、フォーカスがどこにあっても末尾のものを開く。
+const openers: (() => void)[] = [];
+let listening = false;
+
+const onAttachKey = (e: KeyboardEvent): void => {
+  if (!isAttachKey(e)) return;
+  e.preventDefault();
+  if (stopOther) stopOther();
+  else openers.at(-1)?.();
+};
+
 /** 添付モードの間は、拾えるものへのクリックを横取りし、リンクを開かずに insert へ渡す。Esc で抜ける。 */
 export const useAttachMode = (insert: (text: string) => void) => {
   const [on, setOn] = useState(false);
@@ -70,9 +81,9 @@ export const useAttachMode = (insert: (text: string) => void) => {
       e.stopPropagation();
       latest.current(el.getAttribute('data-attach') ?? (el as HTMLAnchorElement).href);
     };
-    // 入力欄の外にフォーカスがあっても、Esc と Cmd+D で抜ける。
+    // 入力欄の外にフォーカスがあっても、Esc で抜ける。Cmd+D は onAttachKey が受ける。
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' && !isAttachKey(e)) return;
+      if (e.key !== 'Escape') return;
       e.preventDefault();
       stop();
     };
@@ -86,5 +97,17 @@ export const useAttachMode = (insert: (text: string) => void) => {
       document.body.classList.remove('is-attaching');
     };
   }, [on]);
-  return { on, toggle: () => setOn((v) => !v) };
+  const open = useRef(() => setOn(true)).current;
+  useEffect(() => {
+    if (!listening) document.addEventListener('keydown', onAttachKey);
+    listening = true;
+    openers.push(open);
+    return () => void openers.splice(openers.indexOf(open), 1);
+  }, []);
+  /** 送信欄にフォーカスしたら、Cmd+D で開く先をこの送信欄にする。 */
+  const focus = () => {
+    openers.splice(openers.indexOf(open), 1);
+    openers.push(open);
+  };
+  return { on, toggle: () => setOn((v) => !v), focus };
 };
