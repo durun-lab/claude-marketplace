@@ -181,7 +181,14 @@ export const MessageInput = ({ sessionId, cwd, badges, spaces, value, setValue, 
     el.setSelectionRange(next.caret, next.caret);
     setValue(next.value);
   };
-  const attach = useAttachMode((piece) => insert(shortRef(piece, repos)));
+  const attach = useAttachMode((piece) => {
+    insert(shortRef(piece, repos));
+    input.current?.focus();
+  });
+  // 添付モードの間は入力欄にフォーカスを置き、添付と文の入力を行き来できるようにする。
+  useEffect(() => {
+    if (attach.on) input.current?.focus();
+  }, [attach.on]);
   // 添付した PR の URL を #番号に縮めるかを、セッションのリポジトリの PR と Issue の URL で決める。
   const { data: refs = [] } = useCached((fresh) => (attach.on && (sessionId || cwd) ? api.repoRefs({ sessionId, cwd }, fresh) : Promise.resolve([])), [sessionId, cwd, attach.on]);
   const repos = [...new Set(refs.map((r) => r.url.replace(/\/(?:pull|issues)\/\d+$/, '')))];

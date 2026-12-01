@@ -94,6 +94,11 @@ export const useAttachMode = (insert: (text: string) => void) => {
       e.stopPropagation();
       latest.current(value);
     };
+    // 拾えるものを押しても入力欄からフォーカスを外さず、添付と文の入力を続けられるようにする。
+    const keepFocus = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target.closest(ATTACHABLE) : null;
+      if (el && attachValueOf(el)) e.preventDefault();
+    };
     // 入力欄の外にフォーカスがあっても、Esc で抜ける。Cmd+D は onAttachKey が受ける。
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -101,11 +106,13 @@ export const useAttachMode = (insert: (text: string) => void) => {
       stop();
     };
     document.addEventListener('click', click, true);
+    document.addEventListener('mousedown', keepFocus, true);
     document.addEventListener('keydown', key);
     document.body.classList.add('is-attaching');
     return () => {
       if (stopOther === stop) stopOther = undefined;
       document.removeEventListener('click', click, true);
+      document.removeEventListener('mousedown', keepFocus, true);
       document.removeEventListener('keydown', key);
       document.body.classList.remove('is-attaching');
     };
