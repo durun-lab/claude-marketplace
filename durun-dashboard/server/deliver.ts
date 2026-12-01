@@ -14,7 +14,7 @@ import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { Delivery, OutboxMessage, QueuedMessage, ReviewComment } from '../shared/types.ts';
 import { copyCached } from './cache.ts';
-import { CLAUDE_DIR, HUMAN_LABEL, SESSIONS_DIR, findTranscript, isAlive, readJson, readLiveSessions, summarizeLog, type LiveSession, type LogSummary } from './claude.ts';
+import { CLAUDE_DIR, HUMAN_LABEL, SESSIONS_DIR, backgroundOf, findTranscript, isAlive, readJson, readLiveSessions, readSubagents, summarizeLog, type LiveSession, type LogSummary } from './claude.ts';
 import { UpstreamError } from './haiku.ts';
 import { claudeCommand, platform } from './platform.ts';
 import { run } from './run.ts';
@@ -509,10 +509,21 @@ export const retryRemovals = async (): Promise<void> => {
 const awaitingPermission = (sessionId: string): boolean => state.attention.some((a) => a.sessionId === sessionId && a.kind === 'permission');
 
 /**
- * 止めて再開しても作業が途切れない、入力待ちのバックグラウンドのセッション。
- * 端末のセッションはダッシュボードから止められず、作業中や権限の確認待ちに止めると作業が途切れる。
+ * 裏で shell か Monitor が動いているセッション。サブエージェントが動かしたものも含む。
+ * 本体もサブエージェントもターンを終えて入力待ちに見えるが、止めると裏の処理と、それを待つサブエージェントが途切れる。
  */
-const restartable = (live: LiveSession): boolean => live.kind === 'bg' && live.status === 'idle' && !!live.jobId && !awaitingPermission(live.sessionId);
+const runningBackground = (sessionId: string): boolean => {
+  const transcript = state.sessions[sessionId]?.transcriptPath ?? findTranscript(sessionId);
+  if (!transcript) return false;
+  return backgroundOf([summarizeLog(transcript), ...readSubagents(transcript).map((a) => a.log)]).some((t) => t.status === 'running');
+};
+
+/**
+ * 止めて再開しても作業が途切れない、入力待ちのバックグラウンドのセッション。
+ * 端末のセッションはダッシュボードから止められず、作業中や権限の確認待ち、裏の処理が動いている間に止めると作業が途切れる。
+ */
+const restartable = (live: LiveSession): boolean =>
+  live.kind === 'bg' && live.status === 'idle' && !!live.jobId && !awaitingPermission(live.sessionId) && !runningBackground(live.sessionId);
 
 const summaryOf = (sessionId: string): LogSummary | undefined => {
   const transcript = state.sessions[sessionId]?.transcriptPath ?? findTranscript(sessionId);
