@@ -15,7 +15,7 @@ import { answerAuth, authProvider, loginClaude, requestAuth } from './auth.ts';
 import { fillCallerPid } from './callerPid.ts';
 import { compress, compressedFile, compressedStream, etagOf, notModified, pickEncoding } from './compress.ts';
 import { bump, forgetCached, saveCache } from './cache.ts';
-import { CLAUDE_DIR, borrowSkills, peekLog, PROJECTS_DIR, SESSIONS_DIR, STATUSLINE_DIR, TASKS_DIR, readLiveSessions, forgetStat, readSubagents, saveLogSummaries, summarizeLog, trustWatchedDir } from './claude.ts';
+import { CLAUDE_DIR, borrowSkills, knownSummary, peekLog, PROJECTS_DIR, SESSIONS_DIR, STATUSLINE_DIR, TASKS_DIR, readLiveSessions, forgetStat, readSubagents, saveLogSummaries, summarizeLog, trustWatchedDir } from './claude.ts';
 import { ACCOUNT_NAME, setAutoSuspend, suspendIdle, removeAccount, saveAccount, allowPermission, allowPermissions, answerCommand, runCommands, answerQuestion, archiveSession, compactSession, discardSession, flushArchives, flushQueue, forkSession, isWaiting, redeliverInterrupted, redeliver, resolveAttention, retryRemovals, sendMessage, sendQueued, SessionStateError, startSession, stopSession, submitReview, switchSession } from './deliver.ts';
 import { makeDiagram } from './diagram.ts';
 import { docAsset, inlineAssets } from './docAssets.ts';
@@ -749,11 +749,11 @@ const skillsOf = async (target: { sessionId?: string; cwd?: string }): Promise<S
   const meta = target.sessionId ? sessionMeta(target.sessionId) : undefined;
   // 会話ログが大きいと読み終えるまで数秒かかるので、ほかの API を止めないよう、読み残しの多いログは裏で読み、それまでは読み終えた分の一覧を使う。
   const own = meta?.transcriptPath ? peekLog(meta.transcriptPath, false, () => {}).summary.skills : new Map<string, string>();
+  // 借りる先は数十のセッションになり、1 つずつ読み足すと合わせて数秒止まるので、スナップショットのために読んである分の要約から借りる。
   const sources = () =>
     Object.values(state.sessions).flatMap((m) => {
-      if (m.archived || !m.transcriptPath) return [];
-      const log = peekLog(m.transcriptPath, false, () => {}).summary;
-      return [{ cwd: m.cwd, skills: log.skills, at: log.lastActivityAt ?? 0 }];
+      const log = !m.archived && m.transcriptPath ? knownSummary(m.transcriptPath) : undefined;
+      return log ? [{ cwd: m.cwd, skills: log.skills, at: log.lastActivityAt ?? 0 }] : [];
     });
   const skills = own.size ? own : borrowSkills(meta?.cwd ?? target.cwd, sources());
   // モデルに見せないスキルは一覧に載らないので、ファイルから足す。

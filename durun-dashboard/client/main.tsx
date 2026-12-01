@@ -241,17 +241,19 @@ addEventListener('unhandledrejection', (e) => reportError(e.reason));
 // 例外と同じく、同じ種類の画面で同じきっかけのものは 1 回だけ送る。long-animation-frame を出さないブラウザでは計測しない。
 // 固まった時間は、長いタスクと描画が入力を待たせた時間で測る。フレームの長さには、読み込みの途中で CSS などが届くのを待っていた間も入るため。
 // このスクリプトが動き出す前のフレームは、ページを読み込んでいる途中のものなので、さかのぼって数えない。
+// app.js やチャンクのスクリプトそのものを評価したフレームも、読み込みの途中なので数えない。読み込んだ後の操作や更新で固まったものだけを送る。
 const FREEZE_MS = 500;
 /** long-animation-frame の記録のうち、使うところ。TypeScript の DOM の型にはまだ無い。 */
 type LongAnimationFrame = PerformanceEntry & {
   blockingDuration: number;
-  scripts: { invoker: string; sourceFunctionName: string; sourceURL: string; sourceCharPosition: number; duration: number }[];
+  scripts: { invoker: string; invokerType: string; sourceFunctionName: string; sourceURL: string; sourceCharPosition: number; duration: number }[];
 };
 if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
   new PerformanceObserver((list) => {
     for (const frame of list.getEntries() as LongAnimationFrame[]) {
       if (frame.blockingDuration <= FREEZE_MS) continue;
       const scripts = frame.scripts.toSorted((a, b) => b.duration - a.duration);
+      if (scripts[0]?.invokerType === 'classic-script' || scripts[0]?.invokerType === 'module-script') continue;
       // スクリプトが動いていなければ、スタイルの計算やレイアウトなどの描画で固まっている。
       const message = `${currentPage()} の画面を固めた「${scripts[0]?.invoker || '描画'}」の処理（見込み ${FREEZE_MS / 1000} 秒）`;
       if (reported.has(message)) continue;
