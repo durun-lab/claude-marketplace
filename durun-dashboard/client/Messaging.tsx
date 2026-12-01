@@ -2,7 +2,7 @@ import type { RefObject } from 'preact';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { EFFORT_LEVELS, MODELS, PERMISSION_MODES, type Attention, type ChatEntry, type OutboxMessage, type QueuedMessage, type Session, type SessionStatus } from '../shared/types.ts';
 import { DELIVERY_TOAST, type Launch, api, attempt } from './api.ts';
-import { ATTACH_DRAG_TYPE, insertAt, isAttachKey, shortRef, useAttachMode } from './attach.ts';
+import { ATTACH_DRAG_TYPE, insertAt, shortRef, useAttachMode } from './attach.ts';
 import { type Badges, type Candidate, type Typed, badgeTypedAt, candidates, pathTypedAt, typedAt, withFavorites } from './completion.ts';
 import { useFavorites } from './explorerFavorites.ts';
 import { WidgetPanel } from './Dashboard.tsx';
@@ -241,15 +241,8 @@ export const MessageInput = ({ sessionId, cwd, badges, spaces, value, setValue, 
           setValue(e.currentTarget.value);
           completion.update();
         }}
-        onKeyDown={(e) => {
-          // 添付モードの間は、モードの見張りが Cmd+D で抜けさせる。
-          if (isAttachKey(e)) {
-            e.preventDefault();
-            if (!attach.on) attach.toggle();
-            return;
-          }
-          completion.onKeyDown(e) || onSubmitKey(e, onSubmit);
-        }}
+        onKeyDown={(e) => completion.onKeyDown(e) || onSubmitKey(e, onSubmit)}
+        onFocus={attach.focus}
         onKeyUp={completion.onKeyUp}
         onClick={completion.update}
         onBlur={completion.close}
