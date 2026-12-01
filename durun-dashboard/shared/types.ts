@@ -316,6 +316,8 @@ export type Session = {
   waitingFor?: WaitingFor;
   /** スリープや通信の途切れで応答の途中で止まり、まだ続けていない。アーカイブしていない入力待ちのセッションだけが持つ。 */
   offline?: boolean;
+  /** セッション自動休止で止めた。次に送ったメッセージで再開する。 */
+  suspended?: boolean;
   /** 「キュー」で保留しているメッセージ。古い順に並べる。前に受け取ったスナップショットには無いことがある。 */
   queued?: QueuedMessage[];
 };
@@ -590,6 +592,8 @@ export type Snapshot = {
   autoContinue?: boolean;
   /** エージェントのプロセスの優先度。前に受け取ったスナップショットには無いことがある。 */
   agentPriority?: AgentPriority;
+  /** セッション自動休止と、休止までの分。前に受け取ったスナップショットには無いことがある。 */
+  autoSuspend?: { enabled: boolean; minutes: number };
   /** 人間に確かめている認証。求めた順。前に受け取ったスナップショットには無いことがある。 */
   auth?: AuthRequest[];
   /** 通知領域に出す、ダッシュボードからの Claude のログイン。前に受け取ったスナップショットには無いことがある。 */

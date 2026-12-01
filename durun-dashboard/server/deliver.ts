@@ -292,7 +292,7 @@ const waitForStop = (jobId: string): Promise<void> =>
 const relaunch = async (sessionId: string, cwd: string, text: string, jobId?: string, rewindTo?: string, flags: string[] = []): Promise<string> => {
   // 再開したセッションは、渡した依頼を読み始めるまでの数秒、入力待ちに見える。その間に前の発言を返信待ちとして通知し直さないよう、既読にする。
   const meta = state.sessions[sessionId];
-  if (meta) meta.replySeenAt = Date.now();
+  if (meta) Object.assign(meta, { replySeenAt: Date.now(), suspendedAt: undefined });
   touch();
   // cmux の端末から起動すると、cmux の claude のラッパーが --settings を足す。
   // フラグを付けて --resume すると、バックグラウンドのセッションは起動したときのオプションを守るために複製を作るので、ラッパーに足させない。
@@ -528,6 +528,45 @@ const restartable = (live: LiveSession): boolean =>
 const summaryOf = (sessionId: string): LogSummary | undefined => {
   const transcript = state.sessions[sessionId]?.transcriptPath ?? findTranscript(sessionId);
   return transcript ? summarizeLog(transcript) : undefined;
+};
+
+export const DEFAULT_SUSPEND_MINUTES = 60;
+
+/** /loop やタイマーは、そのプロセスの中でだけ動く。止めると、予定した次の回が来なくなる。 */
+const SCHEDULING_TOOL = /^(ScheduleWakeup|CronCreate)\b/;
+
+/**
+ * セッション自動休止。入力待ちのまま一定時間動かないバックグラウンドのセッションを止め、メモリを返す。
+ * 会話ログは残り、一覧にも残る。次に送ったメッセージで、止めたときと同じ流れで再開する。
+ * 再開して届けるときと同じ条件（restartable）で止め、使用制限や通信の途切れで止まって続きを待つものと、/loop やタイマーを仕掛けたものは止めない。
+ */
+export const suspendIdle = async (now = Date.now()): Promise<void> => {
+  if (state.autoSuspend === false) return;
+  const idleMs = (state.autoSuspendMinutes ?? DEFAULT_SUSPEND_MINUTES) * 60_000;
+  for (const live of readLiveSessions().values()) {
+    const meta = state.sessions[live.sessionId];
+    if (!meta || meta.archived || live.kind !== 'bg' || live.status !== 'idle') continue;
+    const log = summaryOf(live.sessionId);
+    if (!log || log.limit || log.offlineAt || log.loginExpiredAt) continue;
+    if (now - Math.max(log.lastActivityAt ?? 0, live.updatedAt ?? 0) < idleMs) continue;
+    if (log.texts.some((t) => t.kind === 'tool' && (t.at ?? 0) > (live.startedAt ?? 0) && SCHEDULING_TOOL.test(t.text))) continue;
+    // サブエージェントの会話ログまで読むので、時間の条件を満たしたものだけ確かめる。
+    if (!restartable(live) || state.outbox.some((m) => m.sessionId === live.sessionId && m.sending)) continue;
+    try {
+      await stopSession(live.sessionId);
+      meta.suspendedAt = now;
+      touch();
+    } catch (e) {
+      console.error(`${live.sessionId} を休止できません: ${(e as Error).message}`);
+    }
+  }
+};
+
+/** セッション自動休止を切り替える。minutes は 1 分以上。 */
+export const setAutoSuspend = (enabled: boolean, minutes: number): void => {
+  state.autoSuspend = enabled;
+  state.autoSuspendMinutes = Math.max(1, Math.round(minutes));
+  touch();
 };
 
 /**

@@ -101,6 +101,8 @@ export type SessionMeta = {
   printPid?: number;
   /** 使用制限か通信の途切れで止まったのを続けさせたか、続けないと人間が答えたときの、止まった時刻。同じもので 2 度続けさせず、2 度尋ねないために残す。 */
   limitResumedAt?: number;
+  /** セッション自動休止で止めた時刻。再開したら消す。 */
+  suspendedAt?: number;
 };
 
 export type StoredAttention = {
@@ -191,6 +193,10 @@ type State = {
   autoContinue?: boolean;
   /** エージェントのプロセスの優先度。無ければ通常。 */
   agentPriority?: AgentPriority;
+  /** セッション自動休止。入力待ちのまま動かないバックグラウンドのセッションを止める。無ければ入れる。 */
+  autoSuspend?: boolean;
+  /** セッション自動休止までの分。無ければ DEFAULT_SUSPEND_MINUTES。 */
+  autoSuspendMinutes?: number;
   /** ムービーメーカーで最近開いたプロジェクトのフォルダー。新しい順。 */
   mmRecentProjects?: string[];
   /**

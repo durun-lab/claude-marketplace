@@ -29,7 +29,7 @@ type Category = { id: string; title: string; icon: string; help: string; open?: 
 /** XP のカテゴリの表示のように、見た目とパフォーマンスを先に、アカウントを最後に並べる。open のある分類は、ほかのウィンドウで設定する。 */
 export const CATEGORIES: Category[] = [
   { id: 'display', title: 'デスクトップの表示', icon: '🎨', help: 'スキン、壁紙、軽量モードを変える' },
-  { id: 'performance', title: 'パフォーマンス', icon: '⚙️', help: 'エージェントの CPU の優先度と、止まったセッションの自動継続を変える' },
+  { id: 'performance', title: 'パフォーマンス', icon: '⚙️', help: 'エージェントの CPU の優先度、止まったセッションの自動継続、セッション自動休止を変える' },
   { id: 'claude', title: 'Claude Code の設定', icon: '🧩', help: '~/.claude/settings.json の項目を直す' },
   ...ENV_GROUPS,
   { id: 'accounts', title: 'Claude アカウント', icon: '👥', help: '推論にだけ使う追加の Claude アカウントを登録する', open: openAccounts },
@@ -74,6 +74,8 @@ const DisplayView = () => {
 const PerformanceView = ({ snapshot }: { snapshot: Snapshot }) => {
   const priority = snapshot.agentPriority ?? 'normal';
   const autoContinue = !!snapshot.autoContinue;
+  const suspend = snapshot.autoSuspend ?? { enabled: true, minutes: 60 };
+  const setSuspend = (enabled: boolean, minutes: number) => void attempt('セッション自動休止の切り替え', () => api.autoSuspend(enabled, minutes));
   return (
     <>
       <div class="cpl-setting" role="radiogroup" aria-label="エージェントの優先度">
@@ -86,6 +88,14 @@ const PerformanceView = ({ snapshot }: { snapshot: Snapshot }) => {
       <div class="cpl-setting">
         <label class="cpl-label"><input type="checkbox" checked={autoContinue} onChange={() => void attempt('自動継続モードの切り替え', () => api.autoContinue(!autoContinue))} /> 自動継続モード</label>
         <span class="help">スリープや通信の途切れで止まったセッションを、確認のダイアログを出さずに、API に届くようになったら続けさせる。Claude のログインが切れて止まったセッションも、ログインが戻ったら続けさせる。</span>
+      </div>
+      <div class="cpl-setting">
+        <label class="cpl-label"><input type="checkbox" checked={suspend.enabled} onChange={() => setSuspend(!suspend.enabled, suspend.minutes)} /> セッション自動休止</label>
+        <label>
+          休止までの時間{' '}
+          <input type="number" min={1} step={1} value={suspend.minutes} disabled={!suspend.enabled} onChange={(e) => e.currentTarget.valueAsNumber >= 1 && setSuspend(true, e.currentTarget.valueAsNumber)} /> 分
+        </label>
+        <span class="help">入力待ちのまま動かないバックグラウンドのセッションを止めて、メモリを空ける。アーカイブはせず一覧に残り、次にメッセージを送ると続きから再開する。裏で shell・Monitor・サブエージェントが動いているセッション、権限の確認待ち、/loop やタイマーを仕掛けたセッションは止めない。</span>
       </div>
     </>
   );
