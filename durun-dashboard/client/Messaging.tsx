@@ -251,7 +251,7 @@ export const MessageInput = ({ sessionId, cwd, badges, spaces, value, setValue, 
         type="button"
         class="attach-toggle"
         aria-pressed={attach.on}
-        title={attach.on ? '添付モードを終える（Esc か ⌘D）' : 'なんでも添付（⌘D）: 画面上の URL・ファイルパス・資料・バッジをクリックすると、メッセージに入れます。PR と JIRA の課題は #123 や PREFIX-123 に縮めます'}
+        title={attach.on ? '添付モードを終える（Esc か ⌘D）' : 'なんでも添付（⌘D）: 画面上の URL・ファイルパス・資料・バッジ・セッションをクリックすると、メッセージに入れます。PR と JIRA の課題は #123 や PREFIX-123 に縮めます'}
         aria-label="なんでも添付"
         onClick={attach.toggle}
       >
