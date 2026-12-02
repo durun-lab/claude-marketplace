@@ -1,5 +1,4 @@
 // Claude Code のフックを受ける。要対応を記録し、人間に送ったファイルを資料に足し、名前の無いセッションに名前を付け、改善のセッションのウェーブを区切り、worktree に入る権限を決め、権限の確認に人間の許可を返し、FL Connect でつないだセッションに人間の FL の操作を伝える。
-import { unfinishedTasksReason } from './agentTasks.ts';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import type { ServerResponse } from 'node:http';
@@ -23,8 +22,6 @@ export type HookInput = {
   agent_id?: string;
   /** Stop で渡される、止まる直前の Claude の発言 */
   last_assistant_message?: string;
-  /** Stop で、フックが差し戻した後にもう一度止まろうとしているときに真になる。 */
-  stop_hook_active?: boolean;
   notification_type?: string;
   message?: string;
   tool_name?: string;
@@ -34,8 +31,7 @@ export type HookInput = {
 /** フックへの応答。PreToolUse で、ツールを使ってよいかを Claude Code に返す。UserPromptSubmit と PostToolUse で、Claude に伝えることを添える。 */
 export type HookOutput =
   | { hookSpecificOutput: { hookEventName: 'PreToolUse'; permissionDecision: 'allow' | 'deny'; permissionDecisionReason: string } }
-  | { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' | 'PostToolUse'; additionalContext: string } }
-  | { decision: 'block'; reason: string };
+  | { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' | 'PostToolUse'; additionalContext: string } };
 
 /**
  * 人間の操作を待って Claude が止まっている通知。idle_prompt は入力待ちの一覧（reply）で扱う。
@@ -338,9 +334,6 @@ export const handleHook = (input: HookInput, pid: number): HookOutput | undefine
   const responded = !input.agent_id && event === 'Stop';
   nameUntitled(meta, input, responded);
   if (responded) endFeedbackWave(input.session_id, input.last_assistant_message);
-  // 終えた作業のタスクが作業中のまま残らないよう、作業中のタスクを残して止まったら 1 回だけ差し戻す。サブエージェントの終わりでは差し戻さない。
-  const unfinished = responded ? unfinishedTasksReason(meta.agentTasks, input.stop_hook_active) : undefined;
-  if (unfinished) return { decision: 'block', reason: unfinished };
   if (event === 'PreToolUse' && input.tool_name === ENTER_WORKTREE) return enterWorktree(input.session_id, input.cwd, input.tool_input);
   if (event === 'PreToolUse' && input.tool_name === 'Bash') return prTextEdit(input.tool_input?.command) ?? prCreate(input.tool_input?.command);
   if (event === 'PreToolUse' && input.tool_name?.endsWith('create_pull_request')) return decide('deny', PR_CREATE_REASON);

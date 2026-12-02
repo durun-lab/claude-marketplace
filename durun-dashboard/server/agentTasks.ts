@@ -354,14 +354,3 @@ export const listTasks = (owner: Owner, q: TaskQuery = {}): Result => {
   if (fields) return { text: rows.map((r) => JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => ['id', 'subject', 'status', ...fields].includes(k))))).join('\n') };
   return { text: rows.map((r) => `${'  '.repeat(r.depth - 1)}${line(r, all)}${r.children ? `（下に ${r.children} 件）` : ''}`).join('\n') };
 };
-
-/**
- * 作業中のタスクを残してターンを終えようとしたときに、差し戻す理由。差し戻さないなら undefined。
- * 差し戻すのは同じ止まり方につき 1 回だけで、差し戻した後にもう一度止まったら（stopHookActive）通す。他者を待って作業中のまま終えるのは正しい動きのため。
- */
-export const unfinishedTasksReason = (tasks: AgentTask[] = [], stopHookActive = false): string | undefined => {
-  const working = tasks.filter((t) => t.status === 'in_progress');
-  if (stopHookActive || !working.length) return undefined;
-  const list = working.map((t) => `- ${t.id}: ${t.subject}`).join('\n');
-  return `ダッシュボードのタスクに、作業中のものが残っています。\n${list}\n終えたものは update_tasks で completed にしてから終えてください。待ちなら、そのまま終えてかまいません。`;
-};
