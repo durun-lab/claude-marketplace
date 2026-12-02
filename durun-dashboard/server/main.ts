@@ -17,6 +17,7 @@ import { compress, compressedFile, compressedStream, etagOf, notModified, pickEn
 import { bump, forgetCached, saveCache } from './cache.ts';
 import { CLAUDE_DIR, borrowSkills, knownSummary, peekLog, PROJECTS_DIR, SESSIONS_DIR, STATUSLINE_DIR, TASKS_DIR, readLiveSessions, forgetStat, readSubagents, saveLogSummaries, summarizeLog, trustWatchedDir } from './claude.ts';
 import { ACCOUNT_NAME, setAutoSuspend, suspendIdle, removeAccount, saveAccount, allowPermission, allowPermissions, answerCommand, runCommands, answerQuestion, archiveSession, compactSession, discardSession, flushArchives, flushQueue, forkSession, isWaiting, redeliverInterrupted, redeliver, resolveAttention, retryRemovals, sendMessage, sendQueued, SessionStateError, startSession, stopSession, submitReview, switchSession } from './deliver.ts';
+import { watchPrReviews } from './prReviewWatch.ts';
 import { makeDiagram } from './diagram.ts';
 import { docAsset, inlineAssets } from './docAssets.ts';
 import { type ExportFormat, exportHtml } from './docExport.ts';
@@ -80,6 +81,7 @@ const PR_CACHE_FILE = 'gh-pr-status-cache.json';
 // ほかのセッションが作業ツリーを使い終えたことはダッシュボードから見えないので、間を置いて試す。ゴミ箱に入れたものは、人間が claude agents などから消したかだけを確かめる。
 const REMOVE_RETRY_MS = 10 * 60_000;
 const SUSPEND_CHECK_MS = 60_000;
+const PR_REVIEW_WATCH_MS = 2 * 60_000;
 // 会話ログの要約を残す間隔。書くのに数十ミリ秒かかるので間を空け、起動し直した後に読み直すのはこの間に増えた分だけにする。
 const SAVE_SUMMARIES_MS = 5 * 60_000;
 
@@ -738,6 +740,13 @@ const bgOutputOf = (id: string, taskId: string): { output?: string } => {
   } catch {
     return {};
   }
+};
+
+/** 人間が画面で PR の担当を付け替える。sessionId が空なら担当なしにする。 */
+const setPrOwner = (url: string, sessionId: string): void => {
+  if (sessionId && !state.sessions[sessionId]) throw new HttpError(400, `unknown session: ${sessionId}`);
+  state.prOwners = { ...state.prOwners, [url]: sessionId };
+  touch();
 };
 
 /**
@@ -1505,6 +1514,7 @@ const POST_ROUTES: Route[] = [
   [/^\/api\/workflows\/([\w-]+)\/enabled$/, ([, id = ''], b) => workflowCall(() => setWorkflowEnabled(id, field<boolean>(b, 'enabled', 'boolean')))],
   [/^\/api\/learn\/toggle$/, (_, b) => setHarnessToggle(CLAUDE_DIR, harnessToggleOf(b), field<boolean>(b, 'on', 'boolean'))],
   [/^\/api\/auto-continue$/, (_, b) => setAutoContinue(field<boolean>(b, 'enabled', 'boolean'))],
+  [/^\/api\/pr-owner$/, (_, b) => setPrOwner(field<string>(b, 'url', 'string'), field<string>(b, 'sessionId', 'string'))],
   [/^\/api\/auto-suspend$/, (_, b) => setAutoSuspend(field<boolean>(b, 'enabled', 'boolean'), field<number>(b, 'minutes', 'number'))],
   [/^\/api\/agent-priority$/, (_, b) => setAgentPriority((oneOf(b, 'priority', AGENT_PRIORITIES) || 'normal') as AgentPriority)],
   [/^\/api\/auth\/([^/]+)$/, ([, id = ''], b) => answerAuth(id, field<boolean>(b, 'ok', 'boolean'))],
@@ -1784,6 +1794,15 @@ setInterval(() => {
   suspending = true;
   void suspendIdle().finally(() => (suspending = false));
 }, SUSPEND_CHECK_MS).unref();
+// 自分の PR に付いたレビューを、担当セッションへ知らせる。gh は混むと数十秒かかるので、前の回が終わるまで次の回を始めない。
+let watchingReviews = false;
+setInterval(() => {
+  if (watchingReviews) return;
+  watchingReviews = true;
+  void watchPrReviews()
+    .catch((e: Error) => console.error(`PR のレビューを読めません: ${e.message}`))
+    .finally(() => (watchingReviews = false));
+}, PR_REVIEW_WATCH_MS).unref();
 
 // 落ちる前に記録して改善要望にし、これまでどおり止まる。コードが直れば node --watch が起動し直す。
 for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
