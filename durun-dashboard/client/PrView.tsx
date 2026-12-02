@@ -110,6 +110,14 @@ const RelatedLink = ({ s, url, faded }: { s: Session; url: string; faded?: boole
     <TaskMark status={ticketStatus(s, url)} />
     <a href={href.session(s.id)}>{s.name}</a>
     {s.authoredPrs?.includes(url) && <Chip title="create_pr でこの PR を作ったセッション">作成者</Chip>}
+    {s.ownedPrs?.includes(url) ? (
+      <>
+        <Chip tone="info" title="この PR のレビューは、このセッションにだけ知らせる">担当</Chip>
+        <button type="button" class="btn btn-sm" onClick={() => void attempt('PR の担当を外す', () => api.prOwner(url, ''))}>担当を外す</button>
+      </>
+    ) : (
+      !faded && !s.archived && <button type="button" class="btn btn-sm" title="この PR のレビューを、このセッションにだけ知らせる" onClick={() => void attempt('PR の担当の付け替え', () => api.prOwner(url, s.id))}>担当にする</button>
+    )}
   </li>
 );
 

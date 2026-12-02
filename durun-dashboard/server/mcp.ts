@@ -20,6 +20,7 @@ import { addTasksUnder, delegateTask, listTasks, type NewTask, queryTasks, type 
 import { run, type RunError } from './run.ts';
 import { listedSessionViews } from './snapshot.ts';
 import { ticketSessionsText } from './ticketSessions.ts';
+import { actsFor, ownerOf } from './prOwner.ts';
 import { changed, inferFormat, newId, type SessionMeta, state, touch, writeDocFile, type StoredAttention } from './store.ts';
 
 const FALLBACK_PROTOCOL = '2025-06-18';
@@ -38,7 +39,7 @@ const INSTRUCTIONS = `durun-dashboard は、人間が複数の Claude Code セ�
 - 手順が 3 つ以上ある作業や、PR・JIRA の課題を進めるときは、/durun-dashboard:tasks スキルに沿ってタスクを登録し、進み具合を人間に見せてください。
 - PR は create_pr で作り、タイトルと本文は write_pr で書き換えてください。読んでいない PR は、先に read_pr で読んでください。
 - 仕事を別のセッションに任せるときは、claude --bg を Bash で打たずに start_session で子セッションを起動してください。子セッションへの追加の依頼は send_to_session で送ってください。子セッションの状態は list_sessions で見て、仕事を終えた子セッションは archive_session で片付けてください。
-- PR や JIRA の課題の実装を始める前に、ticket_sessions で同じチケットを見ているほかのセッションを確かめてください。作業がぶつかりそうなら、send_to_session でそのセッションと調整してください。
+- PR や JIRA の課題の実装を始める前に、ticket_sessions で同じチケットを見ているほかのセッションを確かめてください。作業がぶつかりそうなら、send_to_session でそのセッションと調整してください。PR に担当セッションがいれば、自分では進めず、send_to_session で担当へ回してください。担当セッションには、その PR に付いたレビューがダッシュボードから届きます。
 - Google Cloud（gcloud）や、Slack、Notion などの MCP サーバーの認証やログインが必要になったら、authenticate で人間に頼んでください。人間が認証を終えると結果が返ります。認証済みなら、尋ねずにすぐ返ります。
 - Web サービスにブラウザでログインしてほしいときは、authenticate の provider に browser を、url にログイン画面の URL を渡してください。人間がブラウザでログインを終えると結果が返ります。
 - 人間がメッセージに文章校正アプリを添付したら、proofread で文章を校正し、書き手の事情を知っている指摘に comment_proofread でコメントを返してください。主要な指摘にコメントを返したら、文章は直さずにターンを終えてください。人間がアプリで校正した版（v2 など）へのコメントを頼まれたら、proofread に file と version を渡して、その版の指摘を受け取ってください。人間に修正版を頼まれたら、revise_proofread に file と version を渡して作ってください。
@@ -597,6 +598,17 @@ const linkChild = (sessionId: string, task: string | undefined, childId: string)
 };
 
 
+/**
+ * ticket の PR にほかの担当セッションがいれば、止める理由を返す。担当と、担当が start_session で任せた子孫は進めてよい。
+ * 同じ指摘に複数のセッションが動き出すと、トークンを無駄にし、push もぶつかるため。
+ */
+const ownedElsewhere = (sessionId: string, ticket: string | undefined): string | undefined => {
+  if (!ticket || !/\/pull\/\d+$/.test(ticket)) return undefined;
+  const owner = ownerOf(ticket, state.sessions, state.prOwners);
+  if (!owner || actsFor(sessionId, owner, state.sessions)) return undefined;
+  return `${ticket} は、ほかのセッション（session_id: ${owner}）が担当しています。この PR のタスクは作らず、進めることがあれば send_to_session で担当へ伝えてください。担当は人間が PR の画面で付け替えられます。`;
+};
+
 /** 登録と更新では一覧を返さない。タスクの一覧で Claude のコンテキストを占めないため。 */
 const taskTool = (sessionId: string, run: (meta: SessionMeta) => { text: string; isError?: boolean; changed?: boolean }): object => {
   const meta = state.sessions[sessionId];
@@ -617,6 +629,8 @@ const updateTasksTool = (sessionId: string, updates: ToolArgs[]): object => {
     }
     const meta = state.sessions[sessionId];
     if (!meta) return { text: 'このセッションはまだダッシュボードに登録されていません。', isError: true };
+    const blocked = str(u.status) === 'in_progress' ? ownedElsewhere(sessionId, meta.agentTasks?.find((t) => t.id === id)?.ticket) : undefined;
+    if (blocked) return { text: `進めませんでした。${blocked}`, isError: true };
     return updateTask(meta, id, state.sessions, { status: str(u.status), subject: str(u.subject), description: typeof u.description === 'string' ? u.description : undefined, addBlockedBy: u.add_blocked_by, removeBlockedBy: u.remove_blocked_by, parent: typeof u.parent === 'string' ? u.parent : undefined });
   });
   if (results.some((r) => 'changed' in r && r.changed)) touch();
@@ -937,8 +951,12 @@ const callTool = (req: IncomingMessage, res: ServerResponse, rpcId: RpcId, param
       return void showBranches(req, sessionId, args).then((result) => send(res, { id: rpcId, result }));
     case 'set_task':
       return send(res, { id: rpcId, result: setTask(sessionId, args) });
-    case 'create_tasks':
-      return send(res, { id: rpcId, result: taskTool(sessionId, (m) => addTasksUnder(m, Array.isArray(args.tasks) ? (args.tasks as NewTask[]) : [], state.sessions, { ticketOf })) });
+    case 'create_tasks': {
+      const given = Array.isArray(args.tasks) ? (args.tasks as NewTask[]) : [];
+      const blocked = given.map((t) => (typeof t === 'object' && typeof t?.ticket === 'string' ? ownedElsewhere(sessionId, ticketOf(t.ticket)?.url) : undefined)).find(Boolean);
+      if (blocked) return send(res, { id: rpcId, result: textResult(`登録しませんでした。${blocked}`, true) });
+      return send(res, { id: rpcId, result: taskTool(sessionId, (m) => addTasksUnder(m, given, state.sessions, { ticketOf })) });
+    }
     // update_task は、update_tasks にまとめる前の名前。ツールの一覧を読み直す前のセッションのために受け付ける。
     case 'update_task':
       return send(res, { id: rpcId, result: updateTasksTool(sessionId, [args]) });

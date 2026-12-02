@@ -17,6 +17,13 @@ const badgeOf = (s: Session, ticket: string): string | undefined => {
 
 /** self を除いた、ticket をバッジにしているセッション。チケットをタスクにしたセッションを先に、アーカイブ済みを後に並べる。 */
 export const ticketSessionsText = (sessions: Session[], ticket: string, self: string): string => {
+  // PR の担当。担当がいれば、ほかのセッションは子セッションを立てたりタスクにしたりせず、担当へ回す。
+  const owner = sessions.find((s) => { const url = badgeOf(s, ticket); return !!url && !!s.ownedPrs?.includes(url); });
+  const head = owner ? (owner.id === self ? `${ticket} の担当はこのセッションです。\n` : `${ticket} の担当: session_id ${owner.id}（${owner.name}）。進めることがあれば send_to_session で担当へ回してください。\n`) : '';
+  return head + ticketRows(sessions, ticket, self, owner?.id);
+};
+
+const ticketRows = (sessions: Session[], ticket: string, self: string, owner: string | undefined): string => {
   const rows = sessions
     .filter((s) => s.id !== self)
     .flatMap((s) => {
@@ -26,6 +33,6 @@ export const ticketSessionsText = (sessions: Session[], ticket: string, self: st
     .sort((a, b) => Number(a.s.archived) - Number(b.s.archived) || Number(b.task !== undefined) - Number(a.task !== undefined));
   if (!rows.length) return `${ticket} をバッジにしているほかのセッションはありません。`;
   return rows
-    .map(({ s, task }) => `- session_id: ${s.id}、名前: ${s.name}、状態: ${s.archived ? 'アーカイブ済み' : STATUS_LABEL[s.status]}、リポジトリ: ${s.repo}${s.branch ? `、ブランチ: ${s.branch}` : ''}${task ? `、このチケットのタスク: ${TASK_LABEL[task]}` : ''}`)
+    .map(({ s, task }) => `- session_id: ${s.id}、名前: ${s.name}、状態: ${s.archived ? 'アーカイブ済み' : STATUS_LABEL[s.status]}、リポジトリ: ${s.repo}${s.branch ? `、ブランチ: ${s.branch}` : ''}${task ? `、このチケットのタスク: ${TASK_LABEL[task]}` : ''}${s.id === owner ? '、担当' : ''}`)
     .join('\n');
 };

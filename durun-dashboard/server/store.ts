@@ -197,6 +197,10 @@ type State = {
   autoSuspend?: boolean;
   /** セッション自動休止までの分。無ければ DEFAULT_SUSPEND_MINUTES。 */
   autoSuspendMinutes?: number;
+  /** 人間が画面で決めた PR の担当セッション。PR の URL からセッションの id、空文字なら担当なし。 */
+  prOwners?: Record<string, string>;
+  /** 担当へ知らせた PR のレビュー。since は見張りを始めた時刻で、それより前のレビューは知らせない。seen は開いた PR ごとの知らせたレビューの id。 */
+  prReviews?: { since: number; seen: Record<string, string[]> };
   /** ムービーメーカーで最近開いたプロジェクトのフォルダー。新しい順。 */
   mmRecentProjects?: string[];
   /**

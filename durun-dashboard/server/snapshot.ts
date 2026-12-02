@@ -16,6 +16,7 @@ import { notionEnabled } from './notion.ts';
 import { proofCommentedAt } from './proofFiles.ts';
 import { accountRateLimits, currentRateLimits } from './rateLimits.ts';
 import { viewTasks } from './agentTasks.ts';
+import { ownerOf } from './prOwner.ts';
 import { ensureSession, newId, persist, state, type SessionMeta } from './store.ts';
 import { TIMELINE_KEEP_MS, noteTimeline } from './timeline.ts';
 import { type Conversation, peekReplies, peekSummary, peekWaiting } from './suggest.ts';
@@ -278,6 +279,7 @@ const buildSession = (meta: SessionMeta, live: claude.LiveSession | undefined, i
     slack: slackRefs(meta, log),
     related: relatedOf(meta, log, ids),
     authoredPrs: meta.authoredPrs,
+    ownedPrs: meta.archived ? undefined : prs.filter((p) => ownerOf(p.url, state.sessions, state.prOwners) === meta.id).map((p) => p.url),
     issues: shown(badges.flatMap((b) => (b.kind === 'issue' && badgeIssue(b.url, keep)) || [])),
     usage: buildUsage(meta.id, log, subs),
     archived: meta.archived,
