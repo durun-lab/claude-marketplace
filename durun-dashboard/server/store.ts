@@ -197,6 +197,8 @@ type State = {
   autoSuspend?: boolean;
   /** セッション自動休止までの分。無ければ DEFAULT_SUSPEND_MINUTES。 */
   autoSuspendMinutes?: number;
+  /** 外部の値のキャッシュの生存期間（分）。これより短い間隔では読み直さない。無ければ DEFAULT_CACHE_MINUTES。 */
+  cacheMinutes?: number;
   /** 人間が画面で決めた PR の担当セッション。PR の URL からセッションの id、空文字なら担当なし。 */
   prOwners?: Record<string, string>;
   /** 担当へ知らせた PR のレビュー。since は見張りを始めた時刻で、それより前のレビューは知らせない。seen は開いた PR ごとの知らせたレビューの id。 */

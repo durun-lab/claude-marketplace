@@ -1,22 +1,28 @@
 // 外部の情報源（gh、JIRA、Notion、haiku）から読んだ値を、キーごとに覚えておく。
-// 覚えた値はファイルにも残し、サーバーを起動し直した直後から返す。古くなった値は返してから裏で読み直し、変わったら画面に知らせる。
+// 覚えた値は SQLite にも残し、サーバーを起動し直した直後から返す。古くなった値は返してから裏で読み直し、変わったら画面に知らせる。
+// 値は数千件・数十 MB になるので、変わったキーの行だけを書く。前はファイル全体を書き直していた。
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, changed } from './store.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { DATA_DIR, changed, state } from './store.ts';
 
-const FILE = path.join(DATA_DIR, 'cache.json');
+const DB_FILE = path.join(DATA_DIR, 'cache.sqlite');
+// SQLite に移す前の置き場。起動したときに残っていれば、中身を移して名前を変える。
+const LEGACY_FILE = path.join(DATA_DIR, 'cache.json');
 const SAVE_DELAY_MS = 1000;
-// これより前に読んだ値は、ファイルに残さない。
+// これより前に読んだ値は、起動したときに消す。
 const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 // maxAge の無い値を裏で読み直せなかったとき、次に試すまで空ける時間。
 const RETRY_MS = 60_000;
+/** キャッシュの生存期間の既定（分）。コントロールパネルのパフォーマンスで変える。 */
+export const DEFAULT_CACHE_MINUTES = 30;
 
 /** at は読んだ時刻。input は値を作った材料のハッシュ。 */
 type Entry = { value: unknown; at: number; input?: string };
 
 /**
- * maxAge は、これより古い値を読み直す時間（ミリ秒）。無ければ時間では古くならない。
+ * maxAge は、これより古い値を読み直す時間（ミリ秒）。無ければ時間では古くならない。人間が決めた生存期間より短ければ、生存期間まで延ばす。
  * input は値を作った材料で、覚えた値の材料と違えば読み直す。
  * wait は、古い値を返さずに、読み直し終えるのを待つ。古い値では役に立たないときに使う。peekCached では、読み直し終えるまで値を返さない。
  * fresh は、人間が「更新」を押したときに渡す。覚えた値が古くなくても読み直し、読み終えるのを待つ。
@@ -24,36 +30,68 @@ type Entry = { value: unknown; at: number; input?: string };
  */
 export type Policy = { maxAge?: number; input?: string; wait?: boolean; fresh?: boolean; keep?: boolean };
 
-const readFile = (): Map<string, Entry> => {
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const db = new DatabaseSync(DB_FILE);
+db.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL, input TEXT)');
+const upsert = db.prepare('INSERT INTO entries (key, value, at, input) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at, input = excluded.input');
+const remove = db.prepare('DELETE FROM entries WHERE key = ?');
+
+const writeAll = (rows: Iterable<[string, Entry]>): void => {
+  db.exec('BEGIN');
   try {
-    return new Map(Object.entries(JSON.parse(fs.readFileSync(FILE, 'utf8')) as Record<string, Entry>));
-  } catch {
-    // 無いか壊れていれば、空から覚え直す。覚えた値は読み直せば戻る。
-    return new Map();
+    for (const [key, e] of rows) upsert.run(key, JSON.stringify(e.value ?? null), e.at, e.input ?? null);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
 };
 
-const entries = readFile();
+/** cache.json の中身を SQLite へ移す。壊れていれば移さずに捨てる。覚えた値は読み直せば戻る。 */
+const migrateLegacy = (): void => {
+  if (!fs.existsSync(LEGACY_FILE)) return;
+  try {
+    writeAll(Object.entries(JSON.parse(fs.readFileSync(LEGACY_FILE, 'utf8')) as Record<string, Entry>));
+  } catch (err) {
+    console.error(`cache.json を移せません: ${(err as Error).message}`);
+  }
+  fs.renameSync(LEGACY_FILE, `${LEGACY_FILE}.migrated`);
+};
+
+const readDb = (): Map<string, Entry> => {
+  migrateLegacy();
+  db.prepare('DELETE FROM entries WHERE at < ?').run(Date.now() - KEEP_MS);
+  const rows = db.prepare('SELECT key, value, at, input FROM entries').all() as { key: string; value: string; at: number; input: string | null }[];
+  return new Map(rows.map((r) => [r.key, { value: JSON.parse(r.value) as unknown, at: r.at, input: r.input ?? undefined }]));
+};
+
+const entries = readDb();
 // 読み込み中のもの。キーと材料の組みごとに 1 つにまとめる。
 const running = new Map<string, Promise<unknown>>();
 const failedAt = new Map<string, number>();
+// 書き残していない、変わったか消えたキー。
+const dirty = new Set<string>();
 // 起動し直しても、画面が覚えている前の版と重ならないよう、起動した時刻から数える。
 let version = Date.now();
 let saveTimer: NodeJS.Timeout | undefined;
 
+/** 変わったキーの行を書き、消えたキーの行を消す。 */
 export const saveCache = (): void => {
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  const since = Date.now() - KEEP_MS;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([...entries].filter(([, e]) => e.at > since))));
-  fs.renameSync(tmp, FILE);
+  const keys = [...dirty];
+  dirty.clear();
+  for (const key of keys) if (!entries.has(key)) remove.run(key);
+  writeAll(keys.flatMap((key) => (entries.has(key) ? [[key, entries.get(key) as Entry] as [string, Entry]] : [])));
 };
 
-const scheduleSave = (): void => {
+const scheduleSave = (...keys: string[]): void => {
+  for (const key of keys) dirty.add(key);
   saveTimer ??= setTimeout(saveCache, SAVE_DELAY_MS).unref();
 };
+
+/** 読み直すまでの時間。人間が決めた生存期間より短い maxAge は、生存期間まで延ばし、外部への問い合わせを減らす。 */
+const ageOf = (p: Policy): number => (p.maxAge === undefined ? Infinity : Math.max(p.maxAge, (state.cacheMinutes ?? DEFAULT_CACHE_MINUTES) * 60_000));
 
 /** 画面が持っている値が古くなったことを知らせ、取り直させる。 */
 export const bump = (): void => {
@@ -63,7 +101,7 @@ export const bump = (): void => {
 
 const digest = (input: string | undefined): string | undefined => input && createHash('sha1').update(input).digest('base64url');
 
-const isStale = (e: Entry, p: Policy): boolean => !!p.fresh || (!p.keep && (e.input !== digest(p.input) || Date.now() - e.at > (p.maxAge ?? Infinity)));
+const isStale = (e: Entry, p: Policy): boolean => !!p.fresh || (!p.keep && (e.input !== digest(p.input) || Date.now() - e.at > ageOf(p)));
 
 /**
  * load を呼んで覚える。同じキーと材料の読み込みが進んでいれば、それを待つ。fresh なら、進んでいる読み込みより後に始めたものを覚える。
@@ -81,7 +119,7 @@ const reload = <T,>(key: string, p: Policy, load: () => Promise<T>): Promise<T> 
       const before = entries.get(key);
       entries.set(key, { value, at: Date.now(), input });
       failedAt.delete(key);
-      scheduleSave();
+      scheduleSave(key);
       // 無い値を待たずに返した画面にも、届いた値を取り直させる。
       if (!before || before.input !== input || JSON.stringify(before.value) !== JSON.stringify(value)) bump();
       return value;
@@ -117,7 +155,7 @@ const later = <T,>(load: () => Promise<T>) => (): Promise<T> =>
  * 読めなかったことも画面に知らせ、読み込み中と見せていた表示を改めさせる。
  */
 const refreshLater = (key: string, p: Policy, load: () => Promise<unknown>): void => {
-  if (Date.now() - (failedAt.get(key) ?? -Infinity) < (p.maxAge ?? RETRY_MS)) return;
+  if (Date.now() - (failedAt.get(key) ?? -Infinity) < (p.maxAge === undefined ? RETRY_MS : ageOf(p))) return;
   reload(key, p, later(load)).catch((e: unknown) => {
     console.error(`${key} を読み直せません: ${(e as Error).message?.split('\n')[0]}`);
     bump();
@@ -150,9 +188,12 @@ export const cachedAt = (key: string): number | undefined => entries.get(key)?.a
 /** 外部に書き込んだ後に、その値を忘れる。文字列は同じキー、正規表現は合うキーを忘れ、次に読むときは読み終えるのを待たせる。 */
 export const forgetCached = (...keys: (string | RegExp)[]): void => {
   const match = (key: string): boolean => keys.some((k) => (typeof k === 'string' ? k === key : k.test(key)));
-  for (const key of entries.keys()) if (match(key)) entries.delete(key);
+  for (const key of entries.keys()) {
+    if (!match(key)) continue;
+    entries.delete(key);
+    scheduleSave(key);
+  }
   for (const id of running.keys()) if (match(id.slice(0, id.indexOf('\0')))) running.delete(id);
-  scheduleSave();
   bump();
 };
 
@@ -160,9 +201,10 @@ export const forgetCached = (...keys: (string | RegExp)[]): void => {
 export const copyCached = (from: string, to: string): void => {
   for (const [key, e] of [...entries]) {
     const copy = key.replaceAll(from, to);
-    if (copy !== key && !entries.has(copy)) entries.set(copy, e);
+    if (copy === key || entries.has(copy)) continue;
+    entries.set(copy, e);
+    scheduleSave(copy);
   }
-  scheduleSave();
   bump();
 };
 
