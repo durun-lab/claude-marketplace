@@ -594,6 +594,8 @@ export type Snapshot = {
   autoContinue?: boolean;
   /** エージェントのプロセスの優先度。前に受け取ったスナップショットには無いことがある。 */
   agentPriority?: AgentPriority;
+  /** 外部の値のキャッシュの生存期間（分）。前に受け取ったスナップショットには無いことがある。 */
+  cacheMinutes?: number;
   /** セッション自動休止と、休止までの分。前に受け取ったスナップショットには無いことがある。 */
   autoSuspend?: { enabled: boolean; minutes: number };
   /** 人間に確かめている認証。求めた順。前に受け取ったスナップショットには無いことがある。 */

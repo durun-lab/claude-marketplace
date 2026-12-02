@@ -230,6 +230,7 @@ export const api = {
   setClaudeSetting: (key: string, value: unknown) => postJson('/api/settings/claude', { key, value }),
   harnessToggle: ({ setting, key }: HarnessToggle, on: boolean) => postJson('/api/learn/toggle', { setting, key, on }),
   autoContinue: (enabled: boolean) => postJson<void>('/api/auto-continue', { enabled }),
+  cacheMinutes: (minutes: number) => postJson<void>('/api/cache-minutes', { minutes }),
   autoSuspend: (enabled: boolean, minutes: number) => postJson<void>('/api/auto-suspend', { enabled, minutes }),
   agentPriority: (priority: AgentPriority) => postJson<void>('/api/agent-priority', { priority }),
   assistant: (messages: AssistantMessage[], sessionId: string) => postJson<AssistantReply>('/api/assistant', { messages, sessionId }),

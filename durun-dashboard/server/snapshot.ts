@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type Attention, type BgTask, promptKind, type Session, type SessionStatus, type Snapshot, type Subagent, type TimelineRow, type Usage } from '../shared/types.ts';
 import { authRequests, claudeLoginState } from './auth.ts';
-import { cacheVersion } from './cache.ts';
+import { DEFAULT_CACHE_MINUTES, cacheVersion } from './cache.ts';
 import * as claude from './claude.ts';
 import { DEFAULT_SUSPEND_MINUTES, accountNames, autoActionOf, isAllowable, trashOf } from './deliver.ts';
 import { isHelperSession } from './haiku.ts';
@@ -476,6 +476,7 @@ export const buildSnapshot = (): Snapshot => {
     workflows: workflowState(),
     autoContinue: !!state.autoContinue,
     agentPriority: state.agentPriority ?? 'normal',
+    cacheMinutes: state.cacheMinutes ?? DEFAULT_CACHE_MINUTES,
     autoSuspend: { enabled: state.autoSuspend !== false, minutes: state.autoSuspendMinutes ?? DEFAULT_SUSPEND_MINUTES },
     auth: authRequests(),
     claudeLogin: claudeLoginState(),

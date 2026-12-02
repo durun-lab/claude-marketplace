@@ -742,6 +742,12 @@ const bgOutputOf = (id: string, taskId: string): { output?: string } => {
   }
 };
 
+/** キャッシュの生存期間を変える。1 分以上。 */
+const setCacheMinutes = (minutes: number): void => {
+  state.cacheMinutes = Math.max(1, Math.round(minutes));
+  touch();
+};
+
 /** 人間が画面で PR の担当を付け替える。sessionId が空なら担当なしにする。 */
 const setPrOwner = (url: string, sessionId: string): void => {
   if (sessionId && !state.sessions[sessionId]) throw new HttpError(400, `unknown session: ${sessionId}`);
@@ -1514,6 +1520,7 @@ const POST_ROUTES: Route[] = [
   [/^\/api\/workflows\/([\w-]+)\/enabled$/, ([, id = ''], b) => workflowCall(() => setWorkflowEnabled(id, field<boolean>(b, 'enabled', 'boolean')))],
   [/^\/api\/learn\/toggle$/, (_, b) => setHarnessToggle(CLAUDE_DIR, harnessToggleOf(b), field<boolean>(b, 'on', 'boolean'))],
   [/^\/api\/auto-continue$/, (_, b) => setAutoContinue(field<boolean>(b, 'enabled', 'boolean'))],
+  [/^\/api\/cache-minutes$/, (_, b) => setCacheMinutes(field<number>(b, 'minutes', 'number'))],
   [/^\/api\/pr-owner$/, (_, b) => setPrOwner(field<string>(b, 'url', 'string'), field<string>(b, 'sessionId', 'string'))],
   [/^\/api\/auto-suspend$/, (_, b) => setAutoSuspend(field<boolean>(b, 'enabled', 'boolean'), field<number>(b, 'minutes', 'number'))],
   [/^\/api\/agent-priority$/, (_, b) => setAgentPriority((oneOf(b, 'priority', AGENT_PRIORITIES) || 'normal') as AgentPriority)],
