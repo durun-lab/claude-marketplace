@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addTasks, addTasksUnder, changeTask, delegateTask, moveDelegatedSteps, listTasks, queryTasks, updateTask, viewTasks, withLiveRoot } from '../server/agentTasks.ts';
+import { addTasks, addTasksUnder, changeTask, delegateTask, moveDelegatedSteps, listTasks, queryTasks, updateTask, viewTasks, withLiveRoot, unfinishedTasksReason } from '../server/agentTasks.ts';
 import type { AgentTask } from '../shared/types.ts';
 
 test('タスクは通し番号で登録し、状態と内容を変えて消せ、一覧は既定で完了していないものだけを返す', () => {
@@ -185,4 +185,15 @@ test('子セッションに任せたタスクの下に親が置いた手順は�
   // 親が自分のタスクの親を、任せたタスクに付け替えても移す。
   updateTask(parent, '2', sessions, { parent: '1' });
   assert.deepEqual([parent.agentTasks?.map((t) => t.id), child.agentTasks?.at(-1)?.subject], [['1'], '別の作業']);
+});
+
+test('作業中のタスクを残して止まると 1 回だけ差し戻し、止まり直すと通す', () => {
+  const tasks = [
+    { id: '1', subject: '実装', status: 'in_progress' as const, createdAt: 0 },
+    { id: '2', subject: '調査', status: 'completed' as const, createdAt: 0 },
+  ];
+  assert.match(unfinishedTasksReason(tasks) ?? '', /- 1: 実装/);
+  assert.equal(unfinishedTasksReason(tasks, true), undefined);
+  assert.equal(unfinishedTasksReason([tasks[1] as (typeof tasks)[number]]), undefined);
+  assert.equal(unfinishedTasksReason(undefined), undefined);
 });
