@@ -108,6 +108,21 @@ const isCompactWindow = (v: unknown): v is number => Number.isInteger(v) && (v a
 
 const agentPath = (dir: string, id: string): string => path.join(dir, `${id}.md`);
 
+const texts = new Map<string, { mtimeMs: number; size: number; text: string }>();
+// 更新時刻の刻みが粗いファイルシステムでは、続けて書き直しても更新時刻が変わらないことがある。書かれたばかりのファイルは覚えない。
+const SETTLED_MS = 2000;
+
+/** ファイルの中身。定義は 1 秒ごとに読み直し、混んだマシンではファイルを開くのが遅いので、更新時刻と大きさが変わっていなければ前に読んだ中身を返す。 */
+const readText = (file: string): string => {
+  const { mtimeMs, size } = fs.statSync(file);
+  const hit = texts.get(file);
+  if (hit?.mtimeMs === mtimeMs && hit.size === size) return hit.text;
+  const text = fs.readFileSync(file, 'utf8');
+  if (Date.now() - mtimeMs > SETTLED_MS) texts.set(file, { mtimeMs, size, text });
+  else texts.delete(file);
+  return text;
+};
+
 /** 使う agent のファイル。フォルダーの <id>.md を、同梱の agent より先に使う。 */
 const agentFileOf = (dir: string, id: string): string => {
   const own = agentPath(dir, id);
@@ -115,7 +130,7 @@ const agentFileOf = (dir: string, id: string): string => {
   return !fs.existsSync(own) && fs.existsSync(bundled) ? bundled : own;
 };
 
-const readAgent = (file: string): Agent => (fs.existsSync(file) ? parseAgent(fs.readFileSync(file, 'utf8')) : { lines: [], body: '' });
+const readAgent = (file: string): Agent => (fs.existsSync(file) ? parseAgent(readText(file)) : { lines: [], body: '' });
 
 /** workflow.json の設定と agent の指示を合わせて、1 つの定義にする。 */
 export const defOf = (id: string, dir: string, raw: unknown, agent: Agent, agentFile = agentPath(dir, id)): WorkflowDef => {
@@ -158,7 +173,7 @@ const readDir = (dir: string): WorkflowDef | undefined => {
   const id = path.basename(dir);
   let settings: string;
   try {
-    settings = fs.readFileSync(path.join(dir, SETTINGS_FILE), 'utf8');
+    settings = readText(path.join(dir, SETTINGS_FILE));
   } catch {
     return undefined;
   }

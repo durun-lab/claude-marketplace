@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actsFor, newReviews, ownerOf, REVIEW_QUIET_MS, type AuthoredPr } from '../server/prOwner.ts';
+import { actsFor, newReviews, ownerOf, owns, REVIEW_QUIET_MS, type AuthoredPr } from '../server/prOwner.ts';
 
 const PR = 'https://github.com/acme/web/pull/12';
 const task = (status: 'pending' | 'in_progress' | 'completed') => ({ id: '1', subject: '#12', status, createdAt: 0, ticket: PR });
@@ -25,6 +25,18 @@ test('作成者がアーカイブされたら、PR をタスクにしたセッ�
   assert.equal(ownerOf(PR, { impl: sessions.impl }), undefined);
   // 人間が決めた担当がアーカイブされたら、決め方どおりの候補に戻る。
   assert.equal(ownerOf(PR, sessions, { [PR]: 'impl' }), 'working');
+});
+
+test('owns は、人間が決めた担当・作成者・タスクのどれで決まっても、ownerOf と同じ担当になる', () => {
+  const sessions = {
+    impl: { id: 'impl', authoredPrs: [PR] },
+    triage: { id: 'triage', agentTasks: [task('in_progress')] },
+    other: { id: 'other' },
+  };
+  const { triage, other } = sessions;
+  for (const [all, overrides] of [[sessions, {}], [sessions, { [PR]: 'other' }], [sessions, { [PR]: '' }], [{ triage, other }, {}]] as const) {
+    for (const s of Object.values(all)) assert.equal(owns(s, PR, all, overrides), ownerOf(PR, all, overrides) === s.id);
+  }
 });
 
 test('担当が任せた子孫は担当と同じく進めてよい', () => {

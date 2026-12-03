@@ -24,6 +24,10 @@ export const ownerOf = (url: string, sessions: Record<string, Candidate>, overri
     .sort((a, b) => rank(a) - rank(b))[0]?.id;
 };
 
+/** s が url の PR の担当か。スナップショットのたびに全セッションの全 PR で呼ぶので、担当の候補になる PR だけ、全セッションを見て確かめる。 */
+export const owns = (s: Candidate, url: string, sessions: Record<string, Candidate>, overrides: Record<string, string> = {}): boolean =>
+  (overrides[url] === s.id || !!s.authoredPrs?.includes(url) || !!s.agentTasks?.some((t) => t.ticket === url)) && ownerOf(url, sessions, overrides) === s.id;
+
 /** id のセッションが owner か、owner が start_session で起動した子孫か。担当が任せた子セッションは、担当と同じく PR を進めてよい。 */
 export const actsFor = (id: string, owner: string, sessions: Record<string, Candidate>): boolean => {
   const seen = new Set<string>();
