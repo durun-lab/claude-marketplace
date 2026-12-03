@@ -33,6 +33,10 @@ export type Policy = { maxAge?: number; input?: string; wait?: boolean; fresh?: 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL, input TEXT)');
+// 読めなかったキー。起動し直しても、読めない課題や PR を起動のたびに読み直さないよう残す。
+db.exec('CREATE TABLE IF NOT EXISTS failures (key TEXT PRIMARY KEY, at INTEGER NOT NULL, message TEXT NOT NULL)');
+const upsertFailure = db.prepare('INSERT INTO failures (key, at, message) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at, message = excluded.message');
+const removeFailure = db.prepare('DELETE FROM failures WHERE key = ?');
 const upsert = db.prepare('INSERT INTO entries (key, value, at, input) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at, input = excluded.input');
 const remove = db.prepare('DELETE FROM entries WHERE key = ?');
 
@@ -68,7 +72,9 @@ const readDb = (): Map<string, Entry> => {
 const entries = readDb();
 // 読み込み中のもの。キーと材料の組みごとに 1 つにまとめる。
 const running = new Map<string, Promise<unknown>>();
-const failedAt = new Map<string, number>();
+const failures = new Map(
+  (db.prepare('SELECT key, at, message FROM failures').all() as { key: string; at: number; message: string }[]).map((r) => [r.key, { at: r.at, message: r.message }]),
+);
 // 書き残していない、変わったか消えたキー。
 const dirty = new Set<string>();
 // 起動し直しても、画面が覚えている前の版と重ならないよう、起動した時刻から数える。
@@ -118,14 +124,16 @@ const reload = <T,>(key: string, p: Policy, load: () => Promise<T>): Promise<T> 
       if (running.get(id) !== task) return value;
       const before = entries.get(key);
       entries.set(key, { value, at: Date.now(), input });
-      failedAt.delete(key);
+      if (failures.delete(key)) removeFailure.run(key);
       scheduleSave(key);
       // 無い値を待たずに返した画面にも、届いた値を取り直させる。
       if (!before || before.input !== input || JSON.stringify(before.value) !== JSON.stringify(value)) bump();
       return value;
     },
     (e: unknown) => {
-      failedAt.set(key, Date.now());
+      const failure = { at: Date.now(), message: (e as Error)?.message ?? String(e) };
+      failures.set(key, failure);
+      upsertFailure.run(key, failure.at, failure.message);
       throw e;
     },
   );
@@ -150,12 +158,18 @@ const later = <T,>(load: () => Promise<T>) => (): Promise<T> =>
     if (starts.push(resolve) === 1) setImmediate(startNext);
   }).then(load);
 
+/** 読めなかったのが、読み直すまでの時間（maxAge が無ければ RETRY_MS）より最近なら、その失敗。 */
+const recentFailure = (key: string, p: Policy): { at: number; message: string } | undefined => {
+  const f = failures.get(key);
+  return f && Date.now() - f.at < (p.maxAge === undefined ? RETRY_MS : ageOf(p)) ? f : undefined;
+};
+
 /**
  * 裏で読み直す。失敗したら、maxAge か RETRY_MS が過ぎるまで試さない。スナップショットを作るたびに外部へ問い合わせが積もらないようにする。
  * 読めなかったことも画面に知らせ、読み込み中と見せていた表示を改めさせる。
  */
 const refreshLater = (key: string, p: Policy, load: () => Promise<unknown>): void => {
-  if (Date.now() - (failedAt.get(key) ?? -Infinity) < (p.maxAge === undefined ? RETRY_MS : ageOf(p))) return;
+  if (recentFailure(key, p)) return;
   reload(key, p, later(load)).catch((e: unknown) => {
     console.error(`${key} を読み直せません: ${(e as Error).message?.split('\n')[0]}`);
     bump();
@@ -169,6 +183,9 @@ const refreshLater = (key: string, p: Policy, load: () => Promise<unknown>): voi
 export const cached = async <T,>(key: string, p: Policy, load: () => Promise<T>): Promise<T> => {
   const e = entries.get(key);
   if (e && !isStale(e, p)) return e.value as T;
+  // 覚えた値が無くても、読めなかった直後なら読み直さずに同じ失敗を返す。画面やスナップショットが呼ぶたびに外部へ問い合わせないため。
+  const failed = !p.fresh && !e ? recentFailure(key, p) : undefined;
+  if (failed) throw new Error(failed.message);
   if (!e || p.wait || p.fresh) return reload(key, p, load);
   refreshLater(key, p, load);
   return e.value as T;
@@ -194,6 +211,8 @@ export const forgetCached = (...keys: (string | RegExp)[]): void => {
     scheduleSave(key);
   }
   for (const id of running.keys()) if (match(id.slice(0, id.indexOf('\0')))) running.delete(id);
+  // 書き込んだ後は、前に読めなかったことも忘れて読み直させる。
+  for (const key of failures.keys()) if (match(key) && failures.delete(key)) removeFailure.run(key);
   bump();
 };
 
