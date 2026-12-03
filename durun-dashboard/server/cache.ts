@@ -169,7 +169,8 @@ const recentFailure = (key: string, p: Policy): { at: number; message: string } 
  * 読めなかったことも画面に知らせ、読み込み中と見せていた表示を改めさせる。
  */
 const refreshLater = (key: string, p: Policy, load: () => Promise<unknown>): void => {
-  if (recentFailure(key, p)) return;
+  // 読み込み中なら、その読み込みが覚えて知らせるので、待ち手を足さない。足すと、失敗を待ち手の数だけ書き出す。
+  if (recentFailure(key, p) || refreshing(key, p.input)) return;
   reload(key, p, later(load)).catch((e: unknown) => {
     console.error(`${key} を読み直せません: ${(e as Error).message?.split('\n')[0]}`);
     bump();
