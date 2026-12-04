@@ -606,11 +606,52 @@ const JIRA_MAX_AGE = 30_000;
 export const jiraIssue = (key: string, keep = false): JiraIssue => {
   const badge = JIRA_AUTH
     ? peekCached(`jira-issue-v2:${key}`, { maxAge: JIRA_BADGE_MAX_AGE, keep }, async () => {
-        const { fields } = await jiraFetch<JiraIssueBody>(`issue/${encodeURIComponent(key)}?fields=summary,status`);
+        const { fields } = await readBadge(key);
         return { summary: fields?.summary, status: fields?.status?.name, statusCategory: fields?.status?.statusCategory?.key };
       })
     : undefined;
   return { key, url: browseUrl(key), ...badge };
+};
+
+// bulkfetch で 1 回に読める課題の数。
+const JIRA_BULK_MAX = 100;
+// 裏の読み直しは 1 件ずつ始まるので、これだけ待って集めてからまとめて読む。
+const BADGE_BATCH_MS = 100;
+type BadgeWaiter = { resolve: (issue: JiraIssueBody) => void; reject: (e: Error) => void };
+let badgeQueue = new Map<string, BadgeWaiter[]>();
+let badgeTimer: NodeJS.Timeout | undefined;
+
+/**
+ * バッジの題名とステータスは、すべてのセッションの課題の分が同じころに古くなる。1 件ずつ読むと JIRA の利用制限に掛かるので、bulkfetch でまとめて読む。
+ * 消えた課題や見えない課題は、ほかの課題を巻き込まずに、その課題だけ失敗にする。
+ */
+const readBadge = (key: string): Promise<JiraIssueBody> =>
+  new Promise((resolve, reject) => {
+    badgeQueue.set(key, [...(badgeQueue.get(key) ?? []), { resolve, reject }]);
+    badgeTimer ??= setTimeout(flushBadges, BADGE_BATCH_MS);
+  });
+
+const flushBadges = async (): Promise<void> => {
+  const batch = badgeQueue;
+  badgeQueue = new Map();
+  badgeTimer = undefined;
+  const keys = [...batch.keys()];
+  for (let i = 0; i < keys.length; i += JIRA_BULK_MAX) {
+    const chunk = keys.slice(i, i + JIRA_BULK_MAX);
+    try {
+      const { issues = [] } = await jiraFetch<{ issues?: (JiraIssueBody & { key: string })[] }>('issue/bulkfetch', {
+        method: 'POST',
+        body: JSON.stringify({ issueIdsOrKeys: chunk, fields: ['summary', 'status'] }),
+      });
+      const found = new Map(issues.map((issue) => [issue.key, issue]));
+      for (const key of chunk) {
+        const issue = found.get(key);
+        for (const w of batch.get(key) ?? []) issue ? w.resolve(issue) : w.reject(new Error(`${key} は JIRA で見つかりません`));
+      }
+    } catch (e) {
+      for (const key of chunk) for (const w of batch.get(key) ?? []) w.reject(e as Error);
+    }
+  }
 };
 
 let refreshedAt = 0;
@@ -656,7 +697,7 @@ export const searchJira = async (jql: string, max: number, fields = SEARCH_FIELD
   do {
     const query = new URLSearchParams({ jql, maxResults: String(max - issues.length), fields });
     if (nextPageToken) query.set('nextPageToken', nextPageToken);
-    const res = await fetch(`${JIRA_BASE}/rest/api/3/search/jql?${query}`, { headers: { authorization: JIRA_AUTH, accept: 'application/json' } });
+    const res = await jiraResponse(`search/jql?${query}`);
     const body = (await res.json().catch(() => ({}))) as JiraSearchBody;
     if (!res.ok) throw new Error(body.errorMessages?.join(' ') || `HTTP ${res.status}`);
     issues.push(...(body.issues ?? []));
@@ -808,12 +849,23 @@ type JiraIssueBody = {
 // ponytail: 子の課題は先頭の 100 件まで。超える Epic が出たら、件数とページ送りを足す。
 const JIRA_CHILDREN_MAX = 100;
 
-const jiraFetch = async <T,>(apiPath: string, init?: RequestInit): Promise<T> => {
+// JIRA の利用制限に掛かったら、求められた間（無ければこれだけ）は問い合わせない。制限中に問い合わせ続けると、制限が延びる。
+const JIRA_PAUSE_MS = 60_000;
+let jiraPausedUntil = 0;
+
+const jiraResponse = async (apiPath: string, init?: RequestInit): Promise<Response> => {
   if (!JIRA_BASE || !JIRA_AUTH) throw new Error('~/.durun-dashboard/.env.local に JIRA_BASE_URL、JIRA_EMAIL、JIRA_API_TOKEN を設定してください');
+  if (Date.now() < jiraPausedUntil) throw new Error(`JIRA の利用制限に掛かったので、${new Date(jiraPausedUntil).toLocaleTimeString('ja-JP')} まで問い合わせません`);
   const res = await fetch(`${JIRA_BASE}/rest/api/3/${apiPath}`, {
     ...init,
     headers: { authorization: JIRA_AUTH, accept: 'application/json', 'content-type': 'application/json' },
   });
+  if (res.status === 429) jiraPausedUntil = Date.now() + (Number(res.headers.get('retry-after')) * 1000 || JIRA_PAUSE_MS);
+  return res;
+};
+
+const jiraFetch = async <T,>(apiPath: string, init?: RequestInit): Promise<T> => {
+  const res = await jiraResponse(apiPath, init);
   // JIRA は、トランジションの画面で埋める項目が足りないときなどに、理由を errorMessages ではなく項目ごとの errors に返す。
   const body = (await res.json().catch(() => ({}))) as T & { errorMessages?: string[]; errors?: Record<string, string> };
   if (!res.ok) throw new Error([...(body.errorMessages ?? []), ...Object.values(body.errors ?? {})].join(' ') || `HTTP ${res.status}`);
