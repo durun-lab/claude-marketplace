@@ -224,6 +224,34 @@ const DangerousToggle = ({ s }: { s: Session }) => (
   </button>
 );
 
+/** send_to_session で、ほかのセッションから受け取るか（既定はオン）と、ほかのセッションへ送ってよいか（既定はオフ）。 */
+const MessagingToggles = ({ s }: { s: Session }) => {
+  const accept = s.acceptMessages !== false;
+  const sendable = !!s.sendMessages;
+  return (
+    <>
+      <button
+        type="button"
+        class="btn btn-sm messaging-toggle"
+        aria-pressed={accept}
+        title={accept ? 'ほかのセッションから send_to_session で依頼を受け取っています。押すと受け取らない' : 'ほかのセッションからの send_to_session を断っています。押すと受け取る'}
+        onClick={() => void attempt('受信の許可の切り替え', () => api.messaging(s.id, { accept: !accept }))}
+      >
+        {accept ? '受信: 許可' : '受信: 拒否'}
+      </button>
+      <button
+        type="button"
+        class="btn btn-sm messaging-toggle"
+        aria-pressed={sendable}
+        title={sendable ? 'このセッションは send_to_session でほかのセッションへ送れます。押すと送れなくする' : 'このセッションは send_to_session で送れません。押すと送れるようにする'}
+        onClick={() => void attempt('送信の許可の切り替え', () => api.messaging(s.id, { send: !sendable }))}
+      >
+        {sendable ? '送信: 許可' : '送信: 拒否'}
+      </button>
+    </>
+  );
+};
+
 /** 名前の行をウィジェットの見出しにする。状態はウィンドウの中に置き、狭いウィンドウでもタイトルバーを 1 行に保つ。概要は下部に置く。 */
 /**
  * 別のセッションの ID を貼って、そのセッションをこのセッションの親か子として結ぶか、関連セッションに登録する。ID は見出しの「ID をコピー」で写す。
@@ -315,6 +343,7 @@ const SessionHead = ({ s, themes, sessions }: { s: Session; themes: string[]; se
         {s.archiveWhenIdle && <Chip title="作業が終わったらアーカイブします">アーカイブ待ち</Chip>}
         <ThemeEditor s={s} themes={themes} />
         <DangerousToggle s={s} />
+        <MessagingToggles s={s} />
         <span class="mono muted">
           <CopyText text={s.cwd} title={`${s.cwd}（押すと絶対パスをコピー）`}>{s.repo}</CopyText>
           {s.branch && <> · <CopyText text={s.branch} title="押すとブランチ名をコピー">{s.branch}</CopyText></>}

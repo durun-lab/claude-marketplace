@@ -290,6 +290,8 @@ const buildSession = (meta: SessionMeta, live: claude.LiveSession | undefined, i
     pinned: !!meta.pinned,
     workflow: workflowNameOf(meta.workflow),
     dangerous: !!meta.dangerous,
+    acceptMessages: !meta.refuseMessages,
+    sendMessages: !!meta.sendMessages,
     autoActions: autoActionOf(meta.id),
     links: meta.links ?? [],
     files: meta.files ?? [],

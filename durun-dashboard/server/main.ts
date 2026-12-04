@@ -927,6 +927,15 @@ const setArchived = (id: string, body: unknown): { deferred?: boolean } => {
   return { deferred: archiveSession(meta) };
 };
 
+/** send_to_session で受け取るか（accept）と、送ってよいか（send）を決める。渡したほうだけ変える。 */
+const setMessaging = (id: string, body: unknown): void => {
+  const meta = sessionMeta(id);
+  const { accept, send } = (body ?? {}) as { accept?: unknown; send?: unknown };
+  if (typeof accept === 'boolean') meta.refuseMessages = !accept || undefined;
+  if (typeof send === 'boolean') meta.sendMessages = send || undefined;
+  touch();
+};
+
 /** デンジャラスモードを切り替える。オンにしたら、もう待っている権限の確認も許可し、コマンドの実行の依頼も実行する。 */
 const setDangerous = (id: string, body: unknown): void => {
   const on = field<boolean>(body, 'dangerous', 'boolean');
@@ -1427,6 +1436,7 @@ const POST_ROUTES: Route[] = [
   [/^\/api\/sessions\/([^/]+)\/discard$/, ([, id = '']) => discardSession(sessionMeta(id))],
   [/^\/api\/sessions\/([^/]+)\/pin$/, ([, id = ''], b) => setPinned(id, b)],
   [/^\/api\/sessions\/([^/]+)\/dangerous$/, ([, id = ''], b) => setDangerous(id, b)],
+  [/^\/api\/sessions\/([^/]+)\/messaging$/, ([, id = ''], b) => setMessaging(id, b)],
   [/^\/api\/sessions\/([^/]+)\/links$/, ([, id = ''], b) => addLink(id, b)],
   [/^\/api\/sessions\/([^/]+)\/files$/, ([, id = ''], b) => addFile(id, b)],
   [/^\/api\/sessions\/([^/]+)\/docs$/, ([, id = ''], b) => shareDoc(id, b)],

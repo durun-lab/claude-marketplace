@@ -147,6 +147,7 @@ export const api = {
   orderSessions: (ids: string[]) => postJson('/api/sessions/order', { ids }),
   pin: (id: string, pinned: boolean) => postJson(`${session(id)}/pin`, { pinned }),
   prOwner: (url: string, sessionId: string) => postJson<void>('/api/pr-owner', { url, sessionId }),
+  messaging: (id: string, change: { accept?: boolean; send?: boolean }) => postJson(`${session(id)}/messaging`, change),
   dangerous: (id: string, dangerous: boolean) => postJson(`${session(id)}/dangerous`, { dangerous }),
   addLink: (id: string, url: string, title: string) => postJson(`${session(id)}/links`, { url, title }),
   addFile: (id: string, path: string) => postJson(`${session(id)}/files`, { path }),

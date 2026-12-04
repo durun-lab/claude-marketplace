@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import type { Delivery, OutboxMessage, QueuedMessage, ReviewComment } from '../shared/types.ts';
+import { AGENT_MARK, type Delivery, type OutboxMessage, type QueuedMessage, type ReviewComment } from '../shared/types.ts';
 import { copyCached } from './cache.ts';
 import { CLAUDE_DIR, HUMAN_LABEL, SESSIONS_DIR, backgroundOf, findTranscript, isAlive, readJson, readLiveSessions, readSubagents, summarizeLog, type LiveSession, type LogSummary } from './claude.ts';
 import { UpstreamError } from './haiku.ts';
@@ -726,7 +726,14 @@ export const flushQueue = (): void => {
   const live = readLiveSessions();
   for (const sessionId of new Set(state.queue.map((m) => m.sessionId))) {
     const head = state.queue.find((m) => m.sessionId === sessionId);
-    if (!head || head.editing || !readyForQueue(sessionId, live.get(sessionId))) continue;
+    if (!head || head.editing) continue;
+    // 保留している間にアーカイブされたセッションへは、ほかのセッションからの依頼を届けない。届けると再開してしまう。
+    if (state.sessions[sessionId]?.archived && head.text.startsWith(AGENT_MARK)) {
+      state.queue = state.queue.filter((m) => m !== head);
+      touch();
+      continue;
+    }
+    if (!readyForQueue(sessionId, live.get(sessionId))) continue;
     // 送ってから外す。送る途中で状態が変わってここが呼ばれても、送っている間は readyForQueue が止める。
     sendHeld(head, live.get(sessionId));
     state.queue = state.queue.filter((m) => m !== head);
