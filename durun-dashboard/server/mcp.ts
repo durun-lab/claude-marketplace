@@ -282,7 +282,7 @@ const TOOLS = [
   {
     name: 'send_to_session',
     description:
-      'ほかのセッションへ依頼を送る。start_session で起動した自分の子セッションのほか、ticket_sessions などで知った、親子でないセッションにも送れる。送り手のセッションの名前と id を添えて届ける。人間がダッシュボードから送るときと同じく、相手が作業中なら作業を止めずに受け付けさせ、終わっていれば再開して渡す。アーカイブされたセッションへは送れない。',
+      'ほかのセッションへ依頼を送る。start_session で起動した自分の子セッションのほか、ticket_sessions などで知った、親子でないセッションにも送れる。送り手のセッションの名前と id を添えて届ける。人間がダッシュボードから送るときと同じく、相手が作業中なら作業を止めずに受け付けさせ、終わっていれば再開して渡す。アーカイブされたセッションへは送れない。送るには、人間がダッシュボードのセッションの画面で、送り手に送信を、相手に受信を許可している必要がある（既定は送信が拒否、受信が許可）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -843,6 +843,8 @@ const sendToSession = (sessionId: string, args: ToolArgs): object => {
   const child = target.parent === sessionId;
   if (target.archived || target.archiveWhenIdle) return textResult(child ? '子セッションはアーカイブされています。続けて任せるなら、start_session で起動し直してください。' : '送る先のセッションはアーカイブされています。', true);
   const from = state.sessions[sessionId];
+  if (!from?.sendMessages) return textResult('このセッションには send_to_session で送る許可がありません。送る必要があれば、人間にダッシュボードのセッションの画面で「送信」を許可してもらうか、依頼の内容を報告に書いてください。', true);
+  if (target.refuseMessages) return textResult('送る先のセッションは send_to_session を受け取らない設定です。伝えることがあれば報告に書いてください。', true);
   const { delivery } = sendMessage(target.id, fromAgent(from?.title, sessionId, text));
   const who = child ? '子セッション' : 'セッション';
   return textResult(delivery === 'queued' ? `${who}は権限の確認を待っているので、答えた後に届けます。` : `${who}へ送りました。`);

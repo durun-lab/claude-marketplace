@@ -44,6 +44,10 @@ export type SessionMeta = {
   pinned?: boolean;
   /** 人間がデンジャラスモードにした。権限の確認を、サブエージェントや claude -p の分も含めて、尋ねずに許可する。 */
   dangerous?: boolean;
+  /** 人間が、ほかのセッションから send_to_session で受け取らないようにした。無ければ受け取る。 */
+  refuseMessages?: boolean;
+  /** 人間が、このセッションから send_to_session で送ってよいとした。無ければ送れない。 */
+  sendMessages?: boolean;
   /** 人間がセッションのウィジェットでバッジに登録した、PR、Issue、JIRA の課題の URL */
   badges?: string[];
   /** 人間が外したバッジの URL。ブランチ、set_task、人間の依頼から見つけたものも、ここにあれば出さない */
@@ -323,8 +327,8 @@ export const newId = (): string => randomUUID().slice(0, 8);
 export const moveSession = (from: string, to: string): void => {
   const old = state.sessions[from];
   if (!old || from === to) return;
-  const { parent, account, settingsFile, agentTasks, agentTaskSeq, rootTask, theme, title, jira, pinned, dangerous, badges, hiddenBadges, slack, hiddenSlack, related, hiddenRelated, authoredPrs, links, files, proofFiles, sharedDocs, docOrder, hiddenDocs, docTitles, pinnedDocs, terms, hiddenTerms, bookmarks, replySeenAt, branchViews } = old;
-  Object.assign(ensureSession(to, old.cwd), { parent, account, settingsFile, agentTasks, agentTaskSeq, rootTask, theme, title, jira, pinned, dangerous, badges, hiddenBadges, slack, hiddenSlack, related, hiddenRelated, authoredPrs, links, files, proofFiles, sharedDocs, docOrder, hiddenDocs, docTitles, pinnedDocs, terms, hiddenTerms, bookmarks, replySeenAt, branchViews });
+  const { parent, account, settingsFile, agentTasks, agentTaskSeq, rootTask, theme, title, jira, pinned, dangerous, refuseMessages, sendMessages, badges, hiddenBadges, slack, hiddenSlack, related, hiddenRelated, authoredPrs, links, files, proofFiles, sharedDocs, docOrder, hiddenDocs, docTitles, pinnedDocs, terms, hiddenTerms, bookmarks, replySeenAt, branchViews } = old;
+  Object.assign(ensureSession(to, old.cwd), { parent, account, settingsFile, agentTasks, agentTaskSeq, rootTask, theme, title, jira, pinned, dangerous, refuseMessages, sendMessages, badges, hiddenBadges, slack, hiddenSlack, related, hiddenRelated, authoredPrs, links, files, proofFiles, sharedDocs, docOrder, hiddenDocs, docTitles, pinnedDocs, terms, hiddenTerms, bookmarks, replySeenAt, branchViews });
   Object.assign(old, { archived: true, movedTo: to, pinned: undefined, dangerous: undefined, bookmarks: undefined, jobId: undefined });
   for (const items of [state.attention, state.docs, state.outbox]) {
     for (const item of items) if (item.sessionId === from) item.sessionId = to;

@@ -281,6 +281,10 @@ export type Session = {
   workflow?: string;
   /** 人間がデンジャラスモードにした。権限の確認を尋ねずに許可する。前に受け取ったスナップショットには無いことがある。 */
   dangerous?: boolean;
+  /** ほかのセッションから send_to_session で受け取るか。前に受け取ったスナップショットには無いことがある。 */
+  acceptMessages?: boolean;
+  /** ほかのセッションへ send_to_session で送ってよいか。前に受け取ったスナップショットには無いことがある。 */
+  sendMessages?: boolean;
   /** デンジャラスモードで、ダッシュボードが人間に代わって許可や実行をした回数と、最後にしたこと。サーバーを起動し直すと数え直す。 */
   autoActions?: { count: number; last: string };
   links: SavedLink[];
