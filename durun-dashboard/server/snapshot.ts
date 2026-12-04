@@ -477,6 +477,7 @@ export const buildSnapshot = (): Snapshot => {
     improve: improveState(),
     workflows: workflowState(),
     autoContinue: !!state.autoContinue,
+    prReviewNotify: state.prReviewNotify !== false,
     agentPriority: state.agentPriority ?? 'normal',
     cacheMinutes: state.cacheMinutes ?? DEFAULT_CACHE_MINUTES,
     autoSuspend: { enabled: state.autoSuspend !== false, minutes: state.autoSuspendMinutes ?? DEFAULT_SUSPEND_MINUTES },

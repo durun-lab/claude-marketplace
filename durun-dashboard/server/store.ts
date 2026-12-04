@@ -207,6 +207,8 @@ type State = {
   prOwners?: Record<string, string>;
   /** 担当へ知らせた PR のレビュー。since は見張りを始めた時刻で、それより前のレビューは知らせない。seen は開いた PR ごとの知らせたレビューの id。 */
   prReviews?: { since: number; seen: Record<string, string[]> };
+  /** 担当 PR に付いたレビューを担当セッションへ知らせるか。無ければ知らせる。 */
+  prReviewNotify?: boolean;
   /** ムービーメーカーで最近開いたプロジェクトのフォルダー。新しい順。 */
   mmRecentProjects?: string[];
   /**
