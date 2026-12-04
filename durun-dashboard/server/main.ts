@@ -1530,6 +1530,10 @@ const POST_ROUTES: Route[] = [
   [/^\/api\/workflows\/([\w-]+)\/enabled$/, ([, id = ''], b) => workflowCall(() => setWorkflowEnabled(id, field<boolean>(b, 'enabled', 'boolean')))],
   [/^\/api\/learn\/toggle$/, (_, b) => setHarnessToggle(CLAUDE_DIR, harnessToggleOf(b), field<boolean>(b, 'on', 'boolean'))],
   [/^\/api\/auto-continue$/, (_, b) => setAutoContinue(field<boolean>(b, 'enabled', 'boolean'))],
+  [/^\/api\/pr-review-notify$/, (_, b) => {
+    state.prReviewNotify = field<boolean>(b, 'enabled', 'boolean');
+    touch();
+  }],
   [/^\/api\/cache-minutes$/, (_, b) => setCacheMinutes(field<number>(b, 'minutes', 'number'))],
   [/^\/api\/pr-owner$/, (_, b) => setPrOwner(field<string>(b, 'url', 'string'), field<string>(b, 'sessionId', 'string'))],
   [/^\/api\/auto-suspend$/, (_, b) => setAutoSuspend(field<boolean>(b, 'enabled', 'boolean'), field<number>(b, 'minutes', 'number'))],

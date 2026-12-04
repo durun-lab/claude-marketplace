@@ -30,7 +30,8 @@ const readAuthoredPrs = async (): Promise<{ me: string; prs: AuthoredPr[] }> => 
   return { me: data.viewer.login, prs };
 };
 
-/** 1 回分の見張り。知らせたレビューは id で覚え、閉じた PR の分は忘れる。初めて動いたときは、それより前のレビューを知らせない。 */
+/** 1 回分の見張り。知らせたレビューは id で覚え、閉じた PR の分は忘れる。初めて動いたときは、それより前のレビューを知らせない。
+ * 人間が知らせを切っている間のレビューも知らせたものとして覚え、入れ直したときにまとめて届けない。 */
 export const watchPrReviews = async (now = Date.now()): Promise<void> => {
   const { me, prs } = await readAuthoredPrs();
   const memo = (state.prReviews ??= { since: now, seen: {} });
@@ -39,7 +40,7 @@ export const watchPrReviews = async (now = Date.now()): Promise<void> => {
     const before = memo.seen[pr.url] ?? [];
     const reviews = newReviews(pr, before, memo.since, me, now);
     seen[pr.url] = [...before, ...reviews.map((r) => r.id)];
-    const owner = reviews.length ? ownerOf(pr.url, state.sessions, state.prOwners) : undefined;
+    const owner = reviews.length && state.prReviewNotify !== false ? ownerOf(pr.url, state.sessions, state.prOwners) : undefined;
     if (owner) sendMessage(owner, reviewMessage(pr, reviews));
   }
   memo.seen = seen;
