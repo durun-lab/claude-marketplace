@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
+import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesUnder, type Metrics, configureLeaves, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startLeafWatch, startPaneWatch, syncLeafIntent } from '@durun-os/system';
 import { dispatch, keptRoots, markSwitch, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
@@ -67,7 +67,13 @@ const Shell = () => {
   useLayoutEffect(() => {
     // 描き終えてから、木から消えた葉を閉じる。ほかのデスクトップの葉は置き場で生かしておく（仮想デスクトップと同じ）。
     // 外へ出した窓の葉は、その窓の画面だけが生かす。
-    pruneLeaves(leavesUnder(doc, keptRoots(doc)));
+    const alive = leavesUnder(doc, keptRoots(doc));
+    pruneLeaves(alive);
+    // ホストが書き換えた Intent（ペインの URL）で、休んだ葉を開き直すため。
+    for (const id of alive) {
+      const n = doc.nodes[id];
+      if (n?.kind === 'leaf') syncLeafIntent(id, n.intent);
+    }
     schedulePanes();
     const t0 = switchClock.started;
     if (t0 === undefined) return;
@@ -109,5 +115,7 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   setDragging(false);
   restoreLock();
   startPaneWatch();
+  configureLeaves({ suspendAfterMs: shellState.boot.suspendAfterMs });
+  startLeafWatch();
   render(<Shell />, root);
 };

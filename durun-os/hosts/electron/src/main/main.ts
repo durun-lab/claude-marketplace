@@ -6,7 +6,7 @@ import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
 import type { Rect } from '@durun-os/sdk';
 import { TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
-import type { Boot, LayoutAction, LayoutDoc, LayoutNode, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import type { Boot, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
@@ -33,6 +33,14 @@ const store = createStore(join(app.getPath('userData'), 'workspace'));
 let doc: LayoutDoc = store.loadDoc();
 let win: BrowserWindow | null = null;
 const metrics: Metrics = { memoryMb: 0, processes: 0 };
+/** 画面（窓）ごとの葉の内訳。窓をまたいだ合計を Metrics に載せる。 */
+const leavesByWindow = new Map<number, LeafCounts>();
+const sumLeaves = (): LeafCounts => {
+  const t: LeafCounts = { active: 0, hidden: 0, suspended: 0, failed: 0 };
+  for (const c of leavesByWindow.values()) for (const k of Object.keys(t) as (keyof LeafCounts)[]) t[k] += c[k];
+  return t;
+};
+const SUSPEND_AFTER_MS = Number(process.env.DURUN_OS_SUSPEND_AFTER) || undefined;
 
 /** ホストの窓の画面にだけ送る。タスクバーが使う値。 */
 const send = (channel: string, value: unknown): void => {
@@ -53,14 +61,8 @@ const blocked = (url: string): boolean => {
 let nextId = Date.now();
 const newId = (): string => `n${(nextId++).toString(36)}`;
 
-const syncPanes = (): void => {
-  const ids = leavesOf(doc, 'browser');
-  for (const id of ids) {
-    const leaf = doc.nodes[id] as LayoutNode & { kind: 'leaf' };
-    panes.ensure(id, leaf.intent.target ?? 'about:blank');
-  }
-  panes.keepOnly(ids);
-};
+/** ビューは、葉が mount されたときに画面が resume で作らせる。見せたことのない葉と休んでいる葉の分は持たない。 */
+const syncPanes = (): void => panes.keepOnly(leavesOf(doc, 'browser'));
 
 const HISTORY_LIMIT = 100;
 const past: LayoutDoc[] = [];
@@ -136,7 +138,7 @@ const link = linkServer({
 });
 
 const registerIpc = (): void => {
-  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender) }));
+  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender), suspendAfterMs: SUSPEND_AFTER_MS }));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.on('state', (e, leafId: string, version: number, value: unknown) => {
     store.saveState(leafId, version, value);
@@ -161,12 +163,19 @@ const registerIpc = (): void => {
     metrics.switchMs = Math.round(ms);
     console.log(`switch ${metrics.switchMs}ms`);
   });
+  ipcMain.on('leaves', (e, counts: LeafCounts) => {
+    if (!leavesByWindow.has(e.sender.id)) e.sender.once('destroyed', () => leavesByWindow.delete(e.sender.id));
+    leavesByWindow.set(e.sender.id, counts);
+    metrics.leaves = sumLeaves();
+  });
   ipcMain.on('pane:place', (e, id: string, r: Rect) => panes.place(id, r, BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle('pane:freeze', (e, id: string) => panes.freeze(id, BrowserWindow.fromWebContents(e.sender)));
   ipcMain.on('pane:navigate', (_e, id: string, url: string) => panes.navigate(id, url));
   ipcMain.on('pane:history', (_e, id: string, op: 'back' | 'forward' | 'reload') => panes.history(id, op));
   ipcMain.on('pane:lend', (_e, id: string, sessionId: string, name: string, minutes: number) => panes.lend(id, sessionId, name, minutes));
   ipcMain.on('pane:revoke', (_e, id: string) => panes.revoke(id));
+  ipcMain.handle('pane:suspend', (_e, id: string) => panes.suspend(id));
+  ipcMain.on('pane:resume', (_e, id: string, url: string) => panes.resume(id, url));
   ipcMain.on('pane:hello', (_e, id: string) => panes.republish(id));
 };
 
@@ -256,6 +265,8 @@ const createWindow = (): void => {
     metrics.memoryMb = Math.round(all.reduce((s, m) => s + m.memory.workingSetSize, 0) / 1024);
     metrics.processes = all.length;
     send('metrics', metrics);
+    // メモリの増減を、葉の内訳と並べて読むための行。
+    if (process.env.DURUN_OS_LOG_METRICS) console.log(`metrics memory=${metrics.memoryMb}MB processes=${metrics.processes} leaves=${JSON.stringify(metrics.leaves ?? {})}`);
   }, METRICS_MS);
 };
 

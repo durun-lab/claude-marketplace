@@ -1,0 +1,262 @@
+// 葉の休み方とエラー境界。DOM は最小の偽物で足りる（置き場が使う操作だけ）。時計は差し替える。
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import type { AppContext, AppManifest, AppModule, Intent } from '@durun-os/sdk';
+import { createLifecycle } from '../src/lifecycle.ts';
+import type { Boot, LeafCounts } from '../src/types.ts';
+
+class FakeEl {
+  className = '';
+  inert = false;
+  style: Record<string, string> = {};
+  onclick?: () => void;
+  type = '';
+  parentElement: FakeEl | undefined;
+  children: FakeEl[] = [];
+  #text = '';
+  get textContent(): string {
+    return this.#text;
+  }
+  set textContent(v: string) {
+    for (const c of this.children) c.parentElement = undefined;
+    this.children = [];
+    this.#text = v;
+  }
+  get isConnected(): boolean {
+    return this === body || (this.parentElement?.isConnected ?? false);
+  }
+  setAttribute(): void {}
+  append(...nodes: FakeEl[]): void {
+    for (const n of nodes) {
+      n.remove();
+      n.parentElement = this;
+      this.children.push(n);
+    }
+  }
+  remove(): void {
+    if (!this.parentElement) return;
+    this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+    this.parentElement = undefined;
+  }
+  find(pred: (e: FakeEl) => boolean): FakeEl | undefined {
+    if (pred(this)) return this;
+    for (const c of this.children) {
+      const f = c.find(pred);
+      if (f) return f;
+    }
+    return undefined;
+  }
+}
+const body = new FakeEl();
+
+const reports: LeafCounts[] = [];
+const saved: Record<string, unknown> = {};
+const paneCalls: string[] = [];
+let paneRefuses = false;
+const g = globalThis as Record<string, unknown>;
+g.document = { createElement: () => new FakeEl(), body };
+g.requestAnimationFrame = (fn: () => void) => setTimeout(fn, 0);
+g.window = {
+  shell: {
+    saveState: (leafId: string, _v: number, value: unknown) => void (saved[leafId] = value),
+    reportLeaves: (c: LeafCounts) => void reports.push(c),
+    pane: {
+      suspend: async (id: string) => {
+        paneCalls.push(`suspend ${id}`);
+        return !paneRefuses;
+      },
+      resume: (id: string, url: string) => void paneCalls.push(`resume ${id} ${url}`),
+      freeze: async () => '',
+      hello: () => undefined,
+    },
+  },
+};
+
+const sys = await import('../src/apps.ts');
+
+const MIN = 60_000;
+let t = 0;
+const log: string[] = [];
+const manifest = (id: string, extra: Partial<AppManifest> = {}): AppManifest => ({ id, title: id, icon: '', capabilities: ['storage'], stateVersion: 1, defaultSize: [100, 100], ...extra });
+type Counter = { n: number };
+let lastCtx: AppContext<AppManifest, Counter> | undefined;
+
+/** suspend() で { n } を返し、mount の状態を log に残すアプリ。 */
+const counterApp = (id: string, extra: Partial<AppManifest> = {}): AppModule<AppManifest, Counter> => ({
+  manifest: manifest(id, extra),
+  mount: (_el, ctx) => {
+    lastCtx = ctx;
+    log.push(`mount ${id} state=${JSON.stringify(ctx.state)}`);
+    return { suspend: () => ({ n: 7 }), dispose: () => void log.push(`dispose ${id}`) };
+  },
+});
+
+const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0 });
+const intent: Intent = { action: 'view', type: 'x' };
+const noop = (): void => undefined;
+const slot = (): HTMLElement => {
+  const s = new FakeEl();
+  body.append(s);
+  return s as unknown as HTMLElement;
+};
+const show = (s: HTMLElement, id: string, app: string, b: Boot): void => sys.showLeaf(s, id, app, intent, b, noop);
+
+sys.registerApp(counterApp('counter') as unknown as AppModule);
+sys.registerApp(counterApp('term', { keepAlive: true }) as unknown as AppModule);
+sys.registerApp(counterApp('pane', { capabilities: ['storage', 'browserPane'] }) as unknown as AppModule);
+let bombs = 0;
+sys.registerApp({
+  manifest: manifest('bomb'),
+  mount: (_el: unknown, ctx: AppContext<AppManifest, Counter>) => {
+    if (bombs > 0) {
+      bombs--;
+      throw new Error('描画で落ちた');
+    }
+    log.push(`mount bomb state=${JSON.stringify(ctx.state)}`);
+    lastCtx = ctx;
+    return { suspend: () => ({ n: 1 }) };
+  },
+} as unknown as AppModule);
+
+beforeEach(() => {
+  sys.pruneLeaves([]);
+  t = 0;
+  log.length = 0;
+  paneCalls.length = 0;
+  paneRefuses = false;
+  reports.length = 0;
+  sys.configureLeaves({ now: () => t, suspendAfterMs: 5 * MIN });
+});
+
+test('裏に回って待ち時間がたつと suspended に落ち、起きるまで dispose される', async () => {
+  const b = boot();
+  const s = slot();
+  show(s, 'a', 'counter', b);
+  assert.equal(sys.isLeafAwake('a'), true);
+  sys.hideLeaf(s, 'a');
+  assert.equal(sys.isLeafAwake('a'), false, 'hidden は起きていない');
+  t = 5 * MIN - 1;
+  assert.deepEqual(await sys.sweepLeaves(), []);
+  assert.equal(sys.leafCounts().hidden, 1);
+  t = 5 * MIN;
+  assert.deepEqual(await sys.sweepLeaves(), ['a']);
+  assert.deepEqual(sys.leafCounts(), { active: 0, hidden: 0, suspended: 1, failed: 0 });
+  assert.ok(log.includes('dispose counter'));
+});
+
+test('keepAlive を宣言したアプリは落ちない', async () => {
+  const s = slot();
+  show(s, 'term1', 'term', boot());
+  sys.hideLeaf(s, 'term1');
+  t = 60 * MIN;
+  assert.deepEqual(await sys.sweepLeaves(), []);
+  assert.equal(sys.leafCounts().hidden, 1);
+});
+
+test('戻ると、dispose のときの保存値で mount し直す', async () => {
+  const b = boot();
+  const s = slot();
+  show(s, 'a', 'counter', b);
+  sys.hideLeaf(s, 'a');
+  t = 5 * MIN;
+  await sys.sweepLeaves();
+  assert.deepEqual(saved.a, { n: 7 });
+  assert.deepEqual(b.states.a, { version: 1, value: { n: 7 } });
+  show(slot(), 'a', 'counter', b);
+  assert.equal(log.filter((l) => l.startsWith('mount counter')).length, 2);
+  assert.equal(log.at(-1), 'mount counter state={"n":7}');
+  assert.equal(sys.isLeafAwake('a'), true);
+});
+
+test('hidden の間は onVisible(false) を配り、戻ると true を配る。組み替えの hide と show では配らない', async () => {
+  const b = boot();
+  const s1 = slot();
+  const s2 = slot();
+  show(s1, 'a', 'counter', b);
+  const seen: boolean[] = [];
+  lastCtx?.onVisible((v) => seen.push(v));
+  sys.hideLeaf(s1, 'a');
+  show(s2, 'a', 'counter', b);
+  await Promise.resolve();
+  assert.deepEqual(seen, [], '同じ tick で戻れば揺れを渡さない');
+  sys.hideLeaf(s2, 'a');
+  await Promise.resolve();
+  assert.deepEqual(seen, [false]);
+  show(s1, 'a', 'counter', b);
+  assert.deepEqual(seen, [false, true]);
+});
+
+test('ブラウザペインはビューを閉じて落とす。ホストが断ったら落とさず、見える側へ戻れば開き直す', async () => {
+  const b = boot();
+  const s = slot();
+  show(s, 'p', 'pane', b);
+  sys.hideLeaf(s, 'p');
+  t = 5 * MIN;
+  paneRefuses = true;
+  assert.deepEqual(await sys.sweepLeaves(), [], '貸しているペインは落とさない');
+  assert.equal(sys.leafCounts().hidden, 1);
+  paneRefuses = false;
+  assert.deepEqual(await sys.sweepLeaves(), ['p']);
+  assert.deepEqual(paneCalls.filter((c) => c.startsWith('suspend')), ['suspend p', 'suspend p']);
+  show(slot(), 'p', 'pane', b);
+  assert.ok(paneCalls.at(-1)?.startsWith('resume p'), '開き直すときにビューを作り直させる');
+});
+
+test('貸している間は待ち時間を数え直し、返したところから待つ（状態機械）', () => {
+  let now = 0;
+  let pinned = true;
+  const life = createLifecycle({ now: () => now, suspendAfterMs: 10, keepAlive: () => false, pinned: () => pinned });
+  life.track('x', 'pane');
+  life.hide('x');
+  now = 100;
+  assert.deepEqual(life.due(), []);
+  pinned = false;
+  now = 105;
+  assert.deepEqual(life.due(), []);
+  now = 110;
+  assert.deepEqual(life.due(), ['x']);
+});
+
+test('mount で落ちたら、その葉だけが「再読み込み」になり、押すと保存値で開き直す', async () => {
+  const b = boot();
+  b.states.bad = { version: 1, value: { n: 3 } };
+  const s = slot();
+  show(s, 'good', 'counter', b);
+  bombs = 1;
+  show(s, 'bad', 'bomb', b);
+  await Promise.resolve();
+  assert.equal(sys.leafCounts().failed, 1);
+  assert.equal(sys.isLeafAwake('bad'), false);
+  assert.equal(sys.isLeafAwake('good'), true, '隣の葉は巻き込まない');
+  const button = body.find((e) => e.type === 'button');
+  assert.ok(button?.onclick, '再読み込みのボタンがある');
+  button.onclick();
+  assert.equal(log.at(-1), 'mount bomb state={"n":3}');
+  assert.equal(sys.leafCounts().failed, 0);
+});
+
+test('2 回続けて落ちたら、次の再読み込みは保存値を捨てて初期状態で開く', async () => {
+  const b = boot();
+  b.states.bad = { version: 1, value: { n: 3 } };
+  const s = slot();
+  bombs = 2;
+  show(s, 'bad', 'bomb', b);
+  await Promise.resolve();
+  (body.find((e) => e.type === 'button') as FakeEl).onclick?.();
+  await Promise.resolve();
+  assert.equal(sys.leafCounts().failed, 1, '1 回目の再読み込みも落ちた');
+  (body.find((e) => e.type === 'button') as FakeEl).onclick?.();
+  assert.equal(log.at(-1), 'mount bomb state=undefined');
+});
+
+test('ctx.fail で描画後の例外を渡しても、その葉だけが止まる', async () => {
+  const b = boot();
+  const s = slot();
+  show(s, 'a', 'counter', b);
+  show(s, 'c', 'counter', b);
+  lastCtx?.fail(new Error('boom'));
+  await Promise.resolve();
+  assert.equal(sys.leafCounts().failed, 1);
+  assert.equal(sys.leafCounts().active, 1);
+  assert.ok(reports.at(-1)?.failed === 1, 'Metrics に内訳が届く');
+});

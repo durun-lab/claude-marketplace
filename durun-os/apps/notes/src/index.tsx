@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useState } from 'preact/hooks';
-import { type AppModule, Button, defineApp } from '@durun-os/sdk';
+import { AppBoundary, type AppModule, Button, defineApp } from '@durun-os/sdk';
 
 const manifest = defineApp({ id: 'notes', title: 'メモ', icon: '📝', capabilities: ['storage'], stateVersion: 2, defaultSize: [320, 360] });
 
@@ -60,7 +60,12 @@ export const notesApp: AppModule<typeof manifest, NotesState> = {
   migrate: (old, from) => (from === 1 && typeof old === 'string' ? { items: [], draft: old } : undefined),
   mount: (el, ctx) => {
     const model = createModel(ctx.state ?? { items: [], draft: '' }, ctx.host.storage.save);
-    render(<View model={model} />, el);
+    render(
+      <AppBoundary onError={ctx.fail}>
+        <View model={model} />
+      </AppBoundary>,
+      el,
+    );
     return { suspend: () => model.get(), dispose: () => render(null, el) };
   },
 };

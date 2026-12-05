@@ -30,6 +30,8 @@ export type AppManifest = {
   capabilities: readonly Capability[];
   stateVersion: number;
   defaultSize: readonly [number, number];
+  /** 真なら、裏に回っても suspended に落とさない。ターミナルのように、dispose すると失うものを持つアプリが宣言する。 */
+  keepAlive?: boolean;
   /** 古い作りのアプリを包んだもの。移し終えたら外す。 */
   compat?: boolean;
 };
@@ -63,6 +65,10 @@ export type AppContext<M extends AppManifest, S> = {
   setIntent: (intent: Intent) => void;
   /** 解除は dispose のときにシステムがまとめてする（Obsidian のプラグインと同じ）。 */
   register: (dispose: () => void) => void;
+  /** 葉が見えているかの変化を受ける。false の間は描画、タイマー、購読を止める（VS Code の webview の visibility と同じ）。 */
+  onVisible: (fn: (visible: boolean) => void) => void;
+  /** 描画で回復できない例外を、システムへ渡す。システムがこの葉だけを「再読み込み」の表示に替える。 */
+  fail: (error: unknown) => void;
 };
 
 export type Mounted<S> = { suspend: () => S | undefined; dispose?: () => void };
@@ -74,4 +80,4 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   migrate?: (old: unknown, fromVersion: number) => S | undefined;
 };
 
-export { Button } from '@durun-os/ui';
+export { AppBoundary, Button } from '@durun-os/ui';
