@@ -104,7 +104,7 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
             <div
               key={c}
               class={`tab${c === active ? ' on' : ''}`}
-              onPointerDown={(e) => dragNode(e, c, label, () => select(c))}
+              onPointerDown={(e) => dragNode(e, c, label, () => select(c), (e.currentTarget as HTMLElement).closest('.tabs')?.querySelector<HTMLElement>('.tab-body') ?? undefined)}
               onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', node: c })}
               onContextMenu={onContext(() => (doc.nodes[c]?.kind === 'leaf' ? leafMenu(doc, c) : containerMenu(doc, doc.nodes[c] as ContainerNode)))}
             >

@@ -173,7 +173,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
 // 木を組み替えても、葉の DOM とアプリを作り直さない（Dockview の考え）。葉は一度 mount したらここで持ち続け、
 // 描く場所が変わったら要素を移す。moveBefore() は iframe や入力中の状態を保ったまま移せる。
 
-type Pooled = { el: HTMLElement; app: string; handle: LeafHandle };
+type Pooled = { el: HTMLElement; app: string; handle: LeafHandle; slot?: HTMLElement };
 const pool = new Map<string, Pooled>();
 let parking: HTMLElement | undefined;
 
@@ -216,12 +216,33 @@ export const showLeaf = (slot: HTMLElement, leafId: string, appId: string, inten
     p = { el, app: appId, handle: mountLeaf(el, leafId, appId, intent, boot, dispatch) };
     pool.set(leafId, p);
   }
-  moveInto(slot, p.el);
+  p.slot = slot;
+  if (!lifted.has(leafId)) moveInto(slot, p.el);
+};
+
+/** ドラッグの間、葉の中身を持ち上げて layer へ移す。置き場が持つ要素なので、木を描き直しても消えない。 */
+const lifted = new Set<string>();
+export const liftLeaf = (leafId: string, layer: HTMLElement): boolean => {
+  const p = pool.get(leafId);
+  if (!p) return false;
+  lifted.add(leafId);
+  moveInto(layer, p.el);
+  return true;
+};
+
+/** 持ち上げた葉を、今出すべき場所へ戻す。木が描き直された後に呼ぶと、新しい場所へ入る。 */
+export const settleLeaves = (): void => {
+  for (const id of lifted) {
+    const p = pool.get(id);
+    if (p) moveInto(p.slot?.isConnected ? p.slot : parkingLot(), p.el);
+  }
+  lifted.clear();
 };
 
 /** slot に出ていた葉を置き場へ戻す。すでに別の場所へ移っていたら触らない。 */
 export const hideLeaf = (slot: HTMLElement, leafId: string): void => {
   const p = pool.get(leafId);
+  if (p?.slot === slot) p.slot = undefined;
   if (p && p.el.parentElement === slot) moveInto(parkingLot(), p.el);
 };
 

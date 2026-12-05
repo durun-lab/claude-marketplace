@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
 import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesOf, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
 import { dispatch, markSwitch, restoreLock, shellState, switchClock } from './ctx.ts';
-import { setDragging } from './drag.ts';
+import { afterRender, setDragging } from './drag.ts';
 import { MenuLayer } from './Menu.tsx';
 import { onDocArrived } from './menus.ts';
 import { Node } from './Node.tsx';
@@ -57,6 +57,8 @@ const Shell = () => {
   useLayoutEffect(() => {
     // 描き終えてから、木から消えた葉を閉じる。ほかのデスクトップの葉は置き場で生かしておく（仮想デスクトップと同じ）。
     pruneLeaves(leavesOf(doc));
+    // ドラッグで持ち運んでいた葉を、描き直した後の場所へ入れる。
+    afterRender();
     schedulePanes();
     const t0 = switchClock.started;
     if (t0 === undefined) return;

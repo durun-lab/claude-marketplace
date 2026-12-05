@@ -26,7 +26,7 @@ const EmptyLeaf = ({ node }: { node: LeafNode }) => (
 const Caption = ({ node }: { node: LeafNode }) => {
   const t = leafTitle(node.app);
   return (
-    <div class="leaf-caption" onPointerDown={(e) => dragNode(e, node.id, `${t.icon} ${t.title}`)} onContextMenu={onContext(() => leafMenu(shellState.doc, node.id))}>
+    <div class="leaf-caption" onPointerDown={(e) => dragNode(e, node.id, `${t.icon} ${t.title}`, undefined, (e.currentTarget as HTMLElement).closest<HTMLElement>('.leaf-box') ?? undefined)} onContextMenu={onContext(() => leafMenu(shellState.doc, node.id))}>
       <button
         type="button"
         class="cap-app"

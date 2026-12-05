@@ -477,7 +477,7 @@ type ContainerKind<P> = {
 | 先行事例 | 採ったもの | 置き場所 |
 |---|---|---|
 | Windows・macOS・GNOME の仮想デスクトップ | デスクトップごとに木の根を 1 つ持つ。替えても、ほかのデスクトップの葉は生かしたまま。Ctrl+Alt+←→ と Ctrl+Alt+数字で替える（Win キーは OS が取る） | `LayoutDoc.workspaces`、タスクバーのデスクトップのボタン |
-| VS Code、Dockview、FlexLayout | 見出しやタブを掴んで、葉の 4 辺と真ん中へ落とす。落とす先の大きさを影で先に見せる。タブの列へ落とすとタブに入る | `shell/src/drag.ts` |
+| VS Code、Dockview、FlexLayout | 見出しやタブを掴んで、葉の 4 辺と真ん中へ落とす。落とす先の大きさを影で先に見せる。タブの列へ落とすとタブに入る。掴んだ葉は札や枠ではなく中身ごと持ち運ぶ（人間が決めた。OS の窓のドラッグと同じ見え方）。中身は置き場の要素を移すだけなので、iframe も読み直さない | `shell/src/drag.ts` |
 | i3 / sway | 子を保ったまま並べ方を替える（左右・上下・タブ・グリッド・自由配置）。子が 1 つになった split・tabs・grid は畳む | `relayout` アクション、`system/src/tree.ts` の `tidy` |
 | Windows のスナップ | 自由配置の枠を左右の端へ寄せると半分、上の端で最大化 | `snapOf` |
 | XP | 枠の最小化・最大化（見出しのダブルクリック）、タスクバーのボタンで手前に出す・最小化、デスクトップの右クリックの「重ねて表示」「左右に並べて表示」 | `Frame.tsx`、`Taskbar.tsx` |
