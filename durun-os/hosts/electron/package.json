@@ -1,0 +1,22 @@
+{
+  "name": "@durun-os/host-electron",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Electron のホスト",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*",
+    "@durun-os/system": "workspace:*",
+    "@durun-os/shell": "workspace:*",
+    "@durun-os/server": "workspace:*",
+    "@durun-os/app-browser": "workspace:*",
+    "@durun-os/app-notes": "workspace:*",
+    "@durun-os/app-session-chat": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0"
+  }
+}

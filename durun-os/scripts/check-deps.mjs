@@ -1,0 +1,89 @@
+// 層をまたぐ import を止める。VS Code が層ごとに import してよい先を lint で決めているのと同じ考え。
+// 各パッケージが import してよい durun-os のパッケージと外のモジュールを表に書き、ほかを見つけたら落とす。
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** パッケージのディレクトリ → import してよい durun-os のパッケージと、外のモジュール。node: は node:* と書く。 */
+const RULES = {
+  sdk: { packages: ['ui'], external: [] },
+  ui: { packages: [], external: ['preact'] },
+  system: { packages: ['sdk'], external: [] },
+  shell: { packages: ['system', 'sdk'], external: ['preact'] },
+  server: { packages: [], external: ['node:*'] },
+  'hosts/electron': { packages: ['sdk', 'system', 'shell', 'server', 'apps/*'], external: ['electron', 'node:*'] },
+  'apps/*': { packages: ['sdk'], external: ['preact'] },
+};
+
+const packageDirs = () => {
+  const dirs = [];
+  for (const key of Object.keys(RULES)) {
+    if (!key.endsWith('/*')) dirs.push(key);
+    else for (const d of readdirSync(join(ROOT, key.slice(0, -2)))) if (statSync(join(ROOT, key.slice(0, -2), d)).isDirectory()) dirs.push(`${key.slice(0, -2)}/${d}`);
+  }
+  return dirs;
+};
+
+const nameToDir = new Map(
+  packageDirs().map((d) => {
+    const name = JSON.parse(readFileSync(join(ROOT, d, 'package.json'), 'utf8')).name;
+    return [name, d];
+  }),
+);
+
+const ruleOf = (dir) => RULES[dir] ?? RULES[`${dir.split('/')[0]}/*`];
+const matches = (pattern, value) => (pattern.endsWith('/*') || pattern.endsWith(':*') ? value.startsWith(pattern.slice(0, -1)) : value === pattern);
+
+// 調べるのは src と test。ビルドのスクリプトは道具なので、表の外に置く。
+const sources = (dir) =>
+  ['src', 'test'].flatMap((sub) => {
+    const base = join(ROOT, dir, sub);
+    if (!existsSync(base)) return [];
+    return readdirSync(base, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile() && /\.(ts|tsx|mjs)$/.test(e.name))
+      .map((e) => join(e.parentPath, e.name));
+  });
+
+const IMPORT = /(?:^|[\s;])(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|(?:^|[\s;])import\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/gm;
+
+/** 1 つの import が、そのパッケージに許されているか。許されていなければ理由を返す。 */
+const judge = (dir, file, spec, rule = ruleOf(dir)) => {
+  if (spec.startsWith('.')) {
+    const target = relative(ROOT, resolve(dirname(file), spec)).split(sep).join('/');
+    return target.startsWith(`${dir}/`) ? undefined : `${spec} はパッケージ ${dir} の外を指している。パッケージ名で import する`;
+  }
+  const pkg = [...nameToDir.entries()].find(([name]) => spec === name || spec.startsWith(`${name}/`));
+  if (pkg) return rule.packages.some((p) => matches(p, pkg[1])) ? undefined : `${dir} は ${pkg[0]} に依存してはいけない`;
+  if (spec.startsWith('@durun-os/')) return `${spec} という durun-os のパッケージは無い`;
+  const base = spec.startsWith('node:') ? spec : spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
+  if (spec.endsWith('.css')) return `${spec} はパッケージの外の CSS`;
+  // テストは Node の組み込み（node:test、node:assert）を使ってよい。
+  const inTest = relative(join(ROOT, dir), file).split(sep)[0] === 'test';
+  if (inTest && base.startsWith('node:')) return undefined;
+  return rule.external.some((p) => matches(p, base)) ? undefined : `${dir} は ${base} を使ってはいけない`;
+};
+
+const errors = [];
+for (const dir of packageDirs()) {
+  // package.json の依存も表と揃える。表に無い依存を足すと、import の検査より先にここで落ちる。
+  const deps = Object.keys(JSON.parse(readFileSync(join(ROOT, dir, 'package.json'), 'utf8')).dependencies ?? {});
+  for (const name of deps.filter((n) => nameToDir.has(n))) {
+    if (!ruleOf(dir).packages.some((p) => matches(p, nameToDir.get(name) ?? ''))) errors.push(`${dir}/package.json: ${dir} は ${name} に依存してはいけない`);
+  }
+  for (const file of sources(dir)) {
+    const text = readFileSync(file, 'utf8');
+    for (const m of text.matchAll(IMPORT)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      const why = judge(dir, file, spec);
+      if (why) errors.push(`${relative(ROOT, file)}: ${why}`);
+    }
+  }
+}
+
+if (errors.length) {
+  console.error(`層をまたぐ import が ${errors.length} 件あります（表は scripts/check-deps.mjs の RULES）:\n${errors.join('\n')}`);
+  process.exit(1);
+}
+console.log(`依存の向き: ${nameToDir.size} パッケージ、問題なし`);

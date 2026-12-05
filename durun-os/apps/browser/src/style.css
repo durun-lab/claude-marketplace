@@ -1,0 +1,15 @@
+.browser { display: flex; flex-direction: column; height: 100%; }
+.browser.leased { outline: 3px solid #e0a000; outline-offset: -3px; }
+.browser-toolbar { position: relative; display: flex; align-items: center; gap: 3px; padding: 3px; border-bottom: 1px solid #aca899; background: #f1efe2; }
+.browser-toolbar form { flex: 1; display: flex; }
+.browser-address { flex: 1; min-width: 0; padding: 2px 4px; border: 1px solid #7f9db9; }
+.browser-lease-bar { display: flex; align-items: center; gap: 6px; padding: 3px 6px; background: #fff3c4; border-bottom: 1px solid #e0b000; color: #6a4a00; font-weight: 700; }
+.browser-lease-bar > span { flex: 1; }
+.browser-lease-bar.busy { background: #ffd970; }
+.browser-pane-slot { position: relative; flex: 1; min-height: 0; background: #fff; }
+.browser-lend-menu { position: absolute; z-index: 1000; border: 1px solid #0831d9; border-radius: 4px; background: #fff; top: 100%; right: 3px; width: 340px; padding: 4px; display: grid; gap: 4px; }
+.browser-menu-title { padding: 4px; border-radius: 3px; background: #316ac5; color: #fff; font-weight: 700; }
+.browser-menu-note { padding: 4px; color: #555; }
+.browser-menu-row { display: flex; align-items: center; gap: 4px; padding: 2px 4px; }
+.browser-menu-row:hover { background: #e8eefa; }
+.browser-menu-name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

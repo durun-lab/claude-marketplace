@@ -1,0 +1,12 @@
+{
+  "name": "@durun-os/sdk",
+  "private": true,
+  "version": "0.0.0",
+  "description": "アプリが使ってよいものの全部",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@durun-os/ui": "workspace:*"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@durun-os/app-notes",
+  "private": true,
+  "version": "0.0.0",
+  "description": "メモ",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*",
+    "preact": "^10.29.8"
+  }
+}

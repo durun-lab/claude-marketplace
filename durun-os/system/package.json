@@ -1,0 +1,14 @@
+{
+  "name": "@durun-os/system",
+  "private": true,
+  "version": "0.0.0",
+  "description": "レイアウトの木、アプリの登録と mount、ペインの生かし方",
+  "exports": {
+    ".": "./src/index.ts",
+    "./layout": "./src/layout.ts",
+    "./types": "./src/types.ts"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*"
+  }
+}

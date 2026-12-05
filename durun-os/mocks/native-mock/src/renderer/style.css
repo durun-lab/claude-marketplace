@@ -1,0 +1,86 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: #3a6ea5; color: #000; font: 12px Tahoma, "MS UI Gothic", "Meiryo UI", sans-serif; overflow: hidden; }
+body.overlay { background: transparent; }
+button { font: inherit; }
+
+.btn { min-width: 75px; padding: 3px 10px; border: 1px solid #003c74; border-radius: 3px; background: linear-gradient(#fff, #ecebe5 86%, #d8d0c4); color: #000; cursor: pointer; }
+.btn:hover { border-color: #f9a823; }
+.btn:active { background: #e0ddd0; }
+.btn.is-on { background: #e8e5d6; border-color: #316ac5; font-weight: 700; }
+.btn.small { min-width: 0; padding: 2px 8px; }
+.btn:disabled { color: #aca899; border-color: #aca899; cursor: default; }
+
+.desktop { display: grid; grid-template-rows: minmax(0, 1fr) 30px; height: 100%; }
+.area { position: relative; min-height: 0; }
+
+.win { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); border: 3px solid; border-color: #0855dd #003bda #003bda #0855dd; border-top: 0; background: #ece9d8; }
+.title { display: flex; align-items: center; gap: 6px; padding: 0 5px 0 8px; height: 28px; background: linear-gradient(#0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #06f 93%, #005bff 95%, #003dd7 96%, #003dd7); color: #fff; text-shadow: 1px 1px #0f1089; font: 700 13px "Trebuchet MS", sans-serif; user-select: none; -webkit-app-region: no-drag; }
+.title > span:first-child { flex: 1; }
+.tbtn { width: 21px; height: 21px; border: 1px solid #fff; border-radius: 3px; background: linear-gradient(#5b8cf5, #2a5fe0 50%, #1f4fcf); color: #fff; font: 700 11px sans-serif; line-height: 1; padding: 0; }
+.tbtn.close { background: linear-gradient(#ec9077, #e05a32 45%, #c3401c); }
+
+.work { display: grid; grid-template-columns: var(--chat-w, 300px) 6px minmax(0, 1fr); min-height: 0; padding: 4px; }
+.chat { grid-template-columns: minmax(0, 1fr); display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; border: 1px solid #7f9db9; background: #fff; }
+.chat-head { display: flex; align-items: center; gap: 6px; padding: 4px; border-bottom: 1px solid #aca899; background: #f1efe2; }
+.chat-head select { flex: 1; width: 0; min-width: 0; font: inherit; }
+.status { padding: 1px 6px; border-radius: 8px; background: #d6dff7; color: #215dc6; font-size: 11px; white-space: nowrap; }
+.status.waiting { background: #ffe9a8; color: #8a5a00; }
+.msgs { overflow: auto; padding: 8px; display: grid; align-content: start; gap: 8px; }
+.msg { max-width: 92%; padding: 6px 8px; border: 1px solid #aca899; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.user { justify-self: end; background: #d6dff7; border-color: #7f9db9; }
+.msg.assistant { justify-self: start; background: #f6f5ee; }
+.agent-banner { padding: 4px 8px; background: #fff3c4; border-top: 1px solid #e0b000; color: #6a4a00; font-weight: 700; }
+.agent-banner::after { content: ""; display: inline-block; width: 1.5em; text-align: left; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+.compose { display: flex; gap: 4px; padding: 4px; border-top: 1px solid #aca899; background: #f1efe2; }
+.compose input { flex: 1; min-width: 0; padding: 3px 4px; border: 1px solid #7f9db9; font: inherit; }
+
+.splitter { cursor: col-resize; background: linear-gradient(#ece9d8, #ece9d8); touch-action: none; }
+.splitter:hover, .splitter.drag { background: #aac2ec; }
+
+.browser { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; border: 1px solid #7f9db9; background: #fff; }
+.browser.agent { border-color: #e0a000; outline: 2px solid #ffb400; outline-offset: -2px; }
+.tabbar { display: flex; gap: 2px; padding: 3px 3px 0; background: #d6dff7; border-bottom: 1px solid #7f9db9; overflow: hidden; }
+.tab { display: flex; align-items: center; gap: 4px; max-width: 180px; padding: 3px 6px; border: 1px solid #7f9db9; border-bottom: 0; border-radius: 4px 4px 0 0; background: #ece9d8; cursor: pointer; }
+.tab.active { background: #fff; font-weight: 700; }
+.tab > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab > button { border: 0; background: none; padding: 0 2px; cursor: pointer; color: #666; }
+.addrbar { display: flex; align-items: center; gap: 4px; padding: 4px; border-bottom: 1px solid #aca899; background: #f1efe2; }
+.addrbar input { flex: 1; min-width: 0; padding: 3px 4px; border: 1px solid #7f9db9; font: inherit; }
+.pane { position: relative; min-height: 0; background: #fff; }
+.pane img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
+.pane .note { position: absolute; right: 6px; bottom: 4px; padding: 1px 6px; background: #fff3c4; border: 1px solid #e0b000; font-size: 11px; }
+
+.taskbar { display: flex; align-items: stretch; gap: 4px; background: linear-gradient(#3168d5, #4993e6 4%, #2157d7 6%, #245edb 50%, #2157d7 90%, #1941a5); color: #fff; user-select: none; }
+.start { display: flex; align-items: center; gap: 6px; padding: 0 22px 0 10px; border: 0; border-radius: 0 12px 12px 0; background: linear-gradient(#5fbf5f, #3c9a3c 12%, #2f8a2f 50%, #2a7a2a 90%, #1f5f1f); color: #fff; font: italic 700 16px "Trebuchet MS", sans-serif; text-shadow: 1px 1px 2px #1a4a1a; cursor: pointer; }
+.start:hover, .start.open { filter: brightness(1.12); }
+.start.open { background: linear-gradient(#2a7a2a, #2f8a2f); }
+.tb-btn { align-self: center; height: 24px; padding: 0 10px; border: 1px solid #1941a5; border-radius: 3px; background: #3c81f3; color: #fff; text-align: left; cursor: pointer; }
+.tb-btn:hover { background: #5a98f6; }
+.tb-btn.active { background: #1e52b7; border-color: #0b2f80; }
+.tb-btn.window { min-width: 140px; }
+.tb-sep { align-self: center; width: 1px; height: 20px; background: #4f87ec; }
+.toggle { display: flex; align-items: center; gap: 2px; color: #fff; font-size: 11px; }
+.toggle .tb-btn { padding: 0 8px; }
+.spacer { flex: 1; }
+.tray { display: flex; align-items: center; gap: 10px; padding: 0 12px; border-left: 1px solid #0c3b9b; background: linear-gradient(#0f8bea, #1a9ef0 10%, #0c8ee6 50%, #0a7ad8); font-size: 11px; }
+.tray .agent-dot { padding: 0 6px; border-radius: 8px; background: #ffb400; color: #000; font-weight: 700; }
+
+.menu { position: absolute; left: 0; bottom: 30px; z-index: 50; width: 360px; border: 2px solid #0a3da8; border-radius: 8px 8px 0 0; background: #fff; overflow: hidden; }
+.menu-head { padding: 10px; background: linear-gradient(#1c5fd8, #2f7df0); color: #fff; font: 700 16px "Trebuchet MS", sans-serif; text-shadow: 1px 1px #0f1089; }
+.menu-body { padding: 6px 0; }
+.menu-item { display: block; width: 100%; padding: 10px 14px; border: 0; background: none; text-align: left; font-size: 13px; cursor: pointer; }
+.menu-item:hover { background: #316ac5; color: #fff; }
+.menu-sep { margin: 4px 8px; border: 0; border-top: 1px solid #aca899; }
+.menu-foot { padding: 6px 10px; background: #d6dff7; text-align: right; }
+
+.backdrop { position: absolute; inset: 0 0 30px; z-index: 60; display: grid; place-items: center; background: rgb(0 0 0 / 20%); }
+.dialog { width: 380px; border: 3px solid; border-color: #0855dd #003bda #003bda #0855dd; border-radius: 8px 8px 0 0; background: #ece9d8; }
+.dialog .title { border-radius: 5px 5px 0 0; }
+.dialog-text { display: flex; align-items: center; gap: 12px; padding: 18px 20px 8px; }
+.dialog-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #2a5fe0; color: #fff; font: 700 20px sans-serif; }
+.dialog-actions { display: flex; justify-content: center; gap: 6px; padding: 10px 12px 14px; }
+
+.overlay-root { position: absolute; inset: 0; }
+.overlay-click { position: absolute; inset: 0; background: transparent; }

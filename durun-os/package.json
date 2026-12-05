@@ -1,0 +1,19 @@
+{
+  "name": "durun-os",
+  "private": true,
+  "version": "0.0.0",
+  "description": "人間とエージェントが同じ作業場を使うデスクトップ環境",
+  "scripts": {
+    "build": "node hosts/electron/build.mjs",
+    "start": "node hosts/electron/build.mjs && node scripts/dev.mjs",
+    "sandbox": "node hosts/electron/build.mjs && node scripts/dev.mjs --sandbox",
+    "agent": "node scripts/agent.mjs",
+    "check": "tsc --noEmit && node scripts/check-deps.mjs",
+    "test": "node --test system/test/*.test.ts server/test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

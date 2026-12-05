@@ -1,0 +1,12 @@
+{
+  "name": "@durun-os/app-session-chat",
+  "private": true,
+  "version": "0.0.0",
+  "description": "セッションのチャット（互換）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*"
+  }
+}

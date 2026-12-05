@@ -1,0 +1,92 @@
+// durun-os のサーバー。資源の持ち主として、MCP の入口とホストとの道を持つ。
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
+import { handleMcp } from './mcp.ts';
+import { answerCall, setLeases, streamHost } from './panes.ts';
+import { PATHS } from './protocol.ts';
+import { liveSessions, sessionForPid } from './sessions.ts';
+import { issueToken } from './token.ts';
+
+const MAX_BODY_BYTES = 1024 * 1024;
+const LOCAL_HOSTS = [`127.0.0.1:${PORT}`, `localhost:${PORT}`];
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const hasToken = issueToken(DATA_DIR);
+
+/** 127.0.0.1 でだけ listen するが、DNS リバインディングとほかのサイトからの書き込みを防ぐため、Host と Origin も確かめる。 */
+const allowed = (req: IncomingMessage): boolean => {
+  const host = req.headers.host?.toLowerCase() ?? '';
+  const origin = req.headers.origin;
+  return LOCAL_HOSTS.includes(host) && (origin === undefined || URL.parse(origin)?.host === host);
+};
+
+const readBody = async (req: IncomingMessage): Promise<unknown> => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'body too large');
+    chunks.push(chunk as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'invalid JSON');
+  }
+};
+
+const json = (res: ServerResponse, value: unknown, status = 200): void => {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+};
+
+// MCP の呼び手は、headersHelper が付けた claude の PID を、セッションの記録と照らして決める。
+const sessionOf = (req: IncomingMessage): string | undefined => {
+  const pid = Number(req.headers['x-claude-pid']);
+  return Number.isInteger(pid) && pid > 0 ? sessionForPid(CLAUDE_DIR, pid) : undefined;
+};
+
+const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string): Promise<void> => {
+  if (!hasToken(req)) throw new HttpError(401, 'unauthorized');
+  if (req.method === 'GET' && path === PATHS.events) return streamHost(res);
+  if (req.method === 'GET' && path === PATHS.sessions) return json(res, liveSessions(CLAUDE_DIR));
+  if (req.method !== 'POST') throw new HttpError(404, 'not found');
+  const body = await readBody(req);
+  if (path === PATHS.leases) return void (setLeases(body), res.writeHead(204).end());
+  if (path.startsWith(PATHS.reply)) return void res.writeHead(answerCall(path.slice(PATHS.reply.length), body) ? 204 : 404).end();
+  throw new HttpError(404, 'not found');
+};
+
+const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+  if (path === '/mcp') {
+    if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
+    return handleMcp(req, res, await readBody(req), sessionOf);
+  }
+  if (path.startsWith('/api/host/')) return hostRoute(req, res, path);
+  throw new HttpError(404, 'not found');
+};
+
+const server = http.createServer((req, res) => {
+  if (!allowed(req)) return void res.writeHead(403).end('forbidden');
+  route(req, res).catch((e: unknown) => {
+    const status = e instanceof HttpError ? e.status : 500;
+    if (status === 500) console.error(e);
+    if (!res.headersSent) json(res, { error: (e as Error).message }, status);
+    else res.end();
+  });
+});
+
+server.on('error', (e: NodeJS.ErrnoException) => {
+  process.stderr.write(e.code === 'EADDRINUSE' ? `ポート ${PORT} は使用中です。DURUN_OS_PORT で変更できます。\n` : `${e.message}\n`);
+  process.exit(1);
+});
+server.listen(PORT, '127.0.0.1', () => process.stdout.write(`durun-os server: http://127.0.0.1:${PORT}\n`));

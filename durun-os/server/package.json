@@ -1,0 +1,13 @@
+{
+  "name": "@durun-os/server",
+  "private": true,
+  "version": "0.0.0",
+  "description": "資源の持ち主。MCP の入口とホストとの道",
+  "exports": {
+    "./protocol": "./src/protocol.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts"
+  },
+  "type": "module"
+}

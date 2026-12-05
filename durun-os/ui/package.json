@@ -1,0 +1,12 @@
+{
+  "name": "@durun-os/ui",
+  "private": true,
+  "version": "0.0.0",
+  "description": "部品",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "preact": "^10.29.8"
+  }
+}
