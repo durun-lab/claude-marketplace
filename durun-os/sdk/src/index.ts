@@ -94,6 +94,8 @@ export type CommandDecl = {
   args: readonly CommandArg[];
   /** 真なら、人間以外の呼び手は人間の確認を通す。 */
   confirm?: boolean;
+  /** 既定のキー（`ctrl+alt+n` の書き方）。入力欄にいない間だけ効く。上書きの表で変えられる。 */
+  key?: string;
 };
 
 export type AppManifest = {
@@ -168,7 +170,10 @@ export type AppContext<M extends AppManifest, S> = {
   fail: (error: unknown) => void;
 };
 
-export type Mounted<S> = { suspend: () => S | undefined; dispose?: () => void };
+/** アプリのコマンドの実行。キーは宣言の id。false を返すと効かなかったものとして扱い、キーは OS やページへ返る。 */
+export type CommandHandlers = Record<string, (args: Record<string, unknown>) => boolean | void>;
+
+export type Mounted<S> = { suspend: () => S | undefined; dispose?: () => void; commands?: CommandHandlers };
 
 export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   manifest: M;

@@ -4,6 +4,7 @@ import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
 import { settingsHost } from './settingsClient.ts';
+import type { SystemCtx } from './systemCommands.ts';
 import type { Boot, LayoutAction, LeafCounts, ShellApi } from './types.ts';
 
 declare global {
@@ -15,7 +16,7 @@ declare global {
 const registry = new Map<string, AppModule>();
 export const registerApp = <M extends AppManifest, S>(m: AppModule<M, S>): void => {
   registry.set(m.manifest.id, m as unknown as AppModule);
-  registerAppCommands(m.manifest.id, m.manifest.commands);
+  registerAppCommands(m.manifest.id, m.manifest.commands, (localId, args, ctx: SystemCtx) => runAppCommand(ctx.frontLeaves(), m.manifest.id, localId, args));
 };
 export const appOf = (id: string): AppModule | undefined => registry.get(id);
 export const apps = (): AppModule[] => [...registry.values()];
@@ -172,6 +173,8 @@ export type LeafHandle = {
   /** save が偽なら、アプリの suspend() を呼ばず保存値を書き換えない。落ちたアプリの壊れた値を残さないため。 */
   dispose: (save?: boolean) => void;
   setVisible: (visible: boolean) => void;
+  /** アプリのコマンドを実行する。このアプリが持っていないコマンドは undefined。 */
+  command: (id: string, args: Record<string, unknown>) => boolean | undefined;
 };
 
 export type MountHooks = { fail: (error: unknown) => void; discardState?: boolean };
@@ -180,7 +183,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
   const mod = appOf(appId);
   if (!mod) {
     el.textContent = `アプリ ${appId} は登録されていません。`;
-    return { dispose: () => undefined, setVisible: () => undefined };
+    return { dispose: () => undefined, setVisible: () => undefined, command: () => undefined };
   }
   const disposers: (() => void)[] = [];
   const register = (d: () => void): void => void disposers.push(d);
@@ -222,6 +225,16 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
       }
       attempt(() => mounted.dispose?.());
       for (const d of disposers.splice(0)) attempt(d);
+    },
+    command: (id, args) => {
+      const fn = mounted.commands?.[id];
+      if (!fn) return undefined;
+      try {
+        return fn(args) !== false;
+      } catch (e) {
+        hooks.fail(e);
+        return false;
+      }
     },
     setVisible: (visible) => {
       for (const fn of [...visibleFns]) {
@@ -281,6 +294,20 @@ export const configureLeaves = (o: { now?: () => number; suspendAfterMs?: number
 export const isLeafAwake = (leafId: string): boolean => life.isAwake(leafId);
 
 export const leafCounts = (): LeafCounts => life.counts();
+
+/**
+ * アプリのコマンドを、そのアプリの起きている葉へ届ける。front は手前の葉から並べた葉の id（frontLeaves）で、先に当たる葉が受ける。
+ * front に無い葉（別のデスクトップの keepAlive など）は後ろに回す。起きている葉がない、またはコマンドを持たないときは false。
+ */
+export const runAppCommand = (front: readonly string[], appId: string, localId: string, args: Record<string, unknown>): boolean => {
+  for (const leafId of new Set([...front, ...pool.keys()])) {
+    const p = pool.get(leafId);
+    if (p?.app !== appId || !life.isAwake(leafId)) continue;
+    const r = p.handle?.command(localId, args);
+    if (r !== undefined) return r;
+  }
+  return false;
+};
 
 /** 起きている葉を持つアプリ。サーバーのバスは、ここに無いアプリへイベントを配らない。 */
 const awakeApps = (): string[] => [...new Set([...pool].filter(([id]) => life.isAwake(id)).map(([, p]) => p.app))].sort();

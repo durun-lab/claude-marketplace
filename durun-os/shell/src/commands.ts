@@ -1,8 +1,8 @@
 // シェルからコマンドを呼ぶ窓口と、キーボードの入力を割り当て表へ通す入口。
-import { activeWorkspace, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, resolveBinding, findCommand, runCommand, type SystemCtx } from '@durun-os/system';
+import { activeWorkspace, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, frontLeaves, resolveBinding, findCommand, runCommand, type SystemCtx } from '@durun-os/system';
 import { dispatch, markSwitch, outerWin, shellState } from './ctx.ts';
 
-const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch };
+const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc) };
 
 const HUMAN: Caller = { kind: 'human' };
 

@@ -229,9 +229,19 @@ export const registerCommand = (c: Command): void => {
   commands.set(c.id, c);
 };
 
-/** アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。実行は mount 済みのアプリへの配送が要るので、ここでは宣言だけ持つ。 */
-export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined): void => {
-  for (const d of decls ?? []) commands.set(`${appId}.${d.id}`, { ...d, id: `${appId}.${d.id}` });
+const appKeys = new Map<string, Binding>();
+
+/**
+ * アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。run は、起きている葉へ届ける配送（apps.ts）を渡す。
+ * 宣言に key があれば、入力欄にいない間だけ効く既定の割り当てとして持つ。
+ */
+export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: (localId: string, args: Record<string, unknown>, ctx: never) => boolean): void => {
+  for (const d of decls ?? []) {
+    const id = `${appId}.${d.id}`;
+    commands.set(id, { ...d, id, run: run && ((args, ctx) => run(d.id, args, ctx as never)) });
+    if (d.key) appKeys.set(id, { input: { kind: 'key', key: d.key }, command: id, when: '!inputFocus' });
+    else appKeys.delete(id);
+  }
 };
 
 export const findCommand = (id: string): Command | undefined => commands.get(id);
@@ -253,4 +263,5 @@ export const setBindingOverrides = (list: readonly Binding[]): void => {
   overrides = list;
 };
 
-export const bindingTable = (defaults: readonly Binding[]): Binding[] => [...defaults, ...overrides];
+/** 既定の表、アプリが宣言した既定のキー、人の上書きの順に並べる。後ろが勝つ。 */
+export const bindingTable = (defaults: readonly Binding[]): Binding[] => [...defaults, ...appKeys.values(), ...overrides];

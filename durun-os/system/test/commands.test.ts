@@ -100,7 +100,7 @@ test('システムのコマンドが木のアクションを送る', () => {
   const sent: LayoutAction[] = [];
   let marks = 0;
   const doc = defaultDoc();
-  const ctx: SystemCtx = { doc: () => doc, dispatch: (a) => sent.push(a), markSwitch: () => marks++ };
+  const ctx: SystemCtx = { doc: () => doc, dispatch: (a) => sent.push(a), markSwitch: () => marks++, frontLeaves: () => [] };
   const human = { kind: 'human' } as const;
   assert.equal(runCommand('edit.undo', {}, ctx, human), true);
   assert.equal(runCommand('desktop.next', {}, ctx, human), true);

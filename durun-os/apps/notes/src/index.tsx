@@ -13,6 +13,7 @@ const manifest = defineApp({
   stateVersion: 2,
   defaultSize: [320, 360],
   // アプリも設定の項目を足せる。カテゴリを省いたので、コントロールパネルでは「メモ」の分野に入る。
+  commands: [{ id: 'focus-input', title: '新しいメモの入力欄へ移る', args: [], key: 'ctrl+alt+n' }],
   settings: [{ key: 'notes.newestFirst', type: 'boolean', title: '新しいメモを上に並べる', default: false }],
 });
 
@@ -83,6 +84,11 @@ export const notesApp: AppModule<typeof manifest, NotesState> = {
       </AppBoundary>,
       el,
     );
-    return { suspend: () => model.get(), dispose: () => render(null, el) };
+    const focusInput = (): boolean => {
+      const input = el.querySelector('input');
+      input?.focus();
+      return !!input;
+    };
+    return { suspend: () => model.get(), dispose: () => render(null, el), commands: { 'focus-input': focusInput } };
   },
 };
