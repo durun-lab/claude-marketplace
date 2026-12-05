@@ -1,7 +1,7 @@
 // ドラッグ。掴んでいる間から、離したときと同じ組み替えを画面側の木に当てて描く（印や枠は出さない）。
 // 落とす先は辺 4 つと真ん中（VS Code、Dockview、FlexLayout と同じ）。印は DOM の data-drop で付け、elementsFromPoint で拾う。
 import type { Rect } from '@durun-os/sdk';
-import { type LayoutAction, type LayoutDoc, parentOf, reduce, type Zone, within } from '@durun-os/system';
+import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, type Zone, within } from '@durun-os/system';
 import { dispatch, isLocked, setPreview, shellState } from './ctx.ts';
 
 const EDGE = 0.28;
@@ -170,6 +170,43 @@ const actionFor = (base: LayoutDoc, node: string, hit: Hit, g: Grab, x: number, 
 };
 
 /**
+ * 真ん中に置いてタブにまとめた後、ポインタはまとめたタブの上（自分の上）にいる。
+ * そのタブの箱は元の葉の場所そのものなので、箱の中で端へ寄ったら、元の葉のその辺へ置き直す。
+ */
+const escapeTabs = (action: LayoutAction | undefined, x: number, y: number): LayoutAction | undefined => {
+  if (action?.type !== 'relocate' || action.to.kind !== 'dock' || action.to.zone !== 'center') return undefined;
+  const box = document.querySelector<HTMLElement>(`.tabs .tab-body [data-node="${action.node}"]`)?.closest<HTMLElement>('.tabs');
+  if (!box) return undefined;
+  const zone = zoneOf(box.getBoundingClientRect(), x, y);
+  return zone === 'center' ? undefined : { ...action, to: { ...action.to, zone } };
+};
+
+/** 自由配置の枠の縁を掴んで大きさを変える。辺を共有する枠は、タイルの仕切りと同じく一緒に動く。 */
+export const dragResize = (e: PointerEvent, parent: string, id: string, edge: Edge): void => {
+  if (isLocked()) return;
+  let rects: Record<string, Rect> | undefined;
+  let last: Record<string, Rect> | undefined;
+  drag(
+    e,
+    (dx, dy) => {
+      const base = shellState.doc;
+      const p = base.nodes[parent];
+      if (p?.kind !== 'container' || p.layout !== 'free') return;
+      const props = p.props as FreeProps;
+      // 見えている枠だけで仕切りを探す。最小化した枠は動かさない。
+      rects ??= Object.fromEntries(props.order.filter((c) => !props.minimized?.includes(c)).map((c) => [c, props.rects[c] as Rect]));
+      last = resizeLinked(rects, id, edge, dx, dy);
+      setPreview(reduce(base, { type: 'rects', parent, rects: last }, newPreviewId));
+    },
+    () => {
+      if (!last) return setPreview(undefined);
+      dropped = true;
+      dispatch({ type: 'rects', parent, rects: last });
+    },
+  );
+};
+
+/**
  * 枠の見出し、葉の見出し、タブを掴んで動かす。掴んでいる間から、置いたときの配置そのものを描く。
  * 少し動くまではクリックとして扱う。from は、浮かせたときの大きさを取る箱。
  */
@@ -192,8 +229,9 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       grab ??= grabOf(base, node, from, ev.clientX, ev.clientY);
       const hit = hitTest(ev.clientX, ev.clientY, node);      ws = hit?.kind === 'ws' ? hit.id : undefined;
       markWs(hit?.kind === 'ws' ? hit.el : undefined);
-      // 自分の上や、置けない所では今の組み替えを保つ。
-      if (hit && hit.kind !== 'self' && hit.kind !== 'ws') action = actionFor(base, node, hit, grab, ev.clientX, ev.clientY);
+      // 自分の上や、置けない所では今の組み替えを保つ。ただし真ん中でタブに入った後は、端へ寄ったらすぐ分け方を替える。
+      if (hit?.kind === 'self') action = escapeTabs(action, ev.clientX, ev.clientY) ?? action;
+      else if (hit && hit.kind !== 'ws') action = actionFor(base, node, hit, grab, ev.clientX, ev.clientY);
       setPreview(action && !ws ? reduce(base, action, newPreviewId) : base);
     },
     () => {

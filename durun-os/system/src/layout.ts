@@ -1,5 +1,6 @@
 // レイアウトの木。権威はメインに置き、画面は写しを描く。素の TS で書き、Electron にも DOM にも依存しない。
 import type { Intent, Rect } from '@durun-os/sdk';
+import { alignRects } from './arrange.ts';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
 import { cloneSubtree, closeNode, containerOf, dropSubtree, isRoot, type NewId, parentOf, place, relocate, workspaceOf } from './tree.ts';
 import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type SplitProps, type Workspace } from './types.ts';
@@ -116,13 +117,19 @@ const tile = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'tile' }>): Layou
   if (!p) return doc;
   const props = p.props as FreeProps;
   const shown = props.order.filter((c) => !props.minimized?.includes(c));
-  const n = shown.length || 1;
   const rects = { ...props.rects };
-  shown.forEach((c, i) => {
-    if (a.how === 'cascade') rects[c] = cascadeRect(i);
-    else if (a.how === 'columns') rects[c] = clampRect({ x: (a.area.width / n) * i, y: 0, width: a.area.width / n, height: a.area.height });
-    else rects[c] = clampRect({ x: 0, y: (a.area.height / n) * i, width: a.area.width, height: a.area.height / n });
-  });
+  if (a.how === 'cascade') shown.forEach((c, i) => (rects[c] = cascadeRect(i)));
+  else Object.assign(rects, alignRects(shown, props.rects, a.area));
+  return put(doc, { ...p, props: { ...props, rects, maximized: undefined } });
+};
+
+/** 枠の矩形をまとめて替える。辺を共有する枠を一緒に動かすときに使う。 */
+const setRects = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'rects' }>): LayoutDoc => {
+  const p = containerOf(doc, a.parent, 'free');
+  if (!p) return doc;
+  const props = p.props as FreeProps;
+  const rects = { ...props.rects };
+  for (const [id, r] of Object.entries(a.rects)) if (p.children.includes(id)) rects[id] = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
   return put(doc, { ...p, props: { ...props, rects, maximized: undefined } });
 };
 
@@ -169,6 +176,8 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       const p = containerOf(doc, a.parent, 'grid');
       return p && a.cols >= 1 && a.cols <= MAX_COLS ? put(doc, { ...p, props: { cols: a.cols } }) : doc;
     }
+    case 'rects':
+      return setRects(doc, a);
     case 'tile':
       return tile(doc, a);
     default:

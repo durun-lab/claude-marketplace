@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Rect } from '@durun-os/sdk';
+import { alignRects, resizeLinked } from '../src/arrange.ts';
+
+const AREA = { width: 1200, height: 800 };
+const r = (x: number, y: number, width: number, height: number): Rect => ({ x, y, width, height });
+
+test('左右に離れた 2 枚は左右に、上下に離れた 2 枚は上下に並ぶ', () => {
+  const side = alignRects(['a', 'b'], { a: r(10, 100, 300, 300), b: r(800, 150, 300, 300) }, AREA);
+  assert.deepEqual(side, { a: r(0, 0, 600, 800), b: r(600, 0, 600, 800) });
+  const stack = alignRects(['a', 'b'], { a: r(100, 500, 300, 200), b: r(120, 20, 300, 200) }, AREA);
+  assert.deepEqual(stack, { a: r(0, 400, 1200, 400), b: r(0, 0, 1200, 400) });
+});
+
+test('四隅の 4 枚は 2×2 に、3 枚のうち左に 1 枚なら左 1 列と右 2 段に並ぶ', () => {
+  const four = alignRects(['a', 'b', 'c', 'd'], { a: r(0, 0, 200, 200), b: r(900, 0, 200, 200), c: r(0, 600, 200, 200), d: r(900, 600, 200, 200) }, AREA);
+  assert.deepEqual(four.d, r(600, 400, 600, 400));
+  const three = alignRects(['a', 'b', 'c'], { a: r(0, 300, 300, 200), b: r(900, 0, 300, 200), c: r(900, 600, 300, 200) }, AREA);
+  assert.deepEqual(three.a, r(0, 0, 600, 800));
+  assert.deepEqual(three.c, r(600, 400, 600, 400));
+});
+
+test('整列した枠の仕切りを動かすと、隣の枠も一緒に動く', () => {
+  const rects = { a: r(0, 0, 600, 800), b: r(600, 0, 600, 400), c: r(600, 400, 600, 400) };
+  const out = resizeLinked(rects, 'a', 'e', 100, 0);
+  assert.deepEqual(out.a, r(0, 0, 700, 800));
+  assert.deepEqual(out.b, r(700, 0, 500, 400));
+  assert.deepEqual(out.c, r(700, 400, 500, 400));
+  const h = resizeLinked(rects, 'b', 's', 0, -50);
+  assert.deepEqual(h.c, r(600, 350, 600, 450));
+  assert.deepEqual(h.a, rects.a, '横の仕切りに触れていない枠は変わらない');
+});
+
+test('離れた枠はその枠だけが変わり、隣を最小より小さくはしない', () => {
+  const apart = { a: r(0, 0, 400, 400), b: r(600, 0, 400, 400) };
+  assert.deepEqual(resizeLinked(apart, 'a', 'e', 50, 0).b, apart.b);
+  const tight = resizeLinked({ a: r(0, 0, 600, 800), b: r(600, 0, 600, 800) }, 'a', 'e', 1000, 0);
+  assert.equal(tight.b?.width, 160);
+});

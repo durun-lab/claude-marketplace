@@ -59,7 +59,8 @@ export type LayoutAction =
   | { type: 'gridCols'; parent: string; cols: number }
   | { type: 'minimize'; parent: string; child: string; on: boolean }
   | { type: 'maximize'; parent: string; child: string; on: boolean }
-  | { type: 'tile'; parent: string; area: Rect; how: 'cascade' | 'columns' | 'rows' }
+  | { type: 'tile'; parent: string; area: Rect; how: 'cascade' | 'align' }
+  | { type: 'rects'; parent: string; rects: Record<string, Rect> }
   | { type: 'ws/add'; name: string }
   | { type: 'ws/switch'; id: string }
   | { type: 'ws/rename'; id: string; name: string }

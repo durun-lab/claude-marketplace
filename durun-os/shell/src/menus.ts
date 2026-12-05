@@ -135,8 +135,7 @@ export const tileItems = (parent: string, area: DOMRect): MenuItem[] => {
   const rect: Rect = { x: 0, y: 0, width: area.width, height: area.height };
   return [
     { label: '重ねて表示', icon: '❐', onSelect: () => dispatch({ type: 'tile', parent, area: rect, how: 'cascade' }) },
-    { label: '左右に並べて表示', icon: '▥', onSelect: () => dispatch({ type: 'tile', parent, area: rect, how: 'columns' }) },
-    { label: '上下に並べて表示', icon: '▤', onSelect: () => dispatch({ type: 'tile', parent, area: rect, how: 'rows' }) },
+    { label: '整列', icon: '▦', onSelect: () => dispatch({ type: 'tile', parent, area: rect, how: 'align' }) },
   ];
 };
 
