@@ -4,7 +4,7 @@ import './style.css';
 import { useEffect, useState } from 'preact/hooks';
 import { type AppModule, Button, defineApp } from '@durun-os/sdk';
 
-const manifest = defineApp({ id: 'notes', title: 'メモ', icon: '📝', capabilities: ['storage'], stateVersion: 2, defaultSize: [320, 360] });
+const manifest = defineApp({ id: 'notes', title: 'メモ', icon: '📝', capabilities: ['storage'], events: { emits: ['notes.changed'], subscribes: [] }, stateVersion: 2, defaultSize: [320, 360] });
 
 /** 版 1 は下書きの文字列だけだった。版 2 で、確定したメモの一覧を足した。 */
 type NotesState = { items: string[]; draft: string };
@@ -59,7 +59,15 @@ export const notesApp: AppModule<typeof manifest, NotesState> = {
   manifest,
   migrate: (old, from) => (from === 1 && typeof old === 'string' ? { items: [], draft: old } : undefined),
   mount: (el, ctx) => {
-    const model = createModel(ctx.state ?? { items: [], draft: '' }, ctx.host.storage.save);
+    const initial = ctx.state ?? { items: [], draft: '' };
+    let items = initial.items;
+    // 下書きの入力のたびには出さず、確定したメモが変わったときだけ知らせる。
+    const save = (s: NotesState): void => {
+      ctx.host.storage.save(s);
+      if (s.items !== items) ctx.events.emit('notes.changed');
+      items = s.items;
+    };
+    const model = createModel(initial, save);
     render(<View model={model} />, el);
     return { suspend: () => model.get(), dispose: () => render(null, el) };
   },

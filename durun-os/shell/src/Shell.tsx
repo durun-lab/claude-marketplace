@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
+import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startBus, startPaneWatch } from '@durun-os/system';
 import { dispatch, keptRoots, markSwitch, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
@@ -109,5 +109,6 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   setDragging(false);
   restoreLock();
   startPaneWatch();
+  startBus();
   render(<Shell />, root);
 };

@@ -103,6 +103,25 @@ export type Boot = {
 
 export type Metrics = { startupMs?: number; switchMs?: number; memoryMb: number; processes: number };
 
+/** サーバーが流す 1 件（server/src/protocol.ts の BusMessage と同じ形。ホストが中継する）。 */
+export type BusMessage =
+  | { kind: 'hello'; epoch: string }
+  | { kind: 'event'; name: string; source: string; resource?: string; rev?: number; to: string[] }
+  | { kind: 'delta'; resource: string; from: number; to: number; patch: unknown }
+  | { kind: 'reset'; resource: string; rev: number };
+
+export type BusDecl = { id: string; emits: string[]; subscribes: string[] };
+
+/** アプリをまたぐイベントと資源の窓口。サーバーとの HTTP はホストが持つ。 */
+export type BusLink = {
+  /** 全アプリの宣言を丸ごと送る。再接続のたびにホストが送り直す。 */
+  declare: (apps: BusDecl[]) => void;
+  /** 宣言していないイベントはサーバーが弾き、理由を reject で返す。 */
+  emit: (app: string, name: string, resource?: string) => Promise<void>;
+  read: (resource: string) => Promise<{ rev: number; value: unknown } | undefined>;
+  onMessage: (fn: (m: BusMessage) => void) => void;
+};
+
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
 export type ShellApi = {
   boot: () => Promise<Boot>;
@@ -110,6 +129,7 @@ export type ShellApi = {
   onLayout: (fn: (doc: LayoutDoc, history: History) => void) => void;
   saveState: (leafId: string, version: number, value: unknown) => void;
   sessions: () => Promise<SessionLite[]>;
+  bus: BusLink;
   ready: () => void;
   reportSwitch: (ms: number) => void;
   onMetrics: (fn: (m: Metrics) => void) => void;
