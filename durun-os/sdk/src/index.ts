@@ -21,7 +21,7 @@ export type PaneView = {
   agentDoing?: string;
 };
 
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'resources';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'resources' | 'settings';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -37,6 +37,46 @@ export type ResourceWatcher<V, P> = {
   delta: (patch: P, rev: number) => void;
 };
 
+// ─── 設定 ───────────────────────────────────────────────────────────────
+// 項目はスキーマで宣言し、画面はスキーマから作る（VS Code の contributes.configuration、GNOME の gsettings と同じ考え）。
+
+export type SettingValue = string | number | boolean;
+
+type SettingBase = {
+  /** 「範囲.名前」の形。アプリが足す項目は「アプリの id.」で始める。 */
+  key: string;
+  title: string;
+  description?: string;
+  /** 並べるカテゴリの id。アプリの項目で省くと、そのアプリのカテゴリに入る。 */
+  category?: string;
+};
+
+export type SettingOption = { value: string; label: string; description?: string };
+
+export type SettingSchema =
+  | (SettingBase & { type: 'enum'; default: string; options: readonly SettingOption[] })
+  | (SettingBase & { type: 'boolean'; default: boolean })
+  | (SettingBase & { type: 'number'; default: number; min?: number; max?: number; step?: number })
+  | (SettingBase & { type: 'string'; default: string });
+
+/** コントロールパネルのカテゴリ（XP のカテゴリの表示に倣う）。 */
+export type SettingCategory = { id: string; title: string; icon: string; description: string };
+
+export type SettingsHost = {
+  /** 登録された全部の項目。検証を通らなかった項目は入らない。 */
+  schemas: () => SettingSchema[];
+  categories: () => SettingCategory[];
+  /** 未設定、または型の合わない値は既定値を返す。スキーマに無いキーは undefined。 */
+  get: (key: string) => SettingValue | undefined;
+  /** 既定値から変えてあれば真。 */
+  changed: (key: string) => boolean;
+  /** 保存はメインがする。型の合わない値はメインが捨てる。 */
+  set: (key: string, value: SettingValue) => void;
+  reset: (key: string) => void;
+  /** どれかの値が変わったら呼ぶ。解除は dispose のときにシステムがする。 */
+  onChange: (fn: () => void) => void;
+};
+
 export type AppManifest = {
   id: string;
   title: string;
@@ -45,6 +85,8 @@ export type AppManifest = {
   events?: EventDecl;
   stateVersion: number;
   defaultSize: readonly [number, number];
+  /** このアプリが足す設定の項目。キーは「アプリの id.」で始める。 */
+  settings?: readonly SettingSchema[];
   /** 古い作りのアプリを包んだもの。移し終えたら外す。 */
   compat?: boolean;
 };
@@ -84,6 +126,7 @@ export type HostFor<M extends AppManifest> = {
   storage: 'storage' extends M['capabilities'][number] ? { save: (value: unknown) => void } : undefined;
   browserPane: 'browserPane' extends M['capabilities'][number] ? PaneHost : undefined;
   sessions: 'sessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
+  settings: 'settings' extends M['capabilities'][number] ? SettingsHost : undefined;
 };
 
 export type AppContext<M extends AppManifest, S> = {
@@ -107,4 +150,5 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   migrate?: (old: unknown, fromVersion: number) => S | undefined;
 };
 
-export { Button } from '@durun-os/ui';
+// 部品とその props の型。見た目はスキン（<html data-skin>）に従う。
+export * from '@durun-os/ui';

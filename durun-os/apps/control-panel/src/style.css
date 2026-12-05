@@ -1,0 +1,40 @@
+.control-panel { display: flex; flex-direction: column; height: 100%; background: #fff; }
+.control-panel-bar { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-bottom: 1px solid #aca899; background: #ece9d8; }
+.control-panel-back { padding: 1px 8px; border: 1px solid transparent; border-radius: 3px; background: transparent; cursor: pointer; }
+.control-panel-back:not(:disabled):hover { border-color: #aca899; background: #f5f4ee; }
+.control-panel-back:disabled { color: #aca899; cursor: default; }
+.control-panel-path { flex: 1; padding: 2px 6px; border: 1px solid #7f9db9; background: #fff; }
+.control-panel-path .control-panel-link { display: inline; padding: 0; }
+.control-panel-main { flex: 1; display: flex; min-height: 0; }
+.control-panel-side { flex: 0 0 180px; padding: 10px; overflow: auto; background: linear-gradient(#7ba2e7, #6375d6); }
+.control-panel-box { margin-bottom: 10px; border-radius: 4px 4px 0 0; overflow: hidden; background: #d6dff7; }
+.control-panel-box-head { padding: 4px 8px; background: linear-gradient(90deg, #fff, #c6d3f7); color: #215dc6; font-weight: 700; }
+.control-panel-box .control-panel-link { display: block; padding: 3px 8px; }
+.control-panel-link { border: 0; background: none; color: #215dc6; text-align: left; cursor: pointer; }
+.control-panel-link:hover { color: #428eff; text-decoration: underline; }
+.control-panel-content { flex: 1; min-width: 0; padding: 12px 18px; overflow: auto; }
+.control-panel-h1 { margin: 0 0 10px; color: #4d6185; font: 700 17px "Trebuchet MS", Tahoma, sans-serif; }
+.control-panel-h1-icon { font-size: 22px; }
+.control-panel-lead { margin: -4px 0 12px; color: #555; }
+.control-panel-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; }
+.control-panel-cat { display: flex; align-items: center; gap: 10px; padding: 6px; border: 1px solid transparent; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
+.control-panel-cat:hover { border-color: #c6d3f7; background: #eef3fd; }
+.control-panel-cat:hover .control-panel-cat-title { text-decoration: underline; }
+.control-panel-cat-icon { font-size: 32px; }
+.control-panel-cat-title { display: block; color: #215dc6; font-weight: 700; }
+.control-panel-cat small { color: #666; }
+.control-panel-section + .control-panel-section { margin-top: 14px; }
+.control-panel-h2 { margin: 0 0 6px; padding-bottom: 3px; border-bottom: 1px solid #c6d3f7; color: #4d6185; font-size: 13px; }
+.control-panel-fields { display: flex; flex-direction: column; gap: 10px; }
+.control-panel-field { padding: 8px 10px; border: 1px solid #d0d0bf; border-radius: 4px; background: #fbfbf8; }
+.control-panel-field-title { font-weight: 700; }
+.control-panel-check { display: flex; align-items: center; gap: 6px; }
+.control-panel-desc { margin: 3px 0 6px; color: #555; }
+.control-panel-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.control-panel-option { display: grid; grid-template-columns: auto 1fr; gap: 0 6px; align-items: center; min-width: 160px; padding: 6px 8px; border: 1px solid #d0d0bf; border-radius: 4px; background: #fff; cursor: pointer; }
+.control-panel-option.on { border-color: #316ac5; background: #eef3fd; }
+.control-panel-option small { grid-column: 2; color: #666; }
+.control-panel-number { display: flex; align-items: center; gap: 8px; }
+.control-panel-number input { flex: 0 1 220px; }
+.control-panel-text { width: 100%; padding: 3px 4px; border: 1px solid #7f9db9; }
+.control-panel-field > .control-panel-link { margin-top: 6px; padding: 0; }

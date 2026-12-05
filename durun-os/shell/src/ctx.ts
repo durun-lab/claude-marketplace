@@ -1,5 +1,13 @@
 // シェルの中で共有する値。木の写しはメインから届くたびに差し替わる。
-import { activeWorkspace, appOf, type Boot, EMPTY_APP, type LayoutAction, type LayoutDoc } from '@durun-os/system';
+import { useEffect, useState } from 'preact/hooks';
+import { activeWorkspace, appOf, type Boot, EMPTY_APP, type LayoutAction, type LayoutDoc, onSettings, setting } from '@durun-os/system';
+
+/** 設定の値を読み、変わったら描き直す。 */
+export const useSetting = (key: string) => {
+  const [v, setV] = useState(() => setting(key));
+  useEffect(() => onSettings(() => setV(setting(key))), [key]);
+  return v;
+};
 
 /** doc はメインから届いた木。view は画面に描いている木で、ドラッグの間だけ組み替えた後の木になる。 */
 export const shellState: { boot: Boot; doc: LayoutDoc; view: LayoutDoc } = { boot: undefined as unknown as Boot, doc: undefined as unknown as LayoutDoc, view: undefined as unknown as LayoutDoc };

@@ -6,7 +6,7 @@ import type { LayoutDoc } from '@durun-os/system/types';
 
 export type SavedStates = Record<string, { version: number; value: unknown }>;
 
-const readJson = (file: string): unknown => {
+export const readJson = (file: string): unknown => {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
@@ -15,7 +15,7 @@ const readJson = (file: string): unknown => {
 };
 
 // 書きかけで落ちても前の版が残るよう、別名に書いてから置き換える。
-const writeJson = (file: string, value: unknown): void => {
+export const writeJson = (file: string, value: unknown): void => {
   writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2));
   renameSync(`${file}.tmp`, file);
 };
