@@ -1,0 +1,27 @@
+{
+  "name": "durun-native-mock",
+  "private": true,
+  "version": "0.0.0",
+  "description": "ダッシュボードのネイティブ版（Electron）の手触りを確かめる最小のモック",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "check": "tsc --noEmit",
+    "screenshot": "node build.mjs && electron . --screenshot",
+    "agent-demo": "node scripts/agent-demo.mjs"
+  },
+  "dependencies": {
+    "preact": "^10.29.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "electron": "^39.0.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.56.0",
+    "typescript": "^7.0.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["electron", "esbuild"]
+  }
+}
