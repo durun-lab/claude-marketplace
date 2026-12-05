@@ -93,7 +93,12 @@ body[data-locked="1"] .divider { pointer-events: none; }
 body[data-dragging="1"] * { user-select: none; }
 /* ドラッグ中、マウスが乗っていて整列になる領域。 */
 svg.drop-region { position: fixed; inset: 0; z-index: 3000; width: 100vw; height: 100vh; pointer-events: none; }
-svg.drop-region polygon { fill: rgba(49, 106, 197, 0.28); stroke: #316ac5; stroke-width: 2; stroke-linejoin: round; }
+svg.drop-region polygon { stroke-width: 1.5; stroke-linejoin: round; fill-opacity: 0.12; }
+svg.drop-region polygon.active { stroke-width: 3; fill-opacity: 0.42; }
+svg.drop-region .dest-window { fill: #316ac5; stroke: #316ac5; }
+svg.drop-region .dest-pane { fill: #2e9e4b; stroke: #2e9e4b; }
+svg.drop-region .dest-tabs { fill: #e8900c; stroke: #e8900c; }
+svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; text-anchor: middle; dominant-baseline: middle; fill: #fff; stroke: rgba(0, 0, 0, 0.55); stroke-width: 3; paint-order: stroke; }
 
 /* ─── メニュー ─── */
 .menu { position: absolute; z-index: 1000; border: 1px solid #0831d9; border-radius: 4px; background: #fff; }

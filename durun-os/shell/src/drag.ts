@@ -3,7 +3,7 @@
 import type { Rect } from '@durun-os/sdk';
 import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked } from '@durun-os/system';
 import { dispatch, isLocked, setPreview, shellState } from './ctx.ts';
-import { actionFor, type Grab, regionAt, regionShape, type Snapshot, takeSnapshot } from './regions.ts';
+import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot } from './regions.ts';
 
 const THRESHOLD = 5;
 const TITLE_H = 28;
@@ -69,17 +69,37 @@ export const drag = (e: PointerEvent, move: (dx: number, dy: number, ev: Pointer
   el.addEventListener('lostpointercapture', finish);
 };
 
-/** マウスが乗っている、整列になる領域を青く塗る。形はピラミッドの帯の台形など、四角とは限らないので SVG で描く。 */
-const showShape = (pts: [number, number][] | undefined): void => {
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const DEST_LABEL: Record<Dest, string> = { window: '別の窓', pane: 'ペイン', tabs: 'タブ' };
+
+/**
+ * マウスが乗っている四角を、行き先の種類ごとに塗り分ける。乗っている領域は濃く塗り、行き先の名前を添える。
+ * 形はピラミッドの帯の台形など、四角とは限らないので SVG で描く。
+ */
+const showShapes = (shapes: Shape[]): void => {
   let svg = document.querySelector<SVGSVGElement>('svg.drop-region');
   if (!svg) {
-    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg = document.createElementNS(SVG_NS, 'svg');
     svg.classList.add('drop-region');
-    svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'polygon'));
     document.body.append(svg);
   }
-  svg.style.display = pts ? '' : 'none';
-  if (pts) svg.firstElementChild?.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
+  svg.style.display = shapes.length ? '' : 'none';
+  const kids: SVGElement[] = shapes.map((s) => {
+    const p = document.createElementNS(SVG_NS, 'polygon');
+    p.setAttribute('points', s.pts.map((pt) => pt.join(',')).join(' '));
+    p.setAttribute('class', `dest-${s.dest}${s.active ? ' active' : ''}`);
+    return p;
+  });
+  const on = shapes.find((s) => s.active);
+  if (on) {
+    const t = document.createElementNS(SVG_NS, 'text');
+    t.setAttribute('x', String(on.pts.reduce((a, p) => a + p[0], 0) / on.pts.length));
+    t.setAttribute('y', String(on.pts.reduce((a, p) => a + p[1], 0) / on.pts.length));
+    t.setAttribute('class', `label dest-${on.dest}`);
+    t.textContent = DEST_LABEL[on.dest];
+    kids.push(t);
+  }
+  svg.replaceChildren(...kids);
 };
 
 /** デスクトップのボタンだけは組み替えを描けない（ほかのデスクトップへ移る）ので、ボタンを光らせる。 */
@@ -175,12 +195,12 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       ws = region?.kind === 'ws' ? region.id : undefined;
       markWs(region?.kind === 'ws' ? region.el : undefined);
       if (region && region.kind !== 'ws') action = actionFor(base, snap, node, region, grab, ev.clientX, ev.clientY);
-      showShape(region && region.kind !== 'ws' ? regionShape(region, snap) : undefined);
+      showShapes(region && region.kind !== 'ws' ? regionShapes(region, snap) : []);
       setPreview(action && !ws ? reduce(base, action, newPreviewId) : base);
     },
     () => {
       markWs(undefined);
-      showShape(undefined);
+      showShapes([]);
       if (!base) return onClick?.();
       const final: LayoutAction | undefined = ws ? { type: 'ws/send', node, id: ws } : action;
       if (!final) return setPreview(undefined);

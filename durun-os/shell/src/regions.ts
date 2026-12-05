@@ -131,9 +131,9 @@ export const actionFor = (doc: LayoutDoc, snap: Snapshot, node: string, region: 
     case 'frame': {
       const leafNode = region.leaf ? doc.nodes[region.leaf] : undefined;
       if (region.band === 'center') {
-        // 空きのペインの真ん中なら、重ねずにはめる。
-        if (leafNode?.kind === 'leaf' && leafNode.app === EMPTY_APP) return { type: 'relocate', node, to: { kind: 'dock', target: leafNode.id, zone: 'center' } };
-        return atPointer();
+        // 中央はタブとして重ねる。ポインタの下のペインとタブにまとめる（空きのペインなら入れ替わる）。
+        const target = leafNode?.id ?? region.frame;
+        return target === node ? undefined : { type: 'relocate', node, to: { kind: 'dock', target, zone: 'center' } };
       }
       if (region.band === 'outer') {
         // 別の窓として並べる。相手の窓を半分にし、空いた側へ置く。
@@ -170,26 +170,41 @@ const bandShape = (r: Rect, zone: Zone, from: number, to: number): Pt[] => {
   return [outer[a] as Pt, outer[b] as Pt, inner[b] as Pt, inner[a] as Pt];
 };
 
-/** 整列になる領域の形（画面の座標）。重ねるだけの領域（窓の中央、何もない背景）は undefined。 */
-export const regionShape = (region: Region, snap: Snapshot): Pt[] | undefined => {
+/** 行き先の種類。別の窓として並べる、同じ窓のペインにする、タブとして重ねる。 */
+export type Dest = 'window' | 'pane' | 'tabs';
+export type Shape = { pts: Pt[]; dest: Dest; active: boolean };
+
+const EDGE_ZONES: Exclude<Zone, 'center'>[] = ['top', 'right', 'bottom', 'left'];
+
+/**
+ * マウスが乗っている四角（窓や空き）を、行き先の種類ごとに塗り分ける形（画面の座標）。乗っている領域は active。
+ * 窓は外側の帯が別の窓、内側の帯がペイン、中央がタブ。空きは辺も真ん中も別の窓。何もない背景は、寄る端の帯だけ。
+ */
+export const regionShapes = (region: Region, snap: Snapshot): Shape[] => {
   const off = (pts: Pt[]): Pt[] => pts.map(([x, y]) => [x + snap.area.left, y + snap.area.top]);
   switch (region.kind) {
     case 'tabs': {
       const r = region.rect;
+      return [{ pts: [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]], dest: 'tabs', active: true }];
+    }
+    case 'frame': {
+      const r = region.rect;
+      const on = (band: 'outer' | 'inner' | 'center', zone: Zone): boolean => region.band === band && (band === 'center' || region.zone === zone);
       return [
-        [r.left, r.top],
-        [r.right, r.top],
-        [r.right, r.bottom],
-        [r.left, r.bottom],
+        ...EDGE_ZONES.map((z) => ({ pts: off(bandShape(r, z, 0, OUTER)), dest: 'window' as const, active: on('outer', z) })),
+        ...EDGE_ZONES.map((z) => ({ pts: off(bandShape(r, z, OUTER, INNER)), dest: 'pane' as const, active: on('inner', z) })),
+        { pts: off(bandShape(r, 'center', INNER, INNER)), dest: 'tabs', active: on('center', 'center') },
       ];
     }
-    case 'frame':
-      if (region.band === 'center') return undefined;
-      return off(region.band === 'outer' ? bandShape(region.rect, region.zone, 0, OUTER) : bandShape(region.rect, region.zone, OUTER, INNER));
-    case 'hole':
-      return off(region.zone === 'center' ? bandShape(region.rect, 'center', HOLE_EDGE, HOLE_EDGE) : bandShape(region.rect, region.zone, 0, HOLE_EDGE));
+    case 'hole': {
+      const r = region.rect;
+      return [
+        ...EDGE_ZONES.map((z) => ({ pts: off(bandShape(r, z, 0, HOLE_EDGE)), dest: 'window' as const, active: region.zone === z })),
+        { pts: off(bandShape(r, 'center', HOLE_EDGE, HOLE_EDGE)), dest: 'window', active: region.zone === 'center' },
+      ];
+    }
     case 'desk': {
-      if (!region.snap || region.snap === 'center') return undefined;
+      if (!region.snap || region.snap === 'center') return [];
       const { width: w, height: h } = snap.area;
       const s = DESK_SNAP;
       const strips: Record<Exclude<Zone, 'center'>, Pt[]> = {
@@ -198,9 +213,9 @@ export const regionShape = (region: Region, snap: Snapshot): Pt[] | undefined =>
         top: [[0, 0], [w, 0], [w, s], [0, s]],
         bottom: [[0, h - s], [w, h - s], [w, h], [0, h]],
       };
-      return off(strips[region.snap]);
+      return [{ pts: off(strips[region.snap]), dest: 'window', active: true }];
     }
     default:
-      return undefined;
+      return [];
   }
 };
