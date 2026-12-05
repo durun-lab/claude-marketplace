@@ -1,5 +1,6 @@
 // 葉。アプリの要素は置き場（system の showLeaf）が持ち続け、ここは出す場所と見出しだけを描く。
 import { useLayoutEffect, useRef } from 'preact/hooks';
+import { TitleBar, TitleButton } from '@durun-os/sdk';
 import { apps, EMPTY_APP, hideLeaf, type LeafNode, showLeaf } from '@durun-os/system';
 import { dispatch, leafTitle, shellState } from './ctx.ts';
 import { dragLive } from './drag.ts';
@@ -25,37 +26,38 @@ const EmptyLeaf = ({ node }: { node: LeafNode }) => (
 /** split やグリッドの中の葉に付ける細い見出し。掴むと動かせ、アイコンからアプリを替えられる。 */
 const Caption = ({ node }: { node: LeafNode }) => {
   const t = leafTitle(node.app);
+  const at = (e: MouseEvent): DOMRect => (e.currentTarget as HTMLElement).getBoundingClientRect();
   return (
-    <div class="leaf-caption" onPointerDown={(e) => dragLive(e, node.id, undefined, (e.currentTarget as HTMLElement).closest<HTMLElement>('.leaf-box') ?? undefined)} onContextMenu={onContext(() => leafMenu(shellState.doc, node.id))}>
-      <button
-        type="button"
-        class="cap-app"
-        title="アプリを替える"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          openMenu(r.left, r.bottom, appItems((app) => dispatch({ type: 'setApp', leaf: node.id, app, intent: { action: 'view', type: app } })));
-        }}
-      >
-        {t.icon} {t.title} ▾
-      </button>
-      <span class="cap-fill" />
-      <button
-        type="button"
-        class="tbtn small"
-        title="メニュー"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          openMenu(r.left, r.bottom, leafMenu(shellState.doc, node.id));
-        }}
-      >
-        ⋯
-      </button>
-      <button type="button" class="tbtn small close" title="閉じる" onPointerDown={(e) => e.stopPropagation()} onClick={() => dispatch({ type: 'close', node: node.id })}>
-        ×
-      </button>
-    </div>
+    <TitleBar
+      small
+      title={
+        <button
+          type="button"
+          class="cap-app"
+          title="アプリを替える"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            const r = at(e);
+            openMenu(r.left, r.bottom, appItems((app) => dispatch({ type: 'setApp', leaf: node.id, app, intent: { action: 'view', type: app } })));
+          }}
+        >
+          {t.icon} {t.title} ▾
+        </button>
+      }
+      onPointerDown={(e) => dragLive(e, node.id, undefined, (e.currentTarget as HTMLElement).closest<HTMLElement>('.leaf-box') ?? undefined)}
+      onContextMenu={onContext(() => leafMenu(shellState.doc, node.id))}
+      buttons={[
+        <TitleButton
+          key="menu"
+          kind="menu"
+          onClick={(e) => {
+            const r = at(e);
+            openMenu(r.left, r.bottom, leafMenu(shellState.doc, node.id));
+          }}
+        />,
+        <TitleButton key="close" kind="close" onClick={() => dispatch({ type: 'close', node: node.id })} />,
+      ]}
+    />
   );
 };
 

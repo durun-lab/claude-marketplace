@@ -1,0 +1,15 @@
+.gallery { display: flex; flex-direction: column; gap: 12px; height: 100%; padding: 10px; overflow: auto; background: var(--workspace); }
+.gallery-row { display: flex; align-items: flex-start; gap: 12px; }
+.gallery-row > * { flex: 1; min-width: 0; }
+.gallery-explorer { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; flex: 1; min-height: 0; padding: 2px; background: var(--window); }
+.gallery-explorer > * { min-height: 0; }
+.gallery-sheet { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.gallery-slider { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.gallery-stack { display: flex; flex-direction: column; gap: 6px; }
+.gallery-parts { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.gallery-buttons { display: flex; gap: 6px; }
+.gallery-scroll { width: 260px; height: 64px; padding: 2px 4px; overflow: scroll; background: var(--window); white-space: normal; }
+/* 見本の中では、スタートメニューとタスクバーを画面の端に固定せずその場に置く。 */
+.gallery-startmenu .ui-startmenu { position: static; min-width: 200px; }
+.gallery-taskbar { flex: 1 1 100%; }
+.gallery-pad { padding: 8px; }

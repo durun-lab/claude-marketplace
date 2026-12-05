@@ -2,7 +2,7 @@
 // どこへ置くかは regions.ts が、掴んでいる窓が無いとしたときの配置で決める。
 // 窓がこの画面の外へ大きくはみ出したら、その場で OS の窓として切り離し、離すまでポインタに付いて動かす（Chrome のタブを引き抜くのと同じ）。
 import type { Rect } from '@durun-os/sdk';
-import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, type Zone } from '@durun-os/system';
+import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
 import { dispatch, isLocked, rootOf, setPreview, shellState } from './ctx.ts';
 import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot, tileShapes } from './regions.ts';
 
@@ -118,8 +118,8 @@ const outsideRatio = (g: Grab, ev: PointerEvent): number => {
   return 1 - (w * h) / (g.w * g.h);
 };
 const pointerOut = (ev: PointerEvent): boolean => ev.clientX < 0 || ev.clientY < 0 || ev.clientX >= window.innerWidth || ev.clientY >= window.innerHeight;
-/** ポインタが画面の外にあり、窓がこの割合よりはみ出したら切り離す。戻すのは、ポインタが画面に戻り、はみ出しが次の割合を割ったとき。 */
-const TEAR_OFF = 0.5;
+/** ポインタが画面の外にあり、窓が設定の割合よりはみ出したら切り離す。戻すのは、ポインタが画面に戻り、はみ出しが次の割合を割ったとき。 */
+const tearOffRatio = (): number => Number(setting('windows.tearOffRatio'));
 const TEAR_BACK = 0.3;
 const newWinId = (): string => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -235,7 +235,7 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       if (root) dispatch({ type: 'relocate', node, to: { kind: 'float', parent: root, rect: { x: ev.clientX - g.ox, y: ev.clientY - g.oy, width: g.w, height: g.h } } });
       return false;
     }
-    if (!pointerOut(ev) || out < TEAR_OFF) return false;
+    if (!pointerOut(ev) || out < tearOffRatio()) return false;
     torn = newWinId();
     const open: LayoutAction = { type: 'outer/open', node, id: torn, bounds: { x: Math.round(ev.screenX - g.ox), y: Math.round(ev.screenY - g.oy), width: Math.round(g.w), height: Math.round(g.h) } };
     action = undefined;

@@ -1,5 +1,6 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Intent, PaneView, Rect, SessionLite } from '@durun-os/sdk';
+import type { AppManifest, Intent, PaneView, Rect, SessionLite, SettingValue } from '@durun-os/sdk';
+import type { SettingsDoc } from './settings.ts';
 
 export type ContainerLayout = 'free' | 'split' | 'tabs' | 'grid';
 /** free の子の矩形と重なり順。order は奥から手前の順。 */
@@ -99,9 +100,36 @@ export type Boot = {
   startedAt: number;
   /** この画面が外へ出した窓なら、その id。ホストの窓なら無い。 */
   winId?: string;
+  /** 裏に回った葉を suspended に落とすまでの時間。試すときだけ短くする。 */
+  suspendAfterMs?: number;
+  settings: SettingsDoc;
 };
 
-export type Metrics = { startupMs?: number; switchMs?: number; memoryMb: number; processes: number };
+/** 画面の葉を休み方ごとに数えたもの。メモリの増減と並べて読む。 */
+export type LeafCounts = { active: number; hidden: number; suspended: number; failed: number };
+
+export type Metrics = { startupMs?: number; switchMs?: number; memoryMb: number; processes: number; leaves?: LeafCounts };
+
+/** サーバーが流す 1 件（server/src/protocol.ts の BusMessage と同じ形。ホストが中継する）。 */
+export type BusMessage =
+  | { kind: 'hello'; epoch: string }
+  | { kind: 'event'; name: string; source: string; resource?: string; rev?: number; to: string[] }
+  | { kind: 'delta'; resource: string; from: number; to: number; patch: unknown }
+  | { kind: 'reset'; resource: string; rev: number };
+
+export type BusDecl = { id: string; emits: string[]; subscribes: string[] };
+
+/** アプリをまたぐイベントと資源の窓口。サーバーとの HTTP はホストが持つ。 */
+export type BusLink = {
+  /** 全アプリの宣言を丸ごと送る。再接続のたびにホストが送り直す。 */
+  declare: (apps: BusDecl[]) => void;
+  /** この画面で起きている葉を持つアプリ。ホストが全部の窓の分を合わせ、サーバーはそこにだけイベントを配る。 */
+  awake: (apps: string[]) => void;
+  /** 宣言していないイベントはサーバーが弾き、理由を reject で返す。 */
+  emit: (app: string, name: string, resource?: string) => Promise<void>;
+  read: (resource: string) => Promise<{ rev: number; value: unknown } | undefined>;
+  onMessage: (fn: (m: BusMessage) => void) => void;
+};
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
 export type ShellApi = {
@@ -110,12 +138,23 @@ export type ShellApi = {
   onLayout: (fn: (doc: LayoutDoc, history: History) => void) => void;
   saveState: (leafId: string, version: number, value: unknown) => void;
   sessions: () => Promise<SessionLite[]>;
+  bus: BusLink;
   ready: () => void;
   reportSwitch: (ms: number) => void;
+  /** 葉の休み方の内訳を知らせる。ホストは全部の窓の分を足して Metrics に載せる。 */
+  reportLeaves: (counts: LeafCounts) => void;
   onMetrics: (fn: (m: Metrics) => void) => void;
   onServer: (fn: (s: ServerStatus) => void) => void;
   /** ほかの窓の画面が保存した葉の値。葉が窓を移っても、前の中身で開くため。 */
   onState: (fn: (leafId: string, version: number, value: unknown) => void) => void;
+  /** 設定。値の権威はメインが持ち、変わったら全部の窓の画面へ配る。 */
+  settings: {
+    /** 画面が載せたアプリの項目をメインへ知らせる。メインはこれとシステムの項目を合わせて、書く値を検証する。 */
+    declare: (apps: Pick<AppManifest, 'id' | 'settings'>[]) => void;
+    set: (key: string, value: SettingValue) => void;
+    reset: (key: string) => void;
+    onChange: (fn: (doc: SettingsDoc) => void) => void;
+  };
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
   win: {
     drag: (id: string, x: number, y: number, ox: number, oy: number) => void;
@@ -133,6 +172,10 @@ export type ShellApi = {
     history: (paneId: string, op: 'back' | 'forward' | 'reload') => void;
     lend: (paneId: string, sessionId: string, sessionName: string, minutes: number) => void;
     revoke: (paneId: string) => void;
+    /** ビューを閉じて URL だけ残す。貸している間は閉じず、false を返す。 */
+    suspend: (paneId: string) => Promise<boolean>;
+    /** 閉じたビューを url から開き直す。開いていれば何もしない。 */
+    resume: (paneId: string, url: string) => void;
     onView: (fn: (v: PaneView) => void) => void;
     /** 画像に替えている間に、ペインの中身が変わって撮り直した画像が届く。 */
     onImage: (fn: (paneId: string, dataUrl: string) => void) => void;

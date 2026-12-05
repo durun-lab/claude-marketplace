@@ -1,6 +1,10 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
-import type { AppManifest, AppModule, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
-import type { Boot, LayoutAction, ShellApi } from './types.ts';
+import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import { appBusApi, type BusClient, createBusClient } from './bus.ts';
+import { registerAppCommands } from './commands.ts';
+import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
+import { settingsHost } from './settingsClient.ts';
+import type { Boot, LayoutAction, LeafCounts, ShellApi } from './types.ts';
 
 declare global {
   interface Window {
@@ -11,14 +15,28 @@ declare global {
 const registry = new Map<string, AppModule>();
 export const registerApp = <M extends AppManifest, S>(m: AppModule<M, S>): void => {
   registry.set(m.manifest.id, m as unknown as AppModule);
+  registerAppCommands(m.manifest.id, m.manifest.commands);
 };
 export const appOf = (id: string): AppModule | undefined => registry.get(id);
 export const apps = (): AppModule[] => [...registry.values()];
+
+// ─── イベントと資源 ───────────────────────────────────────────────────────
+
+let bus: BusClient | undefined;
+const busClient = (): BusClient => (bus ??= createBusClient(window.shell.bus));
+
+/** 登録したアプリの宣言をサーバーへ送り、サーバーからの流れをアプリへ振り分ける。 */
+export const startBus = (): void => {
+  window.shell.bus.onMessage(busClient().handle);
+  window.shell.bus.declare(apps().map((a) => ({ id: a.manifest.id, emits: [...(a.manifest.events?.emits ?? [])], subscribes: [...(a.manifest.events?.subscribes ?? [])] })));
+};
 
 // ─── ブラウザペイン ───────────────────────────────────────────────────────
 
 type PaneSlot = { el: HTMLElement; live: boolean; img?: HTMLImageElement; listeners: Set<(v: PaneView) => void> };
 const panes = new Map<string, PaneSlot>();
+/** セッションに貸しているペイン。ホストが流す PaneView の lease から追う。貸している間は葉を休ませない。 */
+const leased = new Set<string>();
 
 const ninePoints = (r: DOMRect): [number, number][] => {
   const pts: [number, number][] = [];
@@ -92,14 +110,20 @@ export const schedulePanes = (): void => {
 export const startPaneWatch = (): void => {
   new MutationObserver(schedulePanes).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'data-dragging', 'open'] });
   window.addEventListener('resize', schedulePanes);
-  window.shell.pane.onView((v) => panes.get(v.paneId)?.listeners.forEach((fn) => fn(v)));
+  window.shell.pane.onView((v) => {
+    if (v.lease) leased.add(v.paneId);
+    else leased.delete(v.paneId);
+    panes.get(v.paneId)?.listeners.forEach((fn) => fn(v));
+  });
   window.shell.pane.onImage((id, url) => {
     const slot = panes.get(id);
     if (slot && !slot.live) showImage(slot, url);
   });
 };
 
-const paneHost = (id: string, register: (d: () => void) => void): PaneHost => {
+const paneHost = (id: string, url: string, register: (d: () => void) => void): PaneHost => {
+  // 休んでいる間に閉じたビューを、葉の URL から開き直す。開いていれば何もしない。
+  window.shell.pane.resume(id, url);
   const slot: PaneSlot = panes.get(id) ?? { el: document.createElement('div'), live: false, listeners: new Set() };
   panes.set(id, slot);
   return {
@@ -135,40 +159,78 @@ const stateFor = (mod: AppModule, saved: Boot['states'][string] | undefined): un
   return mod.migrate?.(saved.value, saved.version);
 };
 
-export type LeafHandle = { dispose: () => void };
+/** 後始末は 1 つ失敗しても残りを続ける。アプリの例外で、ほかの解除が漏れないように。 */
+const attempt = (fn: () => void): void => {
+  try {
+    fn();
+  } catch (e) {
+    console.error('葉の後始末に失敗しました', e);
+  }
+};
 
-export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent: Intent, boot: Boot, dispatch: (a: LayoutAction) => void): LeafHandle => {
+export type LeafHandle = {
+  /** save が偽なら、アプリの suspend() を呼ばず保存値を書き換えない。落ちたアプリの壊れた値を残さないため。 */
+  dispose: (save?: boolean) => void;
+  setVisible: (visible: boolean) => void;
+};
+
+export type MountHooks = { fail: (error: unknown) => void; discardState?: boolean };
+
+export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent: Intent, boot: Boot, dispatch: (a: LayoutAction) => void, hooks: MountHooks): LeafHandle => {
   const mod = appOf(appId);
   if (!mod) {
     el.textContent = `アプリ ${appId} は登録されていません。`;
-    return { dispose: () => undefined };
+    return { dispose: () => undefined, setVisible: () => undefined };
   }
   const disposers: (() => void)[] = [];
   const register = (d: () => void): void => void disposers.push(d);
+  const visibleFns = new Set<(visible: boolean) => void>();
   const caps = new Set(mod.manifest.capabilities);
   const save = (value: unknown): void => {
     boot.states[leafId] = { version: mod.manifest.stateVersion, value };
     window.shell.saveState(leafId, mod.manifest.stateVersion, value);
   };
+  const bus = appBusApi(appId, mod.manifest.events, busClient(), window.shell.bus, register);
   const host = {
     storage: caps.has('storage') ? { save } : undefined,
-    browserPane: caps.has('browserPane') ? paneHost(leafId, register) : undefined,
+    browserPane: caps.has('browserPane') ? paneHost(leafId, intent.target ?? 'about:blank', register) : undefined,
     sessions: caps.has('sessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
+    resources: caps.has('resources') ? bus.resources : undefined,
+    settings: caps.has('settings') ? settingsHost(register) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {
     leafId,
     intent,
-    state: stateFor(mod, boot.states[leafId]),
+    state: hooks.discardState ? undefined : stateFor(mod, boot.states[leafId]),
     host,
+    events: bus.events as EventsFor<AppManifest>,
     setIntent: (next) => dispatch({ type: 'intent', leaf: leafId, intent: next }),
     register,
+    onVisible: (fn) => {
+      visibleFns.add(fn);
+      register(() => visibleFns.delete(fn));
+    },
+    fail: hooks.fail,
   });
   return {
-    dispose: () => {
-      const s = mounted.suspend();
-      if (s !== undefined && host.storage) save(s);
-      mounted.dispose?.();
-      for (const d of disposers.splice(0)) d();
+    dispose: (saveState = true) => {
+      if (saveState) {
+        attempt(() => {
+          const s = mounted.suspend();
+          if (s !== undefined && host.storage) save(s);
+        });
+      }
+      attempt(() => mounted.dispose?.());
+      for (const d of disposers.splice(0)) attempt(d);
+    },
+    setVisible: (visible) => {
+      for (const fn of [...visibleFns]) {
+        try {
+          fn(visible);
+        } catch (e) {
+          hooks.fail(e);
+        }
+      }
     },
   };
 };
@@ -176,10 +238,67 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
 // ─── 葉の置き場 ─────────────────────────────────────────────────────────
 // 木を組み替えても、葉の DOM とアプリを作り直さない（Dockview の考え）。葉は一度 mount したらここで持ち続け、
 // 描く場所が変わったら要素を移す。moveBefore() は iframe や入力中の状態を保ったまま移せる。
+// 裏に回った葉は 2 段で休ませる（lifecycle.ts）。hidden は要素を残して onVisible(false) を配り、
+// 一定時間たつと suspended に落として、要素だけを置き場に残す。見えたら保存値から mount し直す。
 
-type Pooled = { el: HTMLElement; app: string; handle: LeafHandle };
+type Pooled = {
+  el: HTMLElement;
+  app: string;
+  intent: Intent;
+  boot: Boot;
+  dispatch: (a: LayoutAction) => void;
+  /** 生きているアプリ。suspended と failed の間は無い。 */
+  handle?: LeafHandle;
+  /** 描画で落ちた。再読み込みを押すまで、この葉だけがエラーの表示になる。 */
+  failed?: { error: unknown };
+  /** 続けて落ちた回数。2 回目の再読み込みは、保存値が原因かもしれないので初期状態で開く。 */
+  crashes: number;
+  /** アプリへ最後に知らせた見え方。同じ値を二重に配らない。 */
+  visible: boolean;
+  /** 落ちた葉の表示を消す関数。描いた部品を外してから、アプリを mount し直す。 */
+  clearFailure?: () => void;
+};
 const pool = new Map<string, Pooled>();
 let parking: HTMLElement | undefined;
+
+const SWEEP_MS = 5000;
+let clock: () => number = Date.now;
+const lifeOptions: LifecycleOptions = {
+  now: () => clock(),
+  suspendAfterMs: DEFAULT_SUSPEND_AFTER_MS,
+  keepAlive: (app) => appOf(app)?.manifest.keepAlive === true,
+  pinned: (leafId) => leased.has(leafId),
+};
+const life = createLifecycle(lifeOptions);
+
+/** 時計と待ち時間を差し替える。テストと、短い待ちで試すときに使う。 */
+export const configureLeaves = (o: { now?: () => number; suspendAfterMs?: number }): void => {
+  if (o.now) clock = o.now;
+  if (o.suspendAfterMs !== undefined) lifeOptions.suspendAfterMs = o.suspendAfterMs;
+};
+
+/** この葉が今起きているか。休んでいる葉（hidden、suspended、failed）へはイベントを配らない。 */
+export const isLeafAwake = (leafId: string): boolean => life.isAwake(leafId);
+
+export const leafCounts = (): LeafCounts => life.counts();
+
+/** 起きている葉を持つアプリ。サーバーのバスは、ここに無いアプリへイベントを配らない。 */
+const awakeApps = (): string[] => [...new Set([...pool].filter(([id]) => life.isAwake(id)).map(([, p]) => p.app))].sort();
+
+let reported = '';
+let reportedAwake: string | undefined;
+const reportCounts = (): void => {
+  const c = JSON.stringify(life.counts());
+  if (c !== reported) {
+    reported = c;
+    window.shell.reportLeaves(life.counts());
+  }
+  const awake = awakeApps();
+  const a = awake.join('\n');
+  if (a === reportedAwake) return;
+  reportedAwake = a;
+  window.shell.bus.awake(awake);
+};
 
 const parkingLot = (): HTMLElement => {
   if (parking?.isConnected) return parking;
@@ -205,28 +324,188 @@ const moveInto = (parent: HTMLElement, el: HTMLElement): void => {
   parent.append(el);
 };
 
-/** 葉の要素を slot に出す。初めてなら mount する。アプリが替わっていたら作り直す。 */
+const notifyVisible = (p: Pooled, visible: boolean): void => {
+  if (!p.handle || p.visible === visible) return;
+  p.visible = visible;
+  p.handle.setVisible(visible);
+};
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export type FailureInfo = { title: string; message: string; reload: () => void };
+/** 落ちた葉の表示を el に描き、消す関数を返す。 */
+export type FailureView = (el: HTMLElement, info: FailureInfo) => () => void;
+
+/** シェルが部品で描く表示を渡すまでの代わり。システム層は preact に依存しないので、素の DOM で描く。 */
+const plainFailure: FailureView = (el, info) => {
+  const box = Object.assign(document.createElement('div'), { className: 'leaf-error' });
+  Object.assign(box.style, { padding: '12px', fontSize: '13px' });
+  const msg = Object.assign(document.createElement('p'), { textContent: `${info.title} が止まりました。` });
+  const detail = Object.assign(document.createElement('p'), { textContent: info.message });
+  const button = Object.assign(document.createElement('button'), { type: 'button', textContent: '再読み込み' });
+  button.onclick = info.reload;
+  box.append(msg, detail, button);
+  el.append(box);
+  return () => box.remove();
+};
+let failureView: FailureView = plainFailure;
+
+/** 落ちた葉の表示を差し替える。見た目をスキンに従わせるため、部品を持つシェルが渡す。 */
+export const setFailureView = (view: FailureView): void => {
+  failureView = view;
+};
+
+const clearFailure = (p: Pooled): void => {
+  p.clearFailure?.();
+  p.clearFailure = undefined;
+};
+
+const renderFailure = (leafId: string, p: Pooled): void => {
+  clearFailure(p);
+  p.el.textContent = '';
+  p.clearFailure = failureView(p.el, { title: appOf(p.app)?.manifest.title ?? p.app, message: errorText(p.failed?.error), reload: () => reloadLeaf(leafId) });
+};
+
+/** アプリが落ちた。この葉だけを止めて「再読み込み」の表示に替える。後始末は、落ちた描画の中から呼ばれても壊れないよう、次の microtask に回す。 */
+const failLeaf = (leafId: string, error: unknown): void => {
+  const p = pool.get(leafId);
+  if (!p || p.failed) return;
+  p.failed = { error };
+  p.crashes++;
+  life.fail(leafId);
+  const dying = p.handle;
+  p.handle = undefined;
+  queueMicrotask(() => {
+    dying?.dispose(false);
+    renderFailure(leafId, p);
+    reportCounts();
+  });
+  reportCounts();
+};
+
+const startLeaf = (leafId: string, p: Pooled, discardState = false): void => {
+  p.failed = undefined;
+  p.visible = true;
+  let handle: LeafHandle;
+  try {
+    handle = mountLeaf(p.el, leafId, p.app, p.intent, p.boot, p.dispatch, { fail: (e) => failLeaf(leafId, e), discardState });
+  } catch (e) {
+    failLeaf(leafId, e);
+    return;
+  }
+  // mount の最中に fail が呼ばれていたら、その mount の結果は使わない。
+  if (p.failed) {
+    handle.dispose(false);
+    return;
+  }
+  p.handle = handle;
+  life.recovered(leafId);
+};
+
+const reloadLeaf = (leafId: string): void => {
+  const p = pool.get(leafId);
+  if (!p?.failed) return;
+  clearFailure(p);
+  p.el.textContent = '';
+  startLeaf(leafId, p, p.crashes >= 2);
+  reportCounts();
+};
+
+/** 葉の要素を slot に出す。初めてなら mount する。アプリが替わっていたら作り直す。休んでいたら起こす。 */
 export const showLeaf = (slot: HTMLElement, leafId: string, appId: string, intent: Intent, boot: Boot, dispatch: (a: LayoutAction) => void): void => {
   let p = pool.get(leafId);
   if (p && p.app !== appId) {
-    p.handle.dispose();
+    p.handle?.dispose();
+    clearFailure(p);
     p.el.remove();
     pool.delete(leafId);
+    life.forget(leafId);
     p = undefined;
   }
   if (!p) {
     const el = Object.assign(document.createElement('div'), { className: 'leaf' });
     parkingLot().append(el);
-    p = { el, app: appId, handle: mountLeaf(el, leafId, appId, intent, boot, dispatch) };
+    p = { el, app: appId, intent, boot, dispatch, crashes: 0, visible: true };
     pool.set(leafId, p);
+    life.track(leafId, appId);
+    startLeaf(leafId, p);
+  } else {
+    p.intent = intent;
+    p.boot = boot;
+    p.dispatch = dispatch;
+    life.show(leafId);
+    p.el.inert = false;
+    if (!p.handle && !p.failed) startLeaf(leafId, p);
+    notifyVisible(p, true);
   }
   moveInto(slot, p.el);
+  reportCounts();
 };
 
-/** slot に出ていた葉を置き場へ戻す。すでに別の場所へ移っていたら触らない。 */
+/** slot に出ていた葉を置き場へ戻し、hidden にする。すでに別の場所へ移っていたら触らない。 */
 export const hideLeaf = (slot: HTMLElement, leafId: string): void => {
   const p = pool.get(leafId);
-  if (p && p.el.parentElement === slot) moveInto(parkingLot(), p.el);
+  if (!p || p.el.parentElement !== slot) return;
+  moveInto(parkingLot(), p.el);
+  life.hide(leafId);
+  if (life.phaseOf(leafId) === 'hidden') {
+    p.el.inert = true;
+    p.crashes = 0;
+    // 組み替えで hide の直後に show が来ても、アプリへ見え方の揺れを渡さない。
+    queueMicrotask(() => {
+      if (life.phaseOf(leafId) === 'hidden') notifyVisible(p, false);
+    });
+  }
+  reportCounts();
+};
+
+/** 木の側で変わった Intent を置き場に反映する。ブラウザペインの URL のように、ホストが書き換える値で開き直すため。 */
+export const syncLeafIntent = (leafId: string, intent: Intent): void => {
+  const p = pool.get(leafId);
+  if (p) p.intent = intent;
+};
+
+/** hidden の葉を suspended に落とす。落とせたら真。貸しているペインは、ホストが断るので落とさない。 */
+const suspendLeaf = async (leafId: string): Promise<boolean> => {
+  const p = pool.get(leafId);
+  if (!p?.handle || life.phaseOf(leafId) !== 'hidden') return false;
+  const usesPane = appOf(p.app)?.manifest.capabilities.includes('browserPane') === true;
+  if (usesPane && !(await window.shell.pane.suspend(leafId))) return false;
+  // ビューを閉じる間に見える側へ戻っていたら、閉じたビューを開き直して落とすのをやめる。
+  if (!p.handle || life.phaseOf(leafId) !== 'hidden') {
+    if (usesPane) {
+      window.shell.pane.resume(leafId, p.intent.target ?? 'about:blank');
+      schedulePanes();
+    }
+    return false;
+  }
+  const dying = p.handle;
+  p.handle = undefined;
+  dying.dispose();
+  p.el.textContent = '';
+  life.suspended(leafId);
+  reportCounts();
+  return true;
+};
+
+let sweeping = false;
+/** 待ち時間を超えた hidden の葉を落とす。落とした葉の id を返す。 */
+export const sweepLeaves = async (): Promise<string[]> => {
+  if (sweeping) return [];
+  sweeping = true;
+  try {
+    const done: string[] = [];
+    for (const id of life.due()) if (await suspendLeaf(id)) done.push(id);
+    return done;
+  } finally {
+    sweeping = false;
+  }
+};
+
+/** 一定の間隔で sweepLeaves を回す。止めるときは返り値を呼ぶ。 */
+export const startLeafWatch = (): (() => void) => {
+  const t = setInterval(() => void sweepLeaves(), SWEEP_MS);
+  return () => clearInterval(t);
 };
 
 /** 木から消えた葉を閉じる。 */
@@ -234,8 +513,11 @@ export const pruneLeaves = (alive: Iterable<string>): void => {
   const keep = new Set(alive);
   for (const [id, p] of pool) {
     if (keep.has(id)) continue;
-    p.handle.dispose();
+    p.handle?.dispose();
+    clearFailure(p);
     p.el.remove();
     pool.delete(id);
+    life.forget(id);
   }
+  reportCounts();
 };

@@ -2,8 +2,10 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
-import { dispatch, keptRoots, markSwitch, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
+import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { handleKey } from './commands.ts';
+import { leafFailureView } from './LeafFailure.tsx';
+import { keptRoots, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
 import { onDocArrivedAfterDrop, setDragging, showTileHint } from './drag.ts';
@@ -12,27 +14,6 @@ import { onDocArrived } from './menus.ts';
 import { Node } from './Node.tsx';
 import { Taskbar } from './Taskbar.tsx';
 import './style.css';
-
-const editing = (t: EventTarget | null): boolean => {
-  const el = t as HTMLElement | null;
-  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
-};
-
-/** 木の操作の近道。Windows の仮想デスクトップは Ctrl+Win+←→ だが、Win キーは OS が取るので Ctrl+Alt にする。 */
-const shortcut = (e: KeyboardEvent): LayoutAction | undefined => {
-  if (editing(e.target)) return undefined;
-  const k = e.key.toLowerCase();
-  if (e.ctrlKey && !e.altKey && k === 'z') return { type: e.shiftKey ? 'redo' : 'undo' };
-  if (e.ctrlKey && !e.altKey && k === 'y') return { type: 'redo' };
-  if (!(e.ctrlKey && e.altKey)) return undefined;
-  const doc = shellState.doc;
-  const i = doc.workspaces.findIndex((w) => w.id === activeWorkspace(doc).id);
-  const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : /^[1-9]$/.test(e.key) ? Number(e.key) - 1 : -1;
-  const ws = doc.workspaces[to];
-  if (!ws || to === i) return undefined;
-  markSwitch();
-  return { type: 'ws/switch', id: ws.id };
-};
 
 const Shell = () => {
   const [doc, setDoc] = useState<LayoutDoc>(shellState.boot.doc);
@@ -57,17 +38,20 @@ const Shell = () => {
     });
     window.shell.win.onHint(showTileHint);
     window.addEventListener('keydown', (e) => {
-      const a = shortcut(e);
-      if (!a) return;
-      e.preventDefault();
-      dispatch(a);
+      if (handleKey(e)) e.preventDefault();
     });
     requestAnimationFrame(() => requestAnimationFrame(() => window.shell.ready()));
   }, []);
   useLayoutEffect(() => {
     // 描き終えてから、木から消えた葉を閉じる。ほかのデスクトップの葉は置き場で生かしておく（仮想デスクトップと同じ）。
     // 外へ出した窓の葉は、その窓の画面だけが生かす。
-    pruneLeaves(leavesUnder(doc, keptRoots(doc)));
+    const alive = leavesUnder(doc, keptRoots(doc));
+    pruneLeaves(alive);
+    // ホストが書き換えた Intent（ペインの URL）で、休んだ葉を開き直すため。
+    for (const id of alive) {
+      const n = doc.nodes[id];
+      if (n?.kind === 'leaf') syncLeafIntent(id, n.intent);
+    }
     schedulePanes();
     const t0 = switchClock.started;
     if (t0 === undefined) return;
@@ -102,12 +86,27 @@ const Shell = () => {
 
 /** シェルを起こす。どのアプリを載せるかは、ホストの画面の入口が決める。 */
 export const startShell = async (list: AppModule[], root: HTMLElement): Promise<void> => {
+  registerSystemCommands();
   for (const a of list) registerApp(a);
   shellState.boot = await window.shell.boot();
   shellState.doc = shellState.boot.doc;
   shellState.view = shellState.doc;
+  startSettings(shellState.boot.settings, list.map((a) => a.manifest));
+  // スキンの見た目は data-skin を見る CSS が持つ。ここでは全部の窓の画面で属性を当てるだけにする。
+  const applySkin = (): void => {
+    document.documentElement.dataset.skin = String(setting('appearance.skin'));
+  };
+  applySkin();
+  onSettings(applySkin);
   setDragging(false);
   restoreLock();
   startPaneWatch();
+  // 休ませるまでの待ちは設定の項目が持つ。試すときだけ、ホストが DURUN_OS_SUSPEND_AFTER で短くした値が勝つ。
+  const applySuspendAfter = (): void => configureLeaves({ suspendAfterMs: shellState.boot.suspendAfterMs ?? Number(setting('windows.suspendAfterMinutes')) * 60_000 });
+  applySuspendAfter();
+  onSettings(applySuspendAfter);
+  setFailureView(leafFailureView);
+  startLeafWatch();
+  startBus();
   render(<Shell />, root);
 };

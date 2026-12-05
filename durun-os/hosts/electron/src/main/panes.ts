@@ -132,8 +132,20 @@ export const createPanes = (opts: Options) => {
     w.on('minimize', () => park(w));
     w.on('restore', () => unpark(w));
   };
+  /** w へ載せる。外へ出した窓を含め、w が最小化中なら置き場へ預け、戻ったときに w へ返す。 */
+  const adopt = (p: Pane, w: BrowserWindow): void => {
+    watchMinimize(w);
+    if (!w.isMinimized()) return moveTo(p, w);
+    if (p.home === w) return;
+    moveTo(p, parkingWindow());
+    p.home = w;
+  };
 
-  const ensure = (paneId: string, url: string): Pane => {
+  /** 休ませて閉じたペイン。木に葉が残っている間は、syncPanes に作り直させない。 */
+  const sleeping = new Set<string>();
+
+  const ensure = (paneId: string, url: string): Pane | undefined => {
+    if (sleeping.has(paneId)) return undefined;
     const found = panes.get(paneId);
     if (found) return found;
     const v = new WebContentsView({ webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -158,6 +170,8 @@ export const createPanes = (opts: Options) => {
     wc.on('did-navigate-in-page', () => publish(p));
     v.setVisible(false);
     opts.win.contentView.addChildView(v);
+    // 休みから開き直すのが最小化の間でも、描画が続くよう預ける。
+    if (opts.win.isMinimized()) adopt(p, opts.win);
     panes.set(paneId, p);
     void wc.loadURL(normalizeUrl(url)).catch(() => undefined);
     return p;
@@ -306,8 +320,8 @@ export const createPanes = (opts: Options) => {
     place: (paneId: string, rect: Rect, from?: BrowserWindow | null): void => {
       const p = panes.get(paneId);
       if (!p) return;
-      if (from) watchMinimize(from);
-      if (from && from !== p.owner && !from.isDestroyed() && !from.isMinimized()) moveTo(p, from);
+      if (from && !from.isDestroyed() && from !== p.owner && from !== p.home) adopt(p, from);
+      else if (from) watchMinimize(from);
       p.view.setBounds({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) });
       p.view.setVisible(true);
       p.frozen = false;
@@ -316,7 +330,7 @@ export const createPanes = (opts: Options) => {
     /** 葉を手放した画面からの頼みは聞かない。葉が別の窓へ移った後に、前の窓がペインを隠さないため。 */
     freeze: async (paneId: string, from?: BrowserWindow | null): Promise<string> => {
       const p = panes.get(paneId);
-      if (!p || (from && from !== p.owner)) return '';
+      if (!p || (from && from !== p.owner && from !== p.home)) return '';
       const b = p.view.getBounds();
       // 窓の外にあるペインや大きさの無いペインを撮ると空の画像になる。そのときは前の画像を使ってもらう。
       const onScreen = p.view.getVisible() && b.x > OFFSCREEN && b.width > 1 && b.height > 1;
@@ -337,8 +351,25 @@ export const createPanes = (opts: Options) => {
       else if (op === 'forward') wc?.navigationHistory.goForward();
       else wc?.reload();
     },
+    /** 休ませる。ビューを閉じ、URL は葉の Intent が持つ。貸している間は閉じず、false を返す。 */
+    suspend: (paneId: string): boolean => {
+      const p = panes.get(paneId);
+      if (!p) return true;
+      if (p.lease) return false;
+      if (!p.owner.isDestroyed()) p.owner.contentView.removeChildView(p.view);
+      p.view.webContents.close();
+      panes.delete(paneId);
+      sleeping.add(paneId);
+      return true;
+    },
+    /** 休んでいたペインを url から開き直す。開いていれば何もしない。 */
+    resume: (paneId: string, url: string): void => {
+      sleeping.delete(paneId);
+      ensure(paneId, url);
+    },
     /** 木から消えたペインを閉じる。 */
     keepOnly: (ids: string[]): void => {
+      for (const id of sleeping) if (!ids.includes(id)) sleeping.delete(id);
       for (const [id, p] of panes) {
         if (ids.includes(id)) continue;
         revoke(id);

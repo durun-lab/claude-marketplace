@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { type AppContext, type AppModule, Button, defineApp, type PaneView, type SessionLite } from '@durun-os/sdk';
+import { AppBoundary, type AppContext, type AppModule, Button, defineApp, type PaneView, type SessionLite, TextInput } from '@durun-os/sdk';
 
 const manifest = defineApp({ id: 'browser', title: 'ブラウザ', icon: '🌐', capabilities: ['browserPane', 'sessions'], stateVersion: 1, defaultSize: [720, 520] });
 type Ctx = AppContext<typeof manifest, undefined>;
@@ -72,7 +72,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
   useEffect(() => {
     ctx.host.browserPane.onView((next) => {
       setV(next);
-      if (document.activeElement?.className !== 'browser-address') setAddress(next.url);
+      if (!document.activeElement?.closest('.browser-address')) setAddress(next.url);
     });
     if (slot.current) ctx.host.browserPane.attach(slot.current);
   }, [ctx]);
@@ -80,23 +80,18 @@ const View = ({ ctx }: { ctx: Ctx }) => {
   return (
     <div class={`browser${v?.lease ? ' leased' : ''}`}>
       <div class="browser-toolbar">
-        <Button disabled={!v?.canGoBack} onClick={() => pane.history('back')}>
+        <Button compact disabled={!v?.canGoBack} onClick={() => pane.history('back')}>
           ←
         </Button>
-        <Button disabled={!v?.canGoForward} onClick={() => pane.history('forward')}>
+        <Button compact disabled={!v?.canGoForward} onClick={() => pane.history('forward')}>
           →
         </Button>
-        <Button onClick={() => pane.history('reload')}>
+        <Button compact onClick={() => pane.history('reload')}>
           {v?.loading ? '×' : '⟳'}
         </Button>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            pane.navigate(address);
-          }}
-        >
-          <input class="browser-address" value={address} onInput={(e) => setAddress(e.currentTarget.value)} />
-        </form>
+        <div class="browser-address">
+          <TextInput value={address} onInput={setAddress} onEnter={(url) => pane.navigate(url)} />
+        </div>
         {!v?.lease && (
           <Button onClick={() => setMenu(!menu)}>
             セッションに貸す ▾
@@ -113,7 +108,12 @@ const View = ({ ctx }: { ctx: Ctx }) => {
 export const browserApp: AppModule<typeof manifest, undefined> = {
   manifest,
   mount: (el, ctx) => {
-    render(<View ctx={ctx} />, el);
+    render(
+      <AppBoundary onError={ctx.fail}>
+        <View ctx={ctx} />
+      </AppBoundary>,
+      el,
+    );
     return { suspend: () => undefined, dispose: () => render(null, el) };
   },
 };

@@ -3,14 +3,16 @@ import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
-import type { Rect } from '@durun-os/sdk';
+import type { AppManifest, Rect, SettingValue } from '@durun-os/sdk';
 import { TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
-import type { Boot, LayoutAction, LayoutDoc, LayoutNode, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import { linkBus } from './busLink.ts';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
 import { linkServer } from './serverLink.ts';
+import { createSettings } from './settings.ts';
 
 const PORT = Number(process.env.DURUN_OS_PORT ?? 7340);
 const SERVER = `http://127.0.0.1:${PORT}`;
@@ -30,9 +32,21 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 const store = createStore(join(app.getPath('userData'), 'workspace'));
+const settings = createSettings(join(app.getPath('userData'), 'workspace'));
 let doc: LayoutDoc = store.loadDoc();
 let win: BrowserWindow | null = null;
 const metrics: Metrics = { memoryMb: 0, processes: 0 };
+/** 画面（窓）ごとの葉の内訳。窓をまたいだ合計を Metrics に載せる。 */
+const leavesByWindow = new Map<number, LeafCounts>();
+const sumLeaves = (): LeafCounts => {
+  const t: LeafCounts = { active: 0, hidden: 0, suspended: 0, failed: 0 };
+  for (const c of leavesByWindow.values()) for (const k of Object.keys(t) as (keyof LeafCounts)[]) t[k] += c[k];
+  return t;
+};
+/** 画面（窓）ごとの、起きている葉を持つアプリ。葉は窓をまたいで動くので、合わせてからバスへ渡す。 */
+const awakeByWindow = new Map<number, string[]>();
+const unionAwake = (): string[] => [...new Set([...awakeByWindow.values()].flat())].sort();
+const SUSPEND_AFTER_MS =Number(process.env.DURUN_OS_SUSPEND_AFTER) || undefined;
 
 /** ホストの窓の画面にだけ送る。タスクバーが使う値。 */
 const send = (channel: string, value: unknown): void => {
@@ -53,14 +67,8 @@ const blocked = (url: string): boolean => {
 let nextId = Date.now();
 const newId = (): string => `n${(nextId++).toString(36)}`;
 
-const syncPanes = (): void => {
-  const ids = leavesOf(doc, 'browser');
-  for (const id of ids) {
-    const leaf = doc.nodes[id] as LayoutNode & { kind: 'leaf' };
-    panes.ensure(id, leaf.intent.target ?? 'about:blank');
-  }
-  panes.keepOnly(ids);
-};
+/** ビューは、葉が mount されたときに画面が resume で作らせる。見せたことのない葉と休んでいる葉の分は持たない。 */
+const syncPanes = (): void => panes.keepOnly(leavesOf(doc, 'browser'));
 
 const HISTORY_LIMIT = 100;
 const past: LayoutDoc[] = [];
@@ -136,8 +144,27 @@ const link = linkServer({
   },
 });
 
+const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => broadcast('bus', m) });
+
 const registerIpc = (): void => {
-  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender) }));
+  ipcMain.on('bus:declare', (_e, apps: BusDecl[]) => busLink.declare(apps));
+  ipcMain.on('bus:awake', (e, apps: string[]) => {
+    const id = e.sender.id;
+    if (!awakeByWindow.has(id)) e.sender.once('destroyed', () => (awakeByWindow.delete(id), busLink.awake(unionAwake())));
+    awakeByWindow.set(id, apps);
+    busLink.awake(unionAwake());
+  });
+  ipcMain.handle('bus:emit', (_e, app: string, name: string, resource?: string) => busLink.emit(app, name, resource));
+  ipcMain.handle('bus:read', (_e, resource: string) => busLink.read(resource));
+  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender), settings: settings.doc(), suspendAfterMs: SUSPEND_AFTER_MS }));
+  // 値が変わったら、外へ出した窓を含む全部の画面へ配る。書いた画面にも返し、どの画面も同じ値から描く。
+  ipcMain.on('settings:declare', (_e, apps: Pick<AppManifest, 'id' | 'settings'>[]) => settings.declare(apps));
+  ipcMain.on('settings:set', (_e, key: string, value: SettingValue) => {
+    if (settings.set(key, value)) broadcast('settings', settings.doc());
+  });
+  ipcMain.on('settings:reset', (_e, key: string) => {
+    if (settings.reset(key)) broadcast('settings', settings.doc());
+  });
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.on('state', (e, leafId: string, version: number, value: unknown) => {
     store.saveState(leafId, version, value);
@@ -162,12 +189,19 @@ const registerIpc = (): void => {
     metrics.switchMs = Math.round(ms);
     console.log(`switch ${metrics.switchMs}ms`);
   });
+  ipcMain.on('leaves', (e, counts: LeafCounts) => {
+    if (!leavesByWindow.has(e.sender.id)) e.sender.once('destroyed', () => leavesByWindow.delete(e.sender.id));
+    leavesByWindow.set(e.sender.id, counts);
+    metrics.leaves = sumLeaves();
+  });
   ipcMain.on('pane:place', (e, id: string, r: Rect) => panes.place(id, r, BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle('pane:freeze', (e, id: string) => panes.freeze(id, BrowserWindow.fromWebContents(e.sender)));
   ipcMain.on('pane:navigate', (_e, id: string, url: string) => panes.navigate(id, url));
   ipcMain.on('pane:history', (_e, id: string, op: 'back' | 'forward' | 'reload') => panes.history(id, op));
   ipcMain.on('pane:lend', (_e, id: string, sessionId: string, name: string, minutes: number) => panes.lend(id, sessionId, name, minutes));
   ipcMain.on('pane:revoke', (_e, id: string) => panes.revoke(id));
+  ipcMain.handle('pane:suspend', (_e, id: string) => panes.suspend(id));
+  ipcMain.on('pane:resume', (_e, id: string, url: string) => panes.resume(id, url));
   ipcMain.on('pane:hello', (_e, id: string) => panes.republish(id));
 };
 
@@ -257,6 +291,8 @@ const createWindow = (): void => {
     metrics.memoryMb = Math.round(all.reduce((s, m) => s + m.memory.workingSetSize, 0) / 1024);
     metrics.processes = all.length;
     send('metrics', metrics);
+    // メモリの増減を、葉の内訳と並べて読むための行。
+    if (process.env.DURUN_OS_LOG_METRICS) console.log(`metrics memory=${metrics.memoryMb}MB processes=${metrics.processes} leaves=${JSON.stringify(metrics.leaves ?? {})}`);
   }, METRICS_MS);
 };
 
