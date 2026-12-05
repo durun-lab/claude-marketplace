@@ -44,3 +44,13 @@ export const StartMenu = ({ title, items }: { title: string; items: StartMenuIte
     <div class="ui-startmenu-foot" />
   </div>
 );
+
+/** タスクバーの帯。呼び手の並べ方に合わせて className を足せる。 */
+export const Taskbar = ({ children, className }: { children: ComponentChildren; className?: string }) => (
+  <footer class={`ui-taskbar${className ? ` ${className}` : ''}`}>{children}</footer>
+);
+
+/** タスクバーの右端の領域（時計や小さなボタン）。 */
+export const Tray = ({ children, className }: { children: ComponentChildren; className?: string }) => (
+  <div class={`ui-tray${className ? ` ${className}` : ''}`}>{children}</div>
+);

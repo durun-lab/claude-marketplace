@@ -161,4 +161,23 @@
   & .ui-startmenu-head { display: flex; align-items: flex-end; width: 22px; padding: 6px 0; background: linear-gradient(to top, #1084d0, #000080); color: #c0c0c0; font: 700 16px Arial, 'Meiryo UI', sans-serif; writing-mode: vertical-rl; transform: rotate(180deg); }
   & .ui-startmenu-foot { display: none; }
   & .ui-startmenu-item:hover { background: var(--hilite); color: var(--hilite-text); }
+
+  /* ─── エクスプローラー型: 灰色の作業ウィンドウと、凹んだ白い面。アイコンは絵の下に名前だけを置き、選ぶと名前を紺で塗る。 ─── */
+  & .ui-address { background: var(--face); box-shadow: inset 0 1px #fff; }
+  & .ui-splitview { padding: 0 2px; }
+  & .ui-taskpane { flex-basis: 170px; padding: 8px 10px 8px 4px; }
+  & .ui-taskbox { margin-bottom: 14px; }
+  & .ui-taskbox-head { padding: 0 0 4px; border-bottom: 1px solid var(--sep-dark); box-shadow: 0 1px var(--sep-light); font: 700 14px Arial, 'Meiryo UI', sans-serif; }
+  & .ui-taskbox-body { padding: 8px 0 0; }
+  & .ui-viewpane { box-shadow: var(--field); padding: 12px; }
+  & .ui-link { color: var(--link); text-decoration: underline; }
+  & .ui-link:disabled { color: var(--text-disabled); text-shadow: var(--disabled-emboss); }
+  & .ui-heading { font: 700 12px Tahoma, 'MS UI Gothic', 'Meiryo UI', sans-serif; }
+  & .ui-heading.is-h2 { padding-bottom: 2px; border-bottom: 1px solid var(--sep-dark); box-shadow: 0 1px var(--sep-light); }
+  & .ui-icons { grid-template-columns: repeat(auto-fill, 84px); gap: 14px 6px; }
+  & .ui-icon-item { flex-direction: column; justify-content: flex-start; gap: 3px; padding: 2px; text-align: center; }
+  & .ui-icon-text { align-items: center; }
+  & .ui-icon-text small { display: none; }
+  & .ui-icon-item:focus-visible { outline: none; }
+  & .ui-icon-item:focus-visible .ui-icon-label, & .ui-icon-item:active .ui-icon-label { background: var(--hilite); color: var(--hilite-text); outline: 1px dotted var(--hilite-text); outline-offset: -1px; }
 }

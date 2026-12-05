@@ -8,5 +8,6 @@ export { AppBoundary } from './boundary.tsx';
 export { Button, Checkbox, GroupBox, ProgressBar, Radio, Select, type SelectOption, Slider, TextArea, TextInput, Tooltip } from './controls.tsx';
 export { ListBox, type ListItem, type TabItem, Tabs, Tree, type TreeNode } from './lists.tsx';
 export { type MenuBarMenu, MenuBar, type MenuEntry, MenuList, type ToolItem, Toolbar } from './menus.tsx';
-export { StartButton, StartMenu, type StartMenuItem, TaskButton } from './taskbar.tsx';
+export { StartButton, StartMenu, type StartMenuItem, TaskButton, Taskbar, Tray } from './taskbar.tsx';
+export { AddressBar, Heading, IconGrid, IconItem, LinkButton, SplitView, TaskBox } from './explorer.tsx';
 export { Dialog, type DialogButton, StatusBar, type StatusField, TitleBar, TitleButton, type TitleButtonKind, Window } from './window.tsx';

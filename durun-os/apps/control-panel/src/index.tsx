@@ -1,13 +1,30 @@
-// コントロールパネル。XP のカテゴリの表示（分野を選ぶ → 項目）に倣い、項目の部品はスキーマから作る。
+// コントロールパネル。エクスプローラー型の窓（メニュー・ツールバー・アドレス・左の作業ウィンドウ・ステータス）に、分野のアイコン → 項目を出す。項目の部品はスキーマから作る。
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useState } from 'preact/hooks';
-import { type AppModule, defineApp, type SettingCategory, type SettingsHost } from '@durun-os/sdk';
+import {
+  AddressBar,
+  type AppModule,
+  defineApp,
+  Heading,
+  IconGrid,
+  IconItem,
+  LinkButton,
+  MenuBar,
+  type SettingCategory,
+  type SettingsHost,
+  SplitView,
+  StatusBar,
+  TaskBox,
+  Toolbar,
+} from '@durun-os/sdk';
 import { Field } from './fields.tsx';
 
 const manifest = defineApp({ id: 'control-panel', title: 'コントロール パネル', icon: '🛠️', capabilities: ['settings', 'storage'], stateVersion: 1, defaultSize: [640, 460] });
 
-/** classic は XP のクラシック表示に当たり、全部の項目をカテゴリの見出しで区切って 1 枚に並べる。 */
+const ROOT = 'コントロール パネル';
+
+/** classic は全部の項目をカテゴリの見出しで区切って 1 枚に並べる表示。 */
 type PanelState = { view: 'category' | 'classic'; category?: string };
 
 const createModel = (initial: PanelState, save: (s: PanelState) => void) => {
@@ -23,7 +40,7 @@ const createModel = (initial: PanelState, save: (s: PanelState) => void) => {
     subscribe: (fn: () => void) => (subs.add(fn), () => void subs.delete(fn)),
     open: (category: string) => set({ view: 'category', category }),
     home: () => set({ view: 'category' }),
-    toggleView: () => set({ view: s.view === 'classic' ? 'category' : 'classic' }),
+    setView: (view: PanelState['view']) => set({ view }),
   };
 };
 type Model = ReturnType<typeof createModel>;
@@ -46,18 +63,12 @@ const Fields = ({ settings, category }: { settings: SettingsHost; category: stri
 
 const Home = ({ categories, model }: { categories: SettingCategory[]; model: Model }) => (
   <>
-    <h1 class="control-panel-h1">作業する分野を選びます</h1>
-    <div class="control-panel-cats">
+    <Heading>作業する分野を選びます</Heading>
+    <IconGrid>
       {categories.map((c) => (
-        <button type="button" key={c.id} class="control-panel-cat" onClick={() => model.open(c.id)}>
-          <span class="control-panel-cat-icon">{c.icon}</span>
-          <span>
-            <span class="control-panel-cat-title">{c.title}</span>
-            <small>{c.description}</small>
-          </span>
-        </button>
+        <IconItem key={c.id} icon={c.icon} label={c.title} description={c.description} onClick={() => model.open(c.id)} />
       ))}
-    </div>
+    </IconGrid>
   </>
 );
 
@@ -69,9 +80,9 @@ const Body = ({ settings, model }: { settings: SettingsHost; model: Model }) => 
       <>
         {categories.map((c) => (
           <section key={c.id} class="control-panel-section">
-            <h2 class="control-panel-h2">
-              {c.icon} {c.title}
-            </h2>
+            <Heading level={2} icon={c.icon}>
+              {c.title}
+            </Heading>
             <Fields settings={settings} category={c.id} />
           </section>
         ))}
@@ -82,11 +93,32 @@ const Body = ({ settings, model }: { settings: SettingsHost; model: Model }) => 
   if (!cat) return <Home categories={categories} model={model} />;
   return (
     <>
-      <h1 class="control-panel-h1">
-        <span class="control-panel-h1-icon">{cat.icon}</span> {cat.title}
-      </h1>
+      <Heading icon={cat.icon}>{cat.title}</Heading>
       <p class="control-panel-lead">{cat.description}</p>
       <Fields settings={settings} category={cat.id} />
+    </>
+  );
+};
+
+const SidePane = ({ settings, model, current }: { settings: SettingsHost; model: Model; current?: SettingCategory }) => {
+  const classic = model.get().view === 'classic';
+  return (
+    <>
+      <TaskBox title={ROOT}>
+        <LinkButton onClick={() => model.setView(classic ? 'category' : 'classic')}>{classic ? 'カテゴリの表示に切り替える' : 'クラシック表示に切り替える'}</LinkButton>
+      </TaskBox>
+      {!classic && current && (
+        <TaskBox title="ほかの分野">
+          {settings
+            .categories()
+            .filter((c) => c.id !== current.id)
+            .map((c) => (
+              <LinkButton key={c.id} onClick={() => model.open(c.id)}>
+                {c.icon} {c.title}
+              </LinkButton>
+            ))}
+        </TaskBox>
+      )}
     </>
   );
 };
@@ -95,46 +127,30 @@ const View = ({ settings, model }: { settings: SettingsHost; model: Model }) => 
   useTick(model.subscribe);
   useTick(settings.onChange);
   const s = model.get();
-  const cat = settings.categories().find((c) => c.id === s.category);
+  const categories = settings.categories();
+  const cat = categories.find((c) => c.id === s.category);
+  const classic = s.view === 'classic';
+  const count = classic ? settings.schemas().length : cat ? settings.schemas().filter((x) => x.category === cat.id).length : categories.length;
   return (
     <div class="control-panel">
-      <div class="control-panel-bar">
-        <button type="button" class="control-panel-back" disabled={s.view === 'classic' || !cat} onClick={model.home}>
-          ← 戻る
-        </button>
-        <span class="control-panel-path">
-          <button type="button" class="control-panel-link" onClick={model.home}>
-            コントロール パネル
-          </button>
-          {s.view === 'category' && cat && <> › {cat.title}</>}
-        </span>
-      </div>
-      <div class="control-panel-main">
-        <aside class="control-panel-side">
-          <div class="control-panel-box">
-            <div class="control-panel-box-head">コントロール パネル</div>
-            <button type="button" class="control-panel-link" onClick={model.toggleView}>
-              {s.view === 'classic' ? 'カテゴリの表示に切り替える' : 'クラシック表示に切り替える'}
-            </button>
-          </div>
-          {s.view === 'category' && cat && (
-            <div class="control-panel-box">
-              <div class="control-panel-box-head">ほかの分野</div>
-              {settings
-                .categories()
-                .filter((c) => c.id !== cat.id)
-                .map((c) => (
-                  <button type="button" key={c.id} class="control-panel-link" onClick={() => model.open(c.id)}>
-                    {c.icon} {c.title}
-                  </button>
-                ))}
-            </div>
-          )}
-        </aside>
-        <main class="control-panel-content">
-          <Body settings={settings} model={model} />
-        </main>
-      </div>
+      <MenuBar
+        menus={[
+          {
+            label: '表示(V)',
+            items: [
+              { label: 'カテゴリの表示', radio: true, checked: !classic, onSelect: () => model.setView('category') },
+              { label: 'クラシック表示', radio: true, checked: classic, onSelect: () => model.setView('classic') },
+            ],
+          },
+          { label: '移動(G)', items: [{ label: ROOT, onSelect: model.home }, 'sep', ...categories.map((c) => ({ label: c.title, icon: c.icon, onSelect: () => model.open(c.id) }))] },
+        ]}
+      />
+      <Toolbar items={[{ id: 'back', icon: '←', label: '戻る', disabled: classic || !cat, onClick: model.home }]} />
+      <AddressBar label="アドレス" value={!classic && cat ? `${ROOT} › ${cat.title}` : ROOT} />
+      <SplitView side={<SidePane settings={settings} model={model} current={cat} />}>
+        <Body settings={settings} model={model} />
+      </SplitView>
+      <StatusBar fields={[{ text: `${count} ${classic || cat ? '件の設定' : '個のオブジェクト'}`, fill: true }]} />
     </div>
   );
 };

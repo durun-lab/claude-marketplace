@@ -1,6 +1,6 @@
 // タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
 import { useEffect, useState } from 'preact/hooks';
-import { StartButton, StartMenu, TaskButton } from '@durun-os/sdk';
+import { StartButton, StartMenu, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
 import { activeWorkspace, apps, type ContainerNode, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
 import { dispatch, iconOf, isLocked, markSwitch, setLocked, titleOf } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
@@ -142,11 +142,11 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
   }, [start]);
   return (
     <>
-      <footer class="ui-taskbar taskbar">
+      <TaskbarBar className="taskbar">
         <StartButton open={start} onClick={() => setStart(!start)} />
         <Pager doc={doc} />
         <Tasks doc={doc} />
-        <div class="ui-tray tray">
+        <Tray className="tray">
           <button type="button" class="tray-btn" title="元に戻す（Ctrl+Z）" disabled={!history.canUndo} onClick={() => dispatch({ type: 'undo' })}>
             ↶
           </button>
@@ -171,8 +171,8 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
             {metrics.memoryMb}MB / {metrics.processes}
           </span>
           <Clock />
-        </div>
-      </footer>
+        </Tray>
+      </TaskbarBar>
       {start && <StartPanel doc={doc} onClose={() => setStart(false)} />}
     </>
   );
