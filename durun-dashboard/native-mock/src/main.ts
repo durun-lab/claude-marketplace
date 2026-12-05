@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BrowserWindow, Notification, WebContentsView, app, ipcMain, screen } from 'electron';
+import { BrowserWindow, Notification, WebContentsView, app, ipcMain, screen, webContents } from 'electron';
 import type { Metrics, OverlayAction, OverlayKind, Rect, SessionLite, TabsState } from './shared.ts';
 
 // セッションのエージェントが Playwright でペインを操作する実演のため、CDP を開ける。
@@ -13,6 +13,8 @@ app.setAppUserModelId('dev.durun.native-mock');
 const SNAPSHOT_URL = 'http://127.0.0.1:7337/api/snapshot';
 const PARTITION = 'persist:mock-workspace';
 const SCREENSHOT = process.argv.includes('--screenshot');
+const METRICS = process.argv.includes('--metrics');
+const METRICS_SETTLE_MS = 10000;
 const METRICS_INTERVAL_MS = 2000;
 const FETCH_TIMEOUT_MS = 1500;
 const SESSION_LIMIT = 6;
@@ -182,6 +184,21 @@ const metricsNow = (): Metrics => {
   return { startupMs, memoryMb: Math.round(kb / 1024), processes: all.length };
 };
 
+// workingSetSize は共有の DLL を各プロセスで重ねて数えるので、内訳は privateBytes でも出す。
+const dumpMetrics = (): void => {
+  const urls = new Map<number, string>();
+  for (const wc of webContents.getAllWebContents()) urls.set(wc.getOSProcessId(), wc.getURL());
+  const rows = app.getAppMetrics().map((m) => ({
+    type: m.type,
+    url: urls.get(m.pid) ?? '',
+    workingSetMb: Math.round(m.memory.workingSetSize / 1024),
+    privateMb: Math.round((m.memory.privateBytes ?? 0) / 1024),
+  }));
+  const out = join(process.env.CLAUDE_JOB_DIR ?? tmpdir(), 'tmp', 'metrics.json');
+  writeFileSync(out, JSON.stringify(rows, null, 2));
+  app.quit();
+};
+
 const registerIpc = (): void => {
   ipcMain.handle('sessions:get', loadSessions);
   ipcMain.handle('browser:newTab', (_e, url?: string) => createTab(url));
@@ -320,6 +337,7 @@ void app.whenReady().then(() => {
   registerIpc();
   createWindow();
   if (SCREENSHOT) void runScreenshots();
+  if (METRICS) setTimeout(dumpMetrics, METRICS_SETTLE_MS);
 });
 
 app.on('window-all-closed', () => app.quit());

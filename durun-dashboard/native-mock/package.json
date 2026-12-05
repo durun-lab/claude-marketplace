@@ -9,7 +9,8 @@
     "start": "node build.mjs && electron .",
     "check": "tsc --noEmit",
     "screenshot": "node build.mjs && electron . --screenshot",
-    "agent-demo": "node scripts/agent-demo.mjs"
+    "agent-demo": "node scripts/agent-demo.mjs",
+    "metrics": "node build.mjs && electron . --metrics"
   },
   "dependencies": {
     "preact": "^10.29.8"
@@ -22,6 +23,9 @@
     "typescript": "^7.0.2"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["electron", "esbuild"]
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
   }
 }
