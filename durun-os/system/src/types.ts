@@ -61,6 +61,8 @@ export type LayoutAction =
   | { type: 'maximize'; parent: string; child: string; on: boolean }
   | { type: 'tile'; parent: string; area: Rect; how: 'cascade' | 'align' }
   | { type: 'rects'; parent: string; rects: Record<string, Rect> }
+  /** いくつかのアクションを順に当て、undo では 1 回で戻す。 */
+  | { type: 'batch'; actions: LayoutAction[] }
   | { type: 'ws/add'; name: string }
   | { type: 'ws/switch'; id: string }
   | { type: 'ws/rename'; id: string; name: string }

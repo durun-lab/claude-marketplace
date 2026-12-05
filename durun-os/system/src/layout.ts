@@ -176,6 +176,8 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       const p = containerOf(doc, a.parent, 'grid');
       return p && a.cols >= 1 && a.cols <= MAX_COLS ? put(doc, { ...p, props: { cols: a.cols } }) : doc;
     }
+    case 'batch':
+      return a.actions.reduce((d, x) => reduceTree(d, x, newId), doc);
     case 'rects':
       return setRects(doc, a);
     case 'tile':

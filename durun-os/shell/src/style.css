@@ -91,6 +91,9 @@ body[data-locked="1"] .divider { pointer-events: none; }
 
 /* ─── ドラッグ ─── */
 body[data-dragging="1"] * { user-select: none; }
+/* ドラッグ中、マウスが乗っていて整列になる領域。 */
+svg.drop-region { position: fixed; inset: 0; z-index: 3000; width: 100vw; height: 100vh; pointer-events: none; }
+svg.drop-region polygon { fill: rgba(49, 106, 197, 0.28); stroke: #316ac5; stroke-width: 2; stroke-linejoin: round; }
 
 /* ─── メニュー ─── */
 .menu { position: absolute; z-index: 1000; border: 1px solid #0831d9; border-radius: 4px; background: #fff; }
