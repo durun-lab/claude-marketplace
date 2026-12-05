@@ -16,6 +16,8 @@
 
 ## 層と依存の向き
 
+ファイルを読むのは自由だが、ソースコードの依存は `pnpm check`（`scripts/check-deps.mjs`）が止める。表を変えるときは、層の向きを変えてよいかを人間に聞く。
+
 - `apps/*` は `@durun-os/sdk` にだけ依存する。システムやホストの中身を import しない。
 - `sdk` は型と `defineApp` と部品の入口だけを持つ。
 - `system` はレイアウトの木（素の TS）と、アプリの登録・mount・ペインの生かし方を持つ。ホストとの約束は `system/src/types.ts`。
@@ -29,8 +31,8 @@
 pnpm install
 pnpm start      # サーバー（7340）とホストを起動する
 pnpm sandbox    # データと CLAUDE_CONFIG_DIR を一時ディレクトリに分けて起動する（7341）
-pnpm agent      # sandbox の間に、セッションの代わりに MCP から pane_* を呼ぶ
-pnpm check      # 型検査
+pnpm agent      # sandbox の間に、セッションの代わりに MCP から pane ツールを呼ぶ
+pnpm check      # 型検査と依存の向きの検査
 pnpm test
 ```
 

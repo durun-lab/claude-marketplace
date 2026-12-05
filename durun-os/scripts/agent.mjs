@@ -42,20 +42,22 @@ const tool = async (name, args = {}) => {
   return { text, isError: r.isError };
 };
 
+const pane = (action, args = {}) => tool('pane', { action, ...args });
+
 try {
-  await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'slice-agent', version: '0' } });
+  await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'durun-os-agent', version: '0' } });
   const { tools } = await call('tools/list', {});
-  console.log('pane_ のツール:', tools.filter((t) => t.name.startsWith('pane_')).map((t) => t.name).join(', '));
-  const first = await tool('pane_snapshot');
+  console.log('ツール:', tools.map((t) => t.name).join(', '));
+  const first = await pane('snapshot');
   if (first.isError) process.exit(1);
-  await tool('pane_navigate', { url });
-  const snap = await tool('pane_snapshot');
+  await pane('navigate', { url });
+  const snap = await pane('snapshot');
   const link = /- link "[^"]+" \[ref=(e\d+)\]/.exec(snap.text.split('\n').slice(20).join('\n'));
-  if (link) await tool('pane_click', { ref: link[1] });
-  const search = /- (?:searchbox|textbox|combobox) "[^"]*" \[ref=(e\d+)\]/.exec((await tool('pane_snapshot')).text);
-  if (search) await tool('pane_type', { ref: search[1], text: 'Electron', submit: true });
-  await tool('pane_scroll', { dy: 400 });
-  await tool('pane_screenshot');
+  if (link) await pane('click', { ref: link[1] });
+  const search = /- (?:searchbox|textbox|combobox) "[^"]*" \[ref=(e\d+)\]/.exec((await pane('snapshot')).text);
+  if (search) await pane('type', { ref: search[1], text: 'Electron', submit: true });
+  await pane('scroll', { dy: 400 });
+  await pane('screenshot');
 } finally {
   rmSync(sessionFile, { force: true });
 }

@@ -76,23 +76,17 @@ const relay = (lease: PaneLease, method: PaneMethod, params: Record<string, unkn
     host?.write(`data: ${JSON.stringify(call)}\n\n`);
   });
 
-const METHOD_OF: Record<string, PaneMethod> = {
-  pane_snapshot: 'snapshot',
-  pane_navigate: 'navigate',
-  pane_click: 'click',
-  pane_type: 'type',
-  pane_scroll: 'scroll',
-  pane_screenshot: 'screenshot',
-};
+const ACTIONS: readonly PaneMethod[] = ['snapshot', 'navigate', 'click', 'type', 'scroll', 'screenshot'];
 
 const fail = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
 
-export const callPaneTool = async (name: string, sessionId: string, args: Record<string, unknown>): Promise<ToolResult> => {
-  const method = METHOD_OF[name];
-  if (!method) return fail(`知らないツールです: ${name}`);
-  const lease = pickLease(leases, sessionId, typeof args.pane === 'string' ? args.pane : undefined, Date.now(), host !== undefined);
+/** pane ツールの 1 回の呼び出し。action で操作を選ぶ。 */
+export const callPane = async (sessionId: string, args: Record<string, unknown>): Promise<ToolResult> => {
+  const { pane, action, ...params } = args;
+  const method = ACTIONS.find((a) => a === action);
+  if (!method) return fail(`action に ${ACTIONS.join('、')} のどれかを渡してください。`);
+  const lease = pickLease(leases, sessionId, typeof pane === 'string' ? pane : undefined, Date.now(), host !== undefined);
   if (typeof lease === 'string') return fail(lease);
-  const { pane: _, ...params } = args;
   const reply = await relay(lease, method, params);
   if (reply.error) return fail(reply.error);
   const content: ToolContent[] = [];
@@ -101,38 +95,31 @@ export const callPaneTool = async (name: string, sessionId: string, args: Record
   return { content };
 };
 
-const PANE = { type: 'string', description: '貸しているペインが複数あるときだけ、操作するペインの id。' };
-const REF = { type: 'string', description: 'pane_snapshot が返した要素の ref（例: e12）。' };
+// 操作ごとにツールを分けず、1 つのツールの action で選ぶ。セッションの文脈に載るツールの定義を小さく保つため。
+export const PANE_TOOL = {
+  name: 'pane',
+  description: [
+    '人間がこのセッションに貸したブラウザペインを操作する。貸されている間だけ使える。action で操作を選ぶ。',
+    'snapshot: URL、タイトル、アクセシビリティツリーを返す。各要素に ref（e12 など）が付く。クッキーとストレージは読めない。',
+    'navigate: url を開く。history に back・forward・reload を渡すと履歴を移る。',
+    'click: ref の要素の中央をクリックする。',
+    'type: text を入力する。ref を渡すとその要素をクリックしてから入力し、submit が true なら最後に Enter を押す。',
+    'scroll: dy ピクセルだけ縦にスクロールする（正なら下へ）。',
+    'screenshot: 見えている範囲を PNG で返す。',
+  ].join('\n'),
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ACTIONS },
+      pane: { type: 'string', description: '貸しているペインが複数あるときだけ、操作するペインの id。' },
+      url: { type: 'string' },
+      history: { type: 'string', enum: ['back', 'forward', 'reload'] },
+      ref: { type: 'string' },
+      text: { type: 'string' },
+      submit: { type: 'boolean' },
+      dy: { type: 'number' },
+    },
+    required: ['action'],
+  },
+};
 
-export const PANE_TOOLS = [
-  {
-    name: 'pane_snapshot',
-    description: '人間がこのセッションに貸したブラウザペインの、URL、タイトル、アクセシビリティツリーを返す。各要素に ref が付き、pane_click と pane_type に渡す。クッキーとストレージは読めない。',
-    inputSchema: { type: 'object', properties: { pane: PANE } },
-  },
-  {
-    name: 'pane_navigate',
-    description: '貸されたブラウザペインで URL を開く。history で戻る・進む・再読み込みをする。',
-    inputSchema: { type: 'object', properties: { pane: PANE, url: { type: 'string' }, history: { type: 'string', enum: ['back', 'forward', 'reload'] } } },
-  },
-  {
-    name: 'pane_click',
-    description: '貸されたブラウザペインで、ref の要素の中央をクリックする。',
-    inputSchema: { type: 'object', properties: { pane: PANE, ref: REF }, required: ['ref'] },
-  },
-  {
-    name: 'pane_type',
-    description: '貸されたブラウザペインで文字を入力する。ref を渡すと、その要素をクリックしてから入力する。submit が true なら最後に Enter を押す。',
-    inputSchema: { type: 'object', properties: { pane: PANE, ref: REF, text: { type: 'string' }, submit: { type: 'boolean' } }, required: ['text'] },
-  },
-  {
-    name: 'pane_scroll',
-    description: '貸されたブラウザペインを縦にスクロールする。dy はピクセルで、正なら下へ。',
-    inputSchema: { type: 'object', properties: { pane: PANE, dy: { type: 'number' } }, required: ['dy'] },
-  },
-  {
-    name: 'pane_screenshot',
-    description: '貸されたブラウザペインの見えている範囲を PNG で返す。',
-    inputSchema: { type: 'object', properties: { pane: PANE } },
-  },
-];
