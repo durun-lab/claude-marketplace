@@ -48,6 +48,9 @@ const api: ShellApi = {
     suspend: (id) => ipcRenderer.invoke('pane:suspend', id),
     resume: (id, url) => ipcRenderer.send('pane:resume', id, url),
     onView: (fn) => on('pane:view', fn),
+    onImage: (fn) => {
+      ipcRenderer.on('pane:image', (_e, id: string, url: string) => fn(id, url));
+    },
     hello: (id) => ipcRenderer.send('pane:hello', id),
   },
 };

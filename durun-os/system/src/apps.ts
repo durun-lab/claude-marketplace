@@ -115,6 +115,10 @@ export const startPaneWatch = (): void => {
     else leased.delete(v.paneId);
     panes.get(v.paneId)?.listeners.forEach((fn) => fn(v));
   });
+  window.shell.pane.onImage((id, url) => {
+    const slot = panes.get(id);
+    if (slot && !slot.live) showImage(slot, url);
+  });
 };
 
 const paneHost = (id: string, url: string, register: (d: () => void) => void): PaneHost => {
