@@ -1,0 +1,164 @@
+/* Windows 98。縁は白・明るい灰・暗い灰・黒の 2 段で、凸と凹を描き分ける。
+   縁の組み合わせと図形の座標は 98.css（MIT, Copyright 2020 Jordan Scales）に倣う。 */
+:where(:root[data-skin='98']) {
+  --font: 12px Tahoma, 'MS UI Gothic', 'Meiryo UI', sans-serif;
+  --font-title: 700 12px Tahoma, 'MS UI Gothic', 'Meiryo UI', sans-serif;
+  --font-caption: 700 11px Tahoma, 'MS UI Gothic', 'Meiryo UI', sans-serif;
+  --text: #000;
+  --text-disabled: #808080;
+  --disabled-emboss: 1px 1px 0 #fff;
+  --face: #c0c0c0;
+  --window: #fff;
+  --hilite: #000080;
+  --hilite-text: #fff;
+  --link: #0000ff;
+  --sep-dark: #808080;
+  --sep-light: #fff;
+  --workspace: #808080;
+  --tree-line: #808080;
+  --desktop: #008080;
+
+  --win-pad: 3px;
+  --title-h: 18px;
+  --title-margin: 0 0 1px;
+  --title-pad: 0 2px 0 3px;
+  --title-text: #fff;
+  --tb-w: 16px;
+  --tb-h: 14px;
+  --tb-gap: 0px;
+  --tb-close-gap: 2px;
+  --cap-h: 18px;
+  --cap-tb-w: 16px;
+  --cap-tb-h: 14px;
+  --field-h: 21px;
+  --progress-h: 18px;
+  --tab-gap: 0px;
+  --menu-item-h: 18px;
+  --menubar-h: 19px;
+  --status-gap: 2px;
+  --bar-h: 28px;
+  --task-h: 22px;
+  --sb-size: 16px;
+
+  /* 縁。外側の 1 段と内側の 1 段を重ねる。 */
+  --raised: inset -1px -1px #0a0a0a, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;
+  --sunken: inset -1px -1px #fff, inset 1px 1px #0a0a0a, inset -2px -2px #dfdfdf, inset 2px 2px #808080;
+  --field: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #0a0a0a;
+  --thin-raised: inset -1px -1px #808080, inset 1px 1px #fff;
+  --thin-sunken: inset -1px -1px #fff, inset 1px 1px #808080;
+  --checker: repeating-conic-gradient(#fff 0 25%, #c0c0c0 0 50%) 0 0 / 2px 2px;
+
+  --tb-min: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14' shape-rendering='crispEdges'><rect x='4' y='9' width='6' height='2'/></svg>");
+  --tb-max: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14' shape-rendering='crispEdges'><path d='M3 2h9v9H3zM4 4v6h7V4z' fill-rule='evenodd'/></svg>");
+  --tb-restore: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14' shape-rendering='crispEdges'><g transform='translate(3 2)'><path d='M2 0h6v2H2zM7 2h1v4H7zM2 2h1v1H2zM6 5h1v1H6zM0 3h6v2H0zM5 5h1v4H5zM0 5h1v4H0zM1 8h4v1H1z'/></g></svg>");
+  --tb-close: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14' shape-rendering='crispEdges'><path transform='translate(4 3)' d='M0 0H2V1H3V2H5V1H6V0H8V1H7V2H6V3H5V4H6V5H7V6H8V7H6V6H5V5H3V6H2V7H0V6H1V5H2V4H3V3H2V2H1V1H0Z'/></svg>");
+  --tb-help: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14' shape-rendering='crispEdges'><g transform='translate(5 2)'><path d='M0 1h2v2H0zM1 0h4v1H1zM4 1h2v2H4zM3 3h2v1H3zM2 4h2v2H2zM2 7h2v2H2z'/></g></svg>");
+  --tb-menu: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14' shape-rendering='crispEdges'><path d='M4 5h7v1h-1v1H9v1H8v1H7V8H6V7H5V6H4z'/></svg>");
+  --check-mark: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13' shape-rendering='crispEdges'><path transform='translate(3 3)' d='M7 0H6V1H5V2H4V3H3V4H2V3H1V2H0V5H1V6H2V7H3V6H4V5H5V4H6V3H7Z'/></svg>");
+  --radio-ring: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'><path d='M8 0H4V1H2V2H1V4H0V8H1V10H2V8H1V4H2V2H4V1H8V2H10V1H8Z' fill='%23808080'/><path d='M8 1H4V2H2V4H1V8H2V9H3V8H2V4H3V3H4V2H8V3H10V2H8Z' fill='%23000'/><path d='M9 3H10V4H9ZM10 8V4H11V8ZM8 10V9H9V8H10V10ZM4 10V11H8V10ZM4 10V9H2V10Z' fill='%23dfdfdf'/><path d='M11 2H10V4H11V8H10V10H8V11H4V10H2V11H4V12H8V11H10V10H11V8H12V4H11Z' fill='%23fff'/><path d='M4 2H8V3H9V4H10V8H9V9H8V10H4V9H3V8H2V4H3V3H4Z' fill='%23fff'/></svg>");
+  --radio-dot: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' shape-rendering='crispEdges'><path transform='translate(4 4)' d='M3 0H1V1H0V3H1V4H3V3H4V1H3Z'/></svg>");
+  --menu-check: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'><path transform='translate(5 5)' d='M7 0H6V1H5V2H4V3H3V4H2V3H1V2H0V5H1V6H2V7H3V6H4V5H5V4H6V3H7Z'/></svg>");
+  --menu-radio: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'><path d='M7 6h2v1h1v2H9v1H7V9H6V7h1z'/></svg>");
+  --arrow-btn: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'><path d='M0 0h15v1H1v14H0z' fill='%23dfdfdf'/><path d='M1 1h13v1H2v12H1z' fill='%23fff'/><path d='M15 0h1v16H0v-1h15z' fill='%230a0a0a'/><path d='M14 1h1v14H1v-1h13z' fill='%23808080'/><rect x='2' y='2' width='12' height='12' fill='%23c0c0c0'/></svg>");
+  --sb-up: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'><path d='M8 5H7V6H6V7H5V8H4V9H11V8H10V7H9V6H8Z'/></svg>"), var(--arrow-btn);
+  --sb-down: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'><path d='M11 6H4V7H5V8H6V9H7V10H8V9H9V8H10V7H11Z'/></svg>"), var(--arrow-btn);
+  --sb-left: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'><path d='M9 4H8V5H7V6H6V7H5V8H6V9H7V10H8V11H9Z'/></svg>"), var(--arrow-btn);
+  --sb-right: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'><path d='M6 4H7V5H8V6H9V7H10V8H9V9H8V10H7V11H6Z'/></svg>"), var(--arrow-btn);
+  --slider-thumb: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 21' shape-rendering='crispEdges'><path d='M0 0V16H2V18H4V20H5V19H3V17H1V1H10V0Z' fill='%23fff'/><path d='M1 1V16H2V17H3V18H4V19H6V18H7V17H8V16H9V1Z' fill='%23c0c0c0'/><path d='M9 1H10V16H8V18H6V20H5V19H7V17H9Z' fill='%23808080'/><path d='M10 0H11V16H9V18H7V20H5V21H6V19H8V17H10Z' fill='%23000'/></svg>");
+  --tree-plus: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'><rect x='.5' y='.5' width='8' height='8' fill='%23fff' stroke='%23808080'/><path d='M2 4h5v1H2zM4 2h1v5H4z'/></svg>");
+  --tree-minus: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'><rect x='.5' y='.5' width='8' height='8' fill='%23fff' stroke='%23808080'/><path d='M2 4h5v1H2z'/></svg>");
+  --groove: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5' shape-rendering='crispEdges'><path d='M0 0H5V5H0V2H2V3H3V2H0' fill='%23fff' fill-rule='evenodd'/><path d='M0 0H4V4H0V1H1V3H3V1H0' fill='%23808080' fill-rule='evenodd'/></svg>");
+  --start-logo: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><g stroke='%23000' stroke-width='.9' stroke-linejoin='round'><path d='M4.6 2.6c1.9-.9 3.6-.9 5.5 0l-.9 4.1c-1.9-.9-3.6-.9-5.5 0z' fill='%23ff0000'/><path d='M10.9 2.9c1.2.6 2.4.8 3.8.6l-.9 4.1c-1.4.2-2.6 0-3.8-.6z' fill='%2300c000'/><path d='M3.5 7.5c1.9-.9 3.6-.9 5.5 0l-.9 4.1c-1.9-.9-3.6-.9-5.5 0z' fill='%230000ff'/><path d='M9.8 7.8c1.2.6 2.4.8 3.8.6l-.9 4.1c-1.4.2-2.6 0-3.8-.6z' fill='%23ffff00'/></g><path d='M.5 4h2.6M.3 6.4h2.2M0 9h2.4M0 11.4h2' stroke='%23000' stroke-width='.9' stroke-dasharray='1 .6'/></svg>");
+
+  & ::selection { background: var(--hilite); color: var(--hilite-text); }
+
+  /* ─── 窓 ─── */
+  & .ui-window { box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf, inset -2px -2px #808080, inset 2px 2px #fff; }
+  & .ui-titlebar { background: linear-gradient(to right, #000080, #1084d0); }
+  & .is-inactive > .ui-titlebar, & .ui-titlebar.is-inactive, & .is-inactive .ui-titlebar.is-small { background: linear-gradient(to right, #808080, #b5b5b5); color: #c0c0c0; }
+  & .ui-tbtn { background: var(--tb-glyph) 0 0 / 100% 100% no-repeat, var(--face); box-shadow: var(--raised); }
+  & .ui-tbtn:active { background-position: 1px 1px, 0 0; box-shadow: var(--sunken); }
+
+  /* ─── ボタン ─── */
+  & .ui-button { border: 0; border-radius: 0; background: var(--face); box-shadow: var(--raised); }
+  & .ui-button.is-default { box-shadow: inset -2px -2px #0a0a0a, inset 1px 1px #0a0a0a, inset 2px 2px #fff, inset -3px -3px #808080, inset 3px 3px #dfdfdf; }
+  & .ui-button:not(:disabled):active { box-shadow: var(--sunken); padding-top: 2px; padding-left: 12px; }
+  & .ui-button.is-compact:not(:disabled):active { padding-left: 7px; }
+  & .ui-button:focus-visible { outline: 1px dotted #000; outline-offset: -4px; }
+
+  /* ─── チェックボックスとラジオ ─── */
+  & .ui-check-box { background: #fff; box-shadow: var(--field); }
+  & .ui-check > input:checked + .ui-check-box { background: var(--check-mark) 0 0 / 100% 100% no-repeat, #fff; }
+  & .ui-check > input:active + .ui-check-box, & .ui-check > input:disabled + .ui-check-box { background-color: var(--face); }
+  & .ui-check > input:disabled + .ui-check-box { opacity: 0.6; }
+  & .ui-radio-box { width: 12px; height: 12px; background: var(--radio-ring) 0 0 / 100% 100% no-repeat; }
+  & .ui-radio > input:checked + .ui-radio-box { background: var(--radio-dot) 0 0 / 100% 100% no-repeat, var(--radio-ring) 0 0 / 100% 100% no-repeat; }
+  & .ui-check > input:disabled ~ span, & .ui-radio > input:disabled ~ span { color: var(--text-disabled); text-shadow: var(--disabled-emboss); }
+
+  /* ─── 入力 ─── */
+  & .ui-input, & .ui-select { padding: 3px 4px; border: 0; border-radius: 0; background-color: #fff; box-shadow: var(--field); }
+  & .ui-input:disabled, & .ui-input:read-only, & .ui-select:disabled { background-color: var(--face); }
+  & .ui-select { background-image: var(--sb-down); background-position: right 2px top 2px, right 2px top 2px; background-size: 16px calc(100% - 4px), 16px calc(100% - 4px); }
+  & .ui-select:focus { background-color: #fff; }
+  & .ui-slider::-webkit-slider-runnable-track { border: 0; background: #000; box-shadow: inset 1px 1px #808080, inset -1px -1px #fff; }
+  & .ui-slider::-webkit-slider-thumb { background-image: var(--slider-thumb); }
+
+  /* ─── プログレスバー: 凹んだ溝に紺の塊。 ─── */
+  & .ui-progress { padding: 2px; box-shadow: var(--thin-sunken); background: var(--face); }
+  & .ui-progress-fill { background: repeating-linear-gradient(to right, #000080 0 8px, transparent 8px 10px); }
+
+  /* ─── タブ ─── */
+  & .ui-tab { border: 0; border-radius: 3px 3px 0 0; background: var(--face); box-shadow: inset -1px 0 #0a0a0a, inset 1px 1px #dfdfdf, inset -2px 0 #808080, inset 2px 2px #fff; }
+  & .ui-tab[aria-selected='true'] { height: 24px; margin: 0 -2px -2px; padding: 0 10px 2px; }
+  & .ui-tabpanel { box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf, inset -2px -2px #808080, inset 2px 2px #fff; background: var(--face); padding: 2px; }
+
+  /* ─── グループボックス ─── */
+  & .ui-group { border: 2px solid transparent; border-image: var(--groove) 2; }
+
+  /* ─── 一覧と木 ─── */
+  & .ui-list, & .ui-tree { padding: 2px; border: 0; background: #fff; box-shadow: var(--field); }
+  & .ui-list-item[aria-selected='true'], & .ui-tree-label.is-selected { background: var(--hilite); color: var(--hilite-text); }
+  & .ui-tree-toggle { border: 0; background-color: transparent; background-image: var(--tree-plus); }
+  & [aria-expanded='true'] > .ui-tree-row > .ui-tree-toggle { background-image: var(--tree-minus); }
+
+  /* ─── メニュー ─── */
+  & .ui-menu { padding: 3px; background: var(--face); box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf, inset -2px -2px #808080, inset 2px 2px #fff; }
+  & .ui-menu-item:hover:not(:disabled), & .ui-menu-item.is-open { background: var(--hilite); color: var(--hilite-text); }
+  & .ui-menu-item:hover:not(:disabled) > .ui-menu-check { filter: invert(1); }
+  & .ui-menu-item:disabled { text-shadow: var(--disabled-emboss); }
+  & .ui-menu-sep { height: 2px; margin: 3px 1px; border-top: 1px solid #808080; border-bottom: 1px solid #fff; }
+  & .ui-menubar { background: var(--face); padding: 1px 2px; }
+  & .ui-menubar-item:hover { box-shadow: var(--thin-raised); }
+  & .ui-menubar-item.is-open { box-shadow: var(--thin-sunken); padding: 1px 5px 0 7px; }
+
+  /* ─── ツールバーとステータスバー ─── */
+  & .ui-toolbar { background: var(--face); }
+  & .ui-tool { border: 0; background: transparent; }
+  & .ui-tool:hover:not(:disabled) { box-shadow: var(--thin-raised); }
+  & .ui-tool:active:not(:disabled), & .ui-tool.is-on { box-shadow: var(--thin-sunken); padding: 1px 4px 0 6px; }
+  & .ui-tool.is-on:not(:active) { background: var(--checker); }
+  & .ui-tool-sep { border-left: 1px solid #808080; border-right: 1px solid #fff; }
+  & .ui-statusbar { background: var(--face); }
+  & .ui-status-field { box-shadow: var(--thin-sunken); }
+
+  /* ─── ツールチップ ─── */
+  & .ui-tooltip { border: 1px solid #000; background: #ffffe1; color: #000; }
+
+  /* ─── スクロールバー: 白と灰の市松の溝に、凸のつまみ。 ─── */
+  & ::-webkit-scrollbar-track { background: var(--checker); }
+  & ::-webkit-scrollbar-thumb { background: var(--face); box-shadow: var(--raised); }
+  & ::-webkit-scrollbar-corner { background: var(--face); }
+
+  /* ─── タスクバー ─── */
+  & .ui-taskbar { gap: 3px; padding: 4px 2px 2px; background: var(--face); box-shadow: inset 0 1px #dfdfdf, inset 0 2px #fff; }
+  & .ui-start { height: 22px; padding: 0 5px 0 3px; background: var(--face); box-shadow: var(--raised); font: 700 12px Tahoma, 'MS UI Gothic', sans-serif; }
+  & .ui-start.is-open { box-shadow: var(--sunken); padding: 1px 4px 0 4px; outline: 1px dotted #000; outline-offset: -4px; }
+  & .ui-start-logo { width: 16px; height: 16px; }
+  & .ui-task { height: 22px; padding: 0 6px; border: 0; background: var(--face); box-shadow: var(--raised); }
+  & .ui-task.is-active { background: var(--checker); box-shadow: var(--sunken); font-weight: 700; padding: 1px 5px 0 7px; }
+  & .ui-tray { height: 22px; padding: 0 8px; box-shadow: var(--thin-sunken); }
+  & .ui-startmenu { flex-direction: row; padding: 3px; background: var(--face); box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf, inset -2px -2px #808080, inset 2px 2px #fff; }
+  & .ui-startmenu-head { display: flex; align-items: flex-end; width: 22px; padding: 6px 0; background: linear-gradient(to top, #1084d0, #000080); color: #c0c0c0; font: 700 16px Arial, 'Meiryo UI', sans-serif; writing-mode: vertical-rl; transform: rotate(180deg); }
+  & .ui-startmenu-foot { display: none; }
+  & .ui-startmenu-item:hover { background: var(--hilite); color: var(--hilite-text); }
+}
