@@ -11,6 +11,7 @@ export const sessionChatApp: AppModule<typeof manifest, undefined> = {
     const head = document.createElement('div');
     head.className = 'session-chat-head';
     const select = document.createElement('select');
+    select.className = 'ui-select';
     const frame = document.createElement('iframe');
     const show = (id: string | undefined): void => {
       frame.src = id ? `${ctx.host.sessions.base}/#/s/${encodeURIComponent(id)}` : 'about:blank';

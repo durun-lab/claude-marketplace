@@ -1,0 +1,208 @@
+/* Windows XP（Luna の青）。色と段数は本物の画面写真から 1 ピクセルずつ測った値。
+   ボタンの縁・タブ・スライダーの組み方は XP.css（MIT, Copyright 2020 Adam Hammad, Jordan Scales）に倣う。
+   data-skin が無いときもこのスキンにする。 */
+:where(:root:not([data-skin]), :root[data-skin='xp']) {
+  --font: 12px Tahoma, 'MS UI Gothic', 'Meiryo UI', sans-serif;
+  --font-title: 700 13px 'Trebuchet MS', 'MS UI Gothic', 'Meiryo UI', sans-serif;
+  --font-caption: 700 12px 'Trebuchet MS', 'MS UI Gothic', 'Meiryo UI', sans-serif;
+  --text: #000;
+  --text-disabled: #aca899;
+  --disabled-emboss: none;
+  --face: #ece9d8;
+  --window: #fff;
+  --hilite: #316ac5;
+  --hilite-text: #fff;
+  --link: #0066cc;
+  --sep-dark: #aca899;
+  --sep-light: #fff;
+  --workspace: #5a86b8;
+  --tree-line: #a0a0a0;
+  /* Bliss を写真ではなく空と丘のグラデーションで描く。 */
+  --desktop:
+    radial-gradient(130% 48% at 22% 104%, #7cc24a 0%, #5aa532 38%, #3f8a1f 58%, transparent 58.4%),
+    radial-gradient(110% 40% at 88% 108%, #6db63e 0%, #46902a 52%, transparent 52.4%),
+    linear-gradient(#1f5bd6 0%, #3d7fe6 22%, #74aaf0 45%, #b5d3f6 62%, #d9e8f8 72%);
+
+  --win-pad: 0 3px 3px;
+  --title-h: 30px;
+  --title-margin: 0 -3px;
+  --title-pad: 0 3px 0 5px;
+  --title-text: #fff;
+  --tb-w: 21px;
+  --tb-h: 21px;
+  --tb-gap: 2px;
+  --tb-close-gap: 0px;
+  --cap-h: 22px;
+  --cap-tb-w: 17px;
+  --cap-tb-h: 17px;
+  --field-h: 21px;
+  --progress-h: 15px;
+  --tab-gap: 0px;
+  --menu-item-h: 20px;
+  --menubar-h: 20px;
+  --status-gap: 0px;
+  --bar-h: 30px;
+  --task-h: 25px;
+  --sb-size: 17px;
+
+  /* 見出しのボタン。白い縁の角丸に、左上が明るい丸いグラデーションを敷く。 */
+  --tb-blue: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'><defs><radialGradient id='a' cx='.18' cy='.14' r='1.15'><stop offset='0' stop-color='%23b6cdfc'/><stop offset='.28' stop-color='%236b93f8'/><stop offset='.62' stop-color='%23347af7'/><stop offset='1' stop-color='%230c60f0'/></radialGradient><linearGradient id='b' x1='0' y1='0' x2='1' y2='1'><stop offset='.6' stop-color='%230040c8' stop-opacity='0'/><stop offset='1' stop-color='%230038b8' stop-opacity='.9'/></linearGradient></defs><rect x='.5' y='.5' width='20' height='20' rx='3' fill='url(%23a)' stroke='%23fff'/><rect x='1' y='1' width='19' height='19' rx='2.5' fill='url(%23b)'/></svg>");
+  --tb-min: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'><rect x='5' y='13' width='7' height='3' fill='%23fff'/></svg>"), var(--tb-blue);
+  --tb-max: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'><path d='M5 5h11v11H5zM6 8v7h9V8z' fill='%23fff' fill-rule='evenodd'/></svg>"), var(--tb-blue);
+  --tb-restore: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'><path d='M5 8h8v8H5zM6 10v5h6v-5zM8 4h8v8h-3v-1h2V6H9v2H8z' fill='%23fff' fill-rule='evenodd'/></svg>"), var(--tb-blue);
+  --tb-help: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'><path d='M7.4 8.2a3.1 3.1 0 1 1 4.8 2.6c-1.1.7-1.7 1.2-1.7 2.6' fill='none' stroke='%23fff' stroke-width='2.2'/><rect x='9.4' y='14.6' width='2.2' height='2.2' fill='%23fff'/></svg>"), var(--tb-blue);
+  --tb-menu: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'><path d='M6 8.5l4.5 4.5L15 8.5' fill='none' stroke='%23fff' stroke-width='2.4'/></svg>"), var(--tb-blue);
+  --tb-close: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 21 21'><defs><radialGradient id='a' cx='.18' cy='.14' r='1.15'><stop offset='0' stop-color='%23f6bfb1'/><stop offset='.3' stop-color='%23ec8f77'/><stop offset='.66' stop-color='%23e3603f'/><stop offset='1' stop-color='%23cf4520'/></radialGradient><linearGradient id='b' x1='0' y1='0' x2='1' y2='1'><stop offset='.6' stop-color='%23a02a0b' stop-opacity='0'/><stop offset='1' stop-color='%23a02a0b' stop-opacity='.9'/></linearGradient></defs><rect x='.5' y='.5' width='20' height='20' rx='3' fill='url(%23a)' stroke='%23fff'/><rect x='1' y='1' width='19' height='19' rx='2.5' fill='url(%23b)'/><path d='M6.2 6.2l8.6 8.6M14.8 6.2l-8.6 8.6' stroke='%23fff' stroke-width='2.3' stroke-linecap='square'/></svg>");
+
+  --check-mark: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11'><path d='M2.2 5.2l2.3 2.3 4.4-4.6' fill='none' stroke='%2321a121' stroke-width='2.1'/></svg>");
+  --radio-dot: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11'><defs><radialGradient id='a' cx='.35' cy='.3' r='.8'><stop offset='0' stop-color='%2399ea76'/><stop offset='.6' stop-color='%2333b52a'/><stop offset='1' stop-color='%23169a13'/></radialGradient></defs><circle cx='5.5' cy='5.5' r='2.9' fill='url(%23a)'/></svg>");
+  --menu-check: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4.5 7.5l2.3 2.3 4.6-4.8' fill='none' stroke='%23000' stroke-width='1.8'/></svg>");
+  --menu-radio: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='2.6' fill='%23000'/></svg>");
+  --combo: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 17'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23d3e0fd'/><stop offset='.5' stop-color='%23c6d6fc'/><stop offset='1' stop-color='%23b2c8f8'/></linearGradient></defs><rect width='15' height='17' rx='1.5' fill='url(%23a)'/><path d='M4 7l3.5 3.5L11 7' fill='none' stroke='%234d6185' stroke-width='2'/></svg>");
+  --slider-thumb: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 21'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='%23fff'/><stop offset='.7' stop-color='%23f2f2ee'/><stop offset='1' stop-color='%23d4d4cb'/></linearGradient></defs><path d='M1.5.5h8a1 1 0 0 1 1 1v13.3l-5 5.2-5-5.2V1.5a1 1 0 0 1 1-1z' fill='url(%23a)' stroke='%23758593'/><rect x='1' y='1' width='9' height='2.6' rx='.8' fill='%2321c121'/><path d='M1.4 14.9l4.1 4.3 4.1-4.3' fill='none' stroke='%2321c121' stroke-width='1.3'/></svg>");
+  --tree-plus: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23fff'/><stop offset='1' stop-color='%23c6c5b6'/></linearGradient></defs><rect x='.5' y='.5' width='8' height='8' fill='url(%23a)' stroke='%237a8ea3'/><path d='M2 4.5h5M4.5 2v5' stroke='%23000'/></svg>");
+  --tree-minus: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23fff'/><stop offset='1' stop-color='%23c6c5b6'/></linearGradient></defs><rect x='.5' y='.5' width='8' height='8' fill='url(%23a)' stroke='%237a8ea3'/><path d='M2 4.5h5' stroke='%23000'/></svg>");
+  --sb-up: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23dae5fd'/><stop offset='1' stop-color='%23b1c6f8'/></linearGradient></defs><rect width='17' height='17' fill='%23fefefb'/><rect x='.5' y='.5' width='16' height='16' rx='2.5' fill='url(%23a)' stroke='%23fff'/><path d='M5 10.5l3.5-3.5 3.5 3.5' fill='none' stroke='%234d6185' stroke-width='2'/></svg>");
+  --sb-down: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23dae5fd'/><stop offset='1' stop-color='%23b1c6f8'/></linearGradient></defs><rect width='17' height='17' fill='%23fefefb'/><rect x='.5' y='.5' width='16' height='16' rx='2.5' fill='url(%23a)' stroke='%23fff'/><path d='M5 7l3.5 3.5L12 7' fill='none' stroke='%234d6185' stroke-width='2'/></svg>");
+  --sb-left: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23dae5fd'/><stop offset='1' stop-color='%23b1c6f8'/></linearGradient></defs><rect width='17' height='17' fill='%23fefefb'/><rect x='.5' y='.5' width='16' height='16' rx='2.5' fill='url(%23a)' stroke='%23fff'/><path d='M10.5 5L7 8.5l3.5 3.5' fill='none' stroke='%234d6185' stroke-width='2'/></svg>");
+  --sb-right: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'><defs><linearGradient id='a' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23dae5fd'/><stop offset='1' stop-color='%23b1c6f8'/></linearGradient></defs><rect width='17' height='17' fill='%23fefefb'/><rect x='.5' y='.5' width='16' height='16' rx='2.5' fill='url(%23a)' stroke='%23fff'/><path d='M7 5l3.5 3.5L7 12' fill='none' stroke='%234d6185' stroke-width='2'/></svg>");
+  --sb-grip-v: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M0 .5h7M0 2.5h7M0 4.5h7M0 6.5h7' stroke='%23eef4fe'/><path d='M1 1.5h7M1 3.5h7M1 5.5h7M1 7.5h7' stroke='%238cb0f8'/></svg>");
+  --sb-grip-h: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M.5 0v7M2.5 0v7M4.5 0v7M6.5 0v7' stroke='%23eef4fe'/><path d='M1.5 1v7M3.5 1v7M5.5 1v7M7.5 1v7' stroke='%238cb0f8'/></svg>");
+  --start-logo: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><g stroke='%23000' stroke-opacity='.35' stroke-width='.6'><path d='M3 3.6c2.4-1.2 4.5-1.2 6.9 0L8.7 8.7C6.3 7.5 4.2 7.5 1.8 8.7z' fill='%23f35b22'/><path d='M10.9 4c2.4 1.2 4.5 1.2 6.9 0l-1.2 5.1c-2.4 1.2-4.5 1.2-6.9 0z' fill='%2372bb26'/><path d='M1.6 9.7c2.4-1.2 4.5-1.2 6.9 0l-1.2 5.1c-2.4-1.2-4.5-1.2-6.9 0z' fill='%23269ae6'/><path d='M9.5 10.1c2.4 1.2 4.5 1.2 6.9 0l-1.2 5.1c-2.4 1.2-4.5 1.2-6.9 0z' fill='%23fbc218'/></g></svg>");
+
+  & ::selection { background: var(--hilite); color: var(--hilite-text); }
+
+  /* ─── 窓: 横と下は 3 段の青い縁。見出しは 1 ピクセルずつ測った縦のグラデーション。 ─── */
+  & .ui-window {
+    border-radius: 8px 8px 0 0;
+    box-shadow: inset -1px -1px #00138c, inset -2px -2px #001ea0, inset -3px 0 #003edc, inset 0 -3px #0048f1, inset 1px 0 #0831d9, inset 2px 0 #166aee, inset 3px 0 #0855dd;
+  }
+  & .ui-window.is-inactive { box-shadow: inset -1px -1px #4f53bc, inset -2px -2px #6d74cd, inset -3px -3px #7587dd, inset 1px 0 #5b68cd, inset 2px 0 #7480dc, inset 3px 0 #758cdd; }
+  & .ui-window.is-max { border-radius: 0; }
+  & .ui-titlebar {
+    border: 1px solid;
+    border-color: #0058ee #001ea0 transparent #0831d9;
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    background: linear-gradient(#3f97ff 0, #2b90ff 1px, #0372ff 2px, #0365f1 3px, #005ce9 4px, #0058e6 5px, #0054e3 6px, #0054e3 8px, #0055e5 9px, #0055e5 13px, #0055ea 14px, #0058ee 15px, #005bf2 16px, #0060f9 18px, #026afe 20px, #026afe 23px, #0065fd 24px, #0060fc 25px, #004de3 26px, #0043cf 27px, #003dd7 28px);
+    text-shadow: 1px 1px #0f1089;
+  }
+  & .is-max > .ui-titlebar { border-radius: 0; }
+  & .is-inactive > .ui-titlebar, & .ui-titlebar.is-inactive {
+    border-color: #688de0 #6d74cd transparent #5b68cd;
+    background: linear-gradient(#98b2e8 0, #9db9eb 1px, #8aace7 2px, #7ea2e4 3px, #7b9de1 4px, #7a99e0 5px, #7996de 6px, #7996de 8px, #7a96df 9px, #7a96df 12px, #7b97e0 13px, #7b99e1 14px, #7d9be3 16px, #7f9fe6 18px, #80a5e7 20px, #82a9e9 22px, #82a9e9 23px, #80a5e7 25px, #7e9de5 26px, #7a93df 27px);
+    color: #d8e4f8;
+    text-shadow: none;
+  }
+  & .ui-titlebar.is-small {
+    border-radius: 3px 3px 0 0;
+    background: linear-gradient(#3f97ff 0, #0372ff 2px, #0058e6 4px, #0054e3 6px, #0055e5 10px, #005bf2 13px, #026afe 16px, #0065fd 18px, #004de3 20px, #003dd7 21px);
+  }
+  & .ui-titlebar.is-small.is-inactive, & .is-inactive .ui-titlebar.is-small { background: linear-gradient(#98b2e8 0, #8aace7 2px, #7b9de1 4px, #7996de 6px, #7a96df 9px, #7b99e1 12px, #80a5e7 15px, #82a9e9 17px, #7e9de5 19px, #7a93df 21px); }
+  & .ui-tbtn { background-color: transparent; background-image: var(--tb-glyph); }
+  & .ui-tbtn:hover { filter: brightness(1.12) saturate(1.1); }
+  & .ui-tbtn:active { filter: brightness(0.82); }
+  & .is-inactive .ui-tbtn { opacity: 0.62; }
+
+  /* ─── ボタン ─── */
+  & .ui-button {
+    border: 1px solid #003c74;
+    border-radius: 3px;
+    background: linear-gradient(#fff, #f4f4f0 40%, #f0f0ea 84%, #ecebe6 86%, #e2dfd6 92%, #d6d0c5);
+  }
+  & .ui-button.is-default, & .ui-button:focus-visible { box-shadow: inset -1px 1px #cee7ff, inset 1px 2px #98b8ea, inset -2px 2px #bcd4f6, inset 1px -1px #89ade4, inset 2px -2px #89ade4; outline: none; }
+  & .ui-button:not(:disabled):hover { box-shadow: inset 0 1px #fff0cf, inset 0 2px #fdd889, inset 0 -1px #e59700, inset 0 -2px #f8b330, inset 1px 0 #fbc761, inset -1px 0 #fbc761; }
+  & .ui-button:not(:disabled):active { box-shadow: none; background: linear-gradient(#cdcac3, #e3e3db 8%, #e5e5de 94%, #f2f2f1); }
+  & .ui-button:disabled { border-color: #c9c7ba; background: #f5f4ea; }
+
+  /* ─── チェックボックスとラジオ: 紺の縁に、左上が暗く右下が白いグラデーション。 ─── */
+  & .ui-check-box, & .ui-radio-box { border: 1px solid #1c5180; background-color: #fff; background-image: linear-gradient(135deg, #dcdcd7, #fff); background-size: 100% 100%; }
+  & .ui-radio-box { border-radius: 50%; }
+  & .ui-check > input:checked + .ui-check-box { background-image: var(--check-mark), linear-gradient(135deg, #dcdcd7, #fff); }
+  & .ui-radio > input:checked + .ui-radio-box { background-image: var(--radio-dot), linear-gradient(135deg, #dcdcd7, #fff); }
+  & .ui-check:hover > input:not(:disabled) + .ui-check-box, & .ui-radio:hover > input:not(:disabled) + .ui-radio-box { box-shadow: inset -2px -2px #f8b636, inset 2px 2px #fedf9c; }
+  & .ui-check > input:active + .ui-check-box, & .ui-radio > input:active + .ui-radio-box { background-image: linear-gradient(135deg, #b0b0a7, #e3e1d2); }
+  & .ui-check > input:disabled + .ui-check-box, & .ui-radio > input:disabled + .ui-radio-box { border-color: #cac8bb; background-image: none; filter: grayscale(1) opacity(0.6); }
+  & .ui-check > input:disabled ~ span, & .ui-radio > input:disabled ~ span { color: var(--text-disabled); }
+
+  /* ─── 入力 ─── */
+  & .ui-input, & .ui-select { border: 1px solid #7f9db9; border-radius: 0; background-color: #fff; }
+  & .ui-input:disabled, & .ui-select:disabled { border-color: #c9c7ba; background-color: #f5f4ea; }
+  & .ui-select { background-image: var(--combo); background-position: right 1px center; background-size: 15px calc(100% - 4px); }
+  & .ui-select:hover:not(:disabled) { filter: brightness(1.02); }
+  & .ui-slider::-webkit-slider-runnable-track { border: 1px solid; border-color: #9d9c99 #fff #fff #9d9c99; border-radius: 2px; background: #ecebe4; }
+  & .ui-slider::-webkit-slider-thumb { background-image: var(--slider-thumb); }
+
+  /* ─── プログレスバー: 白い溝に緑の塊を 2px 空けて並べる。 ─── */
+  & .ui-progress { padding: 1px; border: 1px solid #686868; border-radius: 3px; background: #fff; }
+  & .ui-progress-fill { border-radius: 1px; background: repeating-linear-gradient(to right, transparent 0 6px, #fff 6px 8px), linear-gradient(#acedad, #7be47d 14%, #4cda50 28%, #2ed330 42%, #42d845 57%, #76e275 71%, #8fe791 85%, #fff); }
+
+  /* ─── タブ: 選んだタブとマウスの乗ったタブの上に橙の線。 ─── */
+  & .ui-tab { margin-right: -1px; border: 1px solid #91a7b4; border-bottom: 0; border-radius: 3px 3px 0 0; background: linear-gradient(#fff, #fafaf9 26%, #f0f0ea 95%, #ecebe5); }
+  & .ui-tab:hover, & .ui-tab[aria-selected='true'] { border-top-color: #e68b2c; box-shadow: inset 0 2px #ffc73c; }
+  & .ui-tab[aria-selected='true'] { border-color: #919b9c; border-top-color: #e68b2c; background: #fcfcfe; }
+  & .ui-tabpanel { border: 1px solid #919b9c; background: #fcfcfe; }
+
+  /* ─── グループボックス ─── */
+  & .ui-group { border: 1px solid #d0d0bf; border-radius: 4px; }
+  & .ui-group > legend { color: #0046d5; }
+
+  /* ─── 一覧と木 ─── */
+  & .ui-list, & .ui-tree { border: 1px solid #7f9db9; background: #fff; }
+  & .ui-list-item[aria-selected='true'], & .ui-tree-label.is-selected { background: var(--hilite); color: var(--hilite-text); }
+  & .ui-tree-toggle { border: 0; background-color: transparent; background-image: var(--tree-plus); }
+  & [aria-expanded='true'] > .ui-tree-row > .ui-tree-toggle { background-image: var(--tree-minus); }
+
+  /* ─── メニュー ─── */
+  & .ui-menu { padding: 2px; border: 1px solid #aca899; background: #fff; }
+  & .ui-menu-item:hover:not(:disabled), & .ui-menu-item.is-open { background: var(--hilite); color: var(--hilite-text); }
+  & .ui-menu-item:hover:not(:disabled) > .ui-menu-check { filter: invert(1); }
+  & .ui-menu-sep { height: 1px; background: #aca899; }
+  & .ui-menubar { background: var(--face); }
+  & .ui-menubar-item:hover, & .ui-menubar-item.is-open { background: var(--hilite); color: var(--hilite-text); }
+
+  /* ─── ツールバーとステータスバー ─── */
+  & .ui-toolbar { background: var(--face); }
+  & .ui-tool { border: 1px solid transparent; border-radius: 3px; background: transparent; }
+  & .ui-tool:hover:not(:disabled) { border-color: #cecec3; background: linear-gradient(#fff, #f3f3ef 60%, #e5e5de); }
+  & .ui-tool:active:not(:disabled), & .ui-tool.is-on { border-color: #9d9d92; background: #e3e3db; }
+  & .ui-tool-sep { border-left: 1px solid #c5c2b2; border-right: 1px solid #fff; }
+  & .ui-statusbar { border-top: 1px solid #fff; background: var(--face); }
+  & .ui-status-field + .ui-status-field { border-left: 1px solid #fff; box-shadow: -1px 0 #d0cebf; }
+
+  /* ─── ツールチップ ─── */
+  & .ui-tooltip { border: 1px solid #000; background: #ffffe1; color: #000; }
+
+  /* ─── スクロールバー: 薄い溝に、白い縁の水色のつまみと矢印。 ─── */
+  & ::-webkit-scrollbar-track:vertical { background: linear-gradient(to right, #eeede5, #f3f1ec 12%, #fefefb 88%, #eeede5); }
+  & ::-webkit-scrollbar-track:horizontal { background: linear-gradient(#eeede5, #f3f1ec 12%, #fefefb 88%, #eeede5); }
+  & ::-webkit-scrollbar-thumb { border: 1px solid #fff; border-radius: 3px; box-shadow: inset 0 0 0 1px #b1c6f6; background-repeat: no-repeat; background-position: center; background-size: 8px 8px; }
+  & ::-webkit-scrollbar-thumb:vertical { background-image: var(--sb-grip-v), linear-gradient(to right, #c9d8fc, #bed2fc 55%, #b0c8fb); background-size: 8px 8px, 100% 100%; }
+  & ::-webkit-scrollbar-thumb:horizontal { background-image: var(--sb-grip-h), linear-gradient(#c9d8fc, #bed2fc 55%, #b0c8fb); background-size: 8px 8px, 100% 100%; }
+  & ::-webkit-scrollbar-thumb:hover { filter: brightness(1.05); }
+
+  /* ─── タスクバー ─── */
+  & .ui-taskbar { gap: 4px; background: linear-gradient(#3168d5 0, #3888e9 1px, #4993e6 2px, #307be5 3px, #286add 4px, #245dd7 5px, #2257d5 7px, #2257d6 10px, #235bd9 13px, #245edc 16px, #2662df 22px, #2663e0 25px, #235bd9 27px, #1e50c4 28px, #1941a5 29px); color: #fff; }
+  & .ui-start {
+    gap: 5px;
+    padding: 0 20px 2px 9px;
+    border-radius: 0 13px 13px 0 / 0 16px 16px 0;
+    background:
+      linear-gradient(to right, rgba(255, 255, 255, 0.28), transparent 22%, transparent 82%, rgba(0, 0, 0, 0.22)),
+      linear-gradient(#358536 0, #459745 1px, #5ba65b 2px, #57a558 3px, #4d9d4c 4px, #419540 5px, #378e37 6px, #308833 7px, #308631 8px, #338d34 11px, #379337 14px, #389438 17px, #389438 22px, #348834 25px, #2e7a2e 27px, #2a6f2b 28px);
+    color: #fff;
+    font: italic 700 17px 'Trebuchet MS', 'Franklin Gothic Medium', 'Meiryo UI', sans-serif;
+    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.6);
+  }
+  & .ui-start:hover { filter: brightness(1.08); }
+  & .ui-start.is-open { filter: brightness(0.85); }
+  & .ui-start-logo { width: 20px; height: 20px; filter: drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.35)); }
+  & .ui-task { align-self: center; border: 1px solid; border-color: #306fd9 #1d50c2 #2652bc #3067dd; border-radius: 3px; box-shadow: inset 1px 1px #6da4f6; background: linear-gradient(#4892f7, #3d81f3 4px, #3980f4 7px, #3980f4 calc(100% - 3px), #316fe8); color: #fff; font-size: 11px; }
+  & .ui-task:hover { background: linear-gradient(#5aa2fc, #4e93f9 4px, #4a90f9 7px, #4a90f9 calc(100% - 3px), #3e7ef0); }
+  & .ui-task.is-active { border-color: #0c3cae #1e52b7 #2156b7 #0c3cae; box-shadow: inset 1px 1px #123d94; background: linear-gradient(#184aa6, #1951b9 2px, #1a50b8 4px, #1d53b8 calc(100% - 3px), #2156b7); }
+  & .ui-tray { border-left: 1px solid #0a2e52; box-shadow: inset 1px 0 #22c7f5; background: linear-gradient(#0c59b9 0, #16adf0 1px, #19b9f3 2px, #149eec 3px, #1290e8 5px, #0d8dea 15px, #0d96ee 21px, #0e9ff0 24px, #119dea 26px, #1584db 28px, #095bc9 29px); color: #fff; font-size: 11px; }
+  & .ui-startmenu { flex-direction: column; overflow: hidden; border: 1px solid #0831d9; border-radius: 7px 7px 0 0; background: #fff; }
+  & .ui-startmenu-head { display: flex; align-items: center; gap: 8px; height: 54px; padding: 0 10px; border-bottom: 2px solid #e5953c; background: linear-gradient(#1868ce, #0e60cb 15%, #0e60cb 85%, #0a51b3); color: #fff; font: 700 15px 'Trebuchet MS', 'Meiryo UI', sans-serif; text-shadow: 1px 1px #0f1089; }
+  & .ui-startmenu-foot { height: 36px; background: linear-gradient(#4282d6, #3b85e0 10%, #1d64d0 90%, #1855b4); }
+  & .ui-startmenu-item:hover { background: var(--hilite); color: var(--hilite-text); }
+}
