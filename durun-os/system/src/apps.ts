@@ -1,5 +1,6 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
 import type { AppManifest, AppModule, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import { settingsHost } from './settingsClient.ts';
 import type { Boot, LayoutAction, ShellApi } from './types.ts';
 
 declare global {
@@ -150,6 +151,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     storage: caps.has('storage') ? { save } : undefined,
     browserPane: caps.has('browserPane') ? paneHost(leafId, register) : undefined,
     sessions: caps.has('sessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
+    settings: caps.has('settings') ? settingsHost(register) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {
     leafId,

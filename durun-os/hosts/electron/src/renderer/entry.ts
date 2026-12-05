@@ -1,11 +1,12 @@
 // 画面の入口。どのアプリを載せるかは、ここだけが決める。
 import { browserApp } from '@durun-os/app-browser';
+import { controlPanelApp } from '@durun-os/app-control-panel';
 import { notesApp } from '@durun-os/app-notes';
 import { sessionChatApp } from '@durun-os/app-session-chat';
 import type { AppModule } from '@durun-os/sdk';
 import { startShell } from '@durun-os/shell';
 
-const APPS = [sessionChatApp, browserApp, notesApp] as unknown as AppModule[];
+const APPS = [sessionChatApp, browserApp, notesApp, controlPanelApp] as unknown as AppModule[];
 
 const root = document.getElementById('root');
 if (root) void startShell(APPS, root);
