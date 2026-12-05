@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
 import type { Rect } from '@durun-os/sdk';
 import { TOKEN_FILE_NAME } from '@durun-os/server/protocol';
-import { leavesOf, reduce } from '@durun-os/system/layout';
+import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, LayoutAction, LayoutDoc, LayoutNode, Metrics, ServerStatus } from '@durun-os/system/types';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
@@ -55,15 +55,37 @@ const syncPanes = (): void => {
   panes.keepOnly(ids);
 };
 
+const HISTORY_LIMIT = 100;
+const past: LayoutDoc[] = [];
+const future: LayoutDoc[] = [];
+const sendLayout = (): void => send('layout', { doc, history: { canUndo: past.length > 0, canRedo: future.length > 0 } });
+
+/** undo と redo。木を戻しても、葉の保存値は残しているので、閉じた葉は前の中身で開き直る。 */
+const travel = (from: LayoutDoc[], to: LayoutDoc[]): LayoutDoc | undefined => {
+  const target = from.pop();
+  if (!target) return undefined;
+  to.push(doc);
+  return restore(target, doc);
+};
+
 const apply = (action: LayoutAction): void => {
-  const next = reduce(doc, action, newId);
+  let next: LayoutDoc | undefined;
+  if (action.type === 'undo') next = travel(past, future);
+  else if (action.type === 'redo') next = travel(future, past);
+  else next = reduce(doc, action, newId);
   // 当てられなかったときも送り返す。画面はドラッグ中の仮の値を、木が届いたときに捨てる。
-  if (next === doc) return send('layout', doc);
+  if (!next || next === doc) return sendLayout();
+  if (UNDOABLE(action)) {
+    past.push(doc);
+    if (past.length > HISTORY_LIMIT) past.shift();
+    future.length = 0;
+  }
+  // 葉のアプリを替えたら、前のアプリの保存値は合わないので捨てる。
+  if (action.type === 'setApp') store.dropState(action.leaf);
   doc = next;
   store.saveDoc(doc);
-  if (action.type === 'close') store.prune(doc);
   syncPanes();
-  send('layout', doc);
+  sendLayout();
 };
 
 const panes = createPanes({

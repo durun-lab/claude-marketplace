@@ -436,10 +436,12 @@ flowchart TB
 type LayoutNode =
   | { id: string; kind: "leaf"; app: AppId; intent: Intent }
   | { id: string; kind: "container"; layout: string; props: unknown; children: string[] };
-// OS のウィンドウごとに根を持つ。読み込み時に、親が 1 つ、循環なし、宙に浮いた id なしを検証する。
+// 作業場（仮想デスクトップ）ごとに根を持ち、OS のウィンドウはどの作業場を出すかを持つ。
+// 読み込み時に、親が 1 つ、循環なし、宙に浮いた id なしを検証する。
 type LayoutDoc = {
-  version: 1;
-  windows: { rootId: string; bounds: Rect; display?: string }[];
+  version: 2;
+  windows: { bounds: Rect; workspace: string; display?: string }[];
+  workspaces: { id: string; name: string; rootId: string }[];
   nodes: Record<string, LayoutNode>;
 };
 
@@ -469,6 +471,27 @@ type ContainerKind<P> = {
 - 並べ方そのものも、アプリと同じく後から足したり拡張したりできるようにする。口（`ContainerKind` の interface）は初めから決めておく。最初は free・split・tabs・grid を内蔵で作り、マニフェストで登録してビルドし直す仕組みは、5 つ目の並べ方が欲しくなったときに作る。
 - ブラウザペインは DOM の上に描かれるので、`free` の枝でウィンドウが重なると隠れる。覆われている間だけスクリーンショットに替える（VS Code の方式）。覆われているかは、ペインの置き場所の 9 点を `elementFromPoint` で当てて決めるので、並べ方の種類やメニュー、ダイアログによらず同じ判定で済む。替えている間のビューは隠さず窓の外へ出す。隠すと描画と入力の処理が止まり、貸したペインをエージェントが操作できない（2 つ目のモックで確かめた）。
 - 埋め込むエディタの既定は CodeMirror 6 にする。
+
+### 組み替えの手触り（3 つ目のモック、人間が触って決める）
+
+| 先行事例 | 採ったもの | 置き場所 |
+|---|---|---|
+| Windows・macOS・GNOME の仮想デスクトップ | 作業場ごとに木の根を 1 つ持つ。替えても、ほかの作業場の葉は生かしたまま。Ctrl+Alt+←→ と Ctrl+Alt+数字で替える（Win キーは OS が取る） | `LayoutDoc.workspaces`、タスクバーの作業場のボタン |
+| VS Code、Dockview、FlexLayout | 見出しやタブを掴んで、葉の 4 辺と真ん中へ落とす。落とす先の大きさを影で先に見せる。タブの列へ落とすとタブに入る | `shell/src/drag.ts` |
+| i3 / sway | 子を保ったまま並べ方を替える（左右・上下・タブ・グリッド・自由配置）。子が 1 つになった split・tabs・grid は畳む | `relayout` アクション、`system/src/tree.ts` の `tidy` |
+| Windows のスナップ | 自由配置の枠を左右の端へ寄せると半分、上の端で最大化 | `snapOf` |
+| XP | 枠の最小化・最大化（見出しのダブルクリック）、タスクバーのボタンで手前に出す・最小化、デスクトップの右クリックの「重ねて表示」「左右に並べて表示」 | `Frame.tsx`、`Taskbar.tsx` |
+| Blender | 枠と中身の種類を分ける。葉の見出しのアイコンからアプリを替える。中身の無い葉（空き）はアプリの選び手を出す | `EMPTY_APP`、`Leaf.tsx` |
+| Dockview、`moveBefore()` | 葉の DOM とアプリは置き場で持ち続け、描く場所が変わったら要素を移す。iframe も読み直さない | `system/src/apps.ts` の `showLeaf` |
+| FlexLayout、Wave Terminal | 木の変更は全部アクションに通すので、undo・redo はメインで木を積むだけで済む | `hosts/electron/src/main/main.ts` の `apply` |
+
+新しく設計したもの:
+
+- 並べ方ごとの子の置き方（比率、矩形、選んだタブ、列の数）の出し入れを `system/src/containers.ts` に閉じ込め、木の組み替え（外す・置く・包む・畳む）は並べ方の種類を知らずに書いた。5 つ目の並べ方は、ここに 1 つ足せば組み替えがそのまま効く。
+- 並べ方を替えたとき、前の並べ方の props を `memo` に残す。自由配置からタブにして戻すと、矩形が戻る。
+- undo で前の木に戻すとき、残っている葉の Intent（ペインの URL）と、今見ている作業場は今のものを使う。ペインが前の URL へ戻らないようにするため。見るだけの操作（手前に出す、タブを選ぶ、作業場を替える）は undo に積まない。
+- 閉じた葉の保存値は起動のときまで捨てない。undo で戻した葉が前の中身で開く。
+- 「配置を固定」（タスクバーの鍵）で、葉の見出しと縁を隠し、ドラッグで動かさない。
 
 ## アプリ単位のビルドと差し替え
 
@@ -642,6 +665,8 @@ durun-os <範囲> <操作>           操作を呼ぶ。引数は args に渡す
 - 隠れた窓でも操作できるよう、Chromium の `CalculateNativeWinOcclusion` を切った。その分、裏でも描画し続ける。
 - ペインの上でドラッグを離したときの直しは、本物のマウスでは確かめていない。
 
-その次のモック: レイアウトの木の組み替え、xterm.js と CodeMirror 6 の葉、アプリの差し替え、葉を休ませたときのメモリ。
+3 つ目のモック（できている。人間が触るのを待っている）: シェル層、作業場（仮想デスクトップ）、レイアウトの木の組み替え。中身は「作業場の構成」の「組み替えの手触り」の節。木の版を 2 に上げ、版 1 の保存は起動のときに上げる。
+
+その次のモック: xterm.js と CodeMirror 6 の葉、アプリの差し替え、葉を休ませたときのメモリ。
 
 目標の値: 起動してから操作できるまで 1 秒以内、葉の切り替え 100ms 以内、アプリ 1 本を開くごとのメモリの増分を記録する。

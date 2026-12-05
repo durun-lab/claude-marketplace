@@ -249,9 +249,12 @@ export const createPanes = (opts: Options) => {
     freeze: async (paneId: string): Promise<string> => {
       const p = panes.get(paneId);
       if (!p) return '';
-      const url = p.view.getVisible() ? (await p.view.webContents.capturePage()).toDataURL() : '';
-      // 隠すと描画と入力の処理が止まり、貸したペインをエージェントが操作できない。見えたまま窓の外へ出す。
       const b = p.view.getBounds();
+      // 窓の外にあるペインや大きさの無いペインを撮ると空の画像になる。そのときは前の画像を使ってもらう。
+      const onScreen = p.view.getVisible() && b.x > OFFSCREEN && b.width > 1 && b.height > 1;
+      const image = onScreen ? await p.view.webContents.capturePage() : undefined;
+      const url = image && !image.isEmpty() ? image.toDataURL() : '';
+      // 隠すと描画と入力の処理が止まり、貸したペインをエージェントが操作できない。見えたまま窓の外へ出す。
       p.view.setBounds({ ...b, x: OFFSCREEN, y: OFFSCREEN });
       return url;
     },

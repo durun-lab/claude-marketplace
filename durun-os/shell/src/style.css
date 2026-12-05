@@ -3,44 +3,130 @@ html, body, #root { height: 100%; margin: 0; }
 body { background: #3a6ea5; color: #000; font: 12px Tahoma, "MS UI Gothic", "Meiryo UI", sans-serif; overflow: hidden; }
 button, input, select { font: inherit; }
 
-
 .desktop { display: grid; grid-template-rows: minmax(0, 1fr) 30px; height: 100%; }
-.area { position: relative; min-height: 0; }
-.free { position: absolute; inset: 0; }
+.area { position: relative; min-height: 0; display: flex; }
+.area > * { flex: 1; }
+
+/* 置き場。木に出ていない葉（休んでいるタブ、ほかの作業場）を生かしたまま持つ。 */
+.leaf-parking { position: fixed; left: -30000px; top: 0; width: 800px; height: 600px; overflow: hidden; pointer-events: none; }
+
+/* ─── 自由配置と枠 ─── */
+.free { position: relative; width: 100%; height: 100%; overflow: hidden; }
+.area > .free { background: #3a6ea5; }
+.frame-body .free, .cell .free, .tab-body .free { background: #5a86b8; border: 1px solid #7f9db9; }
+.free-hint { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); color: #dfe8f5; font-size: 13px; pointer-events: none; text-align: center; }
 
 .frame { position: absolute; display: grid; grid-template-rows: 28px minmax(0, 1fr); border: 3px solid #7a96df; border-top: 0; border-radius: 7px 7px 0 0; background: #ece9d8; }
 .frame.top { border-color: #0831d9; }
-.title { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; border-radius: 6px 6px 0 0; background: linear-gradient(#a8bcf0, #7a96df); color: #fff; font: 700 13px "Trebuchet MS", sans-serif; user-select: none; cursor: default; }
+.frame.max { inset: 0; border-radius: 0; }
+.frame.moving { opacity: 0.72; }
+.title { display: flex; align-items: center; gap: 4px; padding: 0 3px 0 6px; border-radius: 6px 6px 0 0; background: linear-gradient(#a8bcf0, #7a96df); color: #fff; font: 700 13px "Trebuchet MS", sans-serif; user-select: none; cursor: default; touch-action: none; }
+.frame.max .title { border-radius: 0; }
 .frame.top .title { background: linear-gradient(#0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #003dd7); }
-.title > span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tbtn { width: 21px; height: 21px; padding: 0; border: 1px solid #fff; border-radius: 3px; background: linear-gradient(#ec9077, #e05a32 45%, #c3401c); color: #fff; font: 700 11px sans-serif; }
-.frame-body { position: relative; min-height: 0; padding: 3px; }
-.grip { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; cursor: nwse-resize; }
+.title-icon { font-size: 12px; }
+.title-text { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tbtn { width: 21px; height: 21px; padding: 0; border: 1px solid #fff; border-radius: 3px; background: linear-gradient(#3c8cf7, #1f5fd8); color: #fff; font: 700 11px sans-serif; line-height: 1; }
+.tbtn:hover { filter: brightness(1.15); }
+.tbtn.close { background: linear-gradient(#ec9077, #e05a32 45%, #c3401c); }
+.frame-body { position: relative; min-height: 0; padding: 3px; display: flex; }
+.frame-body > * { flex: 1; min-width: 0; }
+.edge { position: absolute; z-index: 2; touch-action: none; }
+.edge-n { top: -3px; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.edge-s { bottom: -3px; left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.edge-e { right: -3px; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.edge-w { left: -3px; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.edge-ne { right: -3px; top: -3px; width: 10px; height: 10px; cursor: nesw-resize; }
+.edge-nw { left: -3px; top: -3px; width: 10px; height: 10px; cursor: nwse-resize; }
+.edge-se { right: -3px; bottom: -3px; width: 14px; height: 14px; cursor: nwse-resize; }
+.edge-sw { left: -3px; bottom: -3px; width: 10px; height: 10px; cursor: nesw-resize; }
 
-.split { display: flex; height: 100%; min-width: 0; min-height: 0; }
+/* ─── 分割とグリッド ─── */
+.split { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .split.column { flex-direction: column; }
 .cell { position: relative; min-width: 0; min-height: 0; display: flex; }
-.cell > * { flex: 1; }
+.cell > * { flex: 1; min-width: 0; }
 .divider { flex: 0 0 6px; background: #ece9d8; cursor: col-resize; touch-action: none; }
 .split.column > .divider { cursor: row-resize; }
 .divider:hover { background: #aac2ec; }
+.grid { display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; width: 100%; height: 100%; padding: 0; background: #ece9d8; }
+.empty-box { display: grid; place-items: center; width: 100%; height: 100%; border: 1px dashed #7f9db9; background: #f4f3ee; color: #666; }
 
+/* ─── タブ（XP のプロパティシート） ─── */
+.tabs { display: grid; grid-template-rows: 24px minmax(0, 1fr); width: 100%; height: 100%; min-width: 0; background: #ece9d8; }
+.tabstrip { display: flex; align-items: flex-end; gap: 1px; padding: 0 2px; overflow: hidden; border-bottom: 1px solid #919b9c; }
+.tab { display: flex; align-items: center; gap: 4px; max-width: 200px; height: 21px; padding: 0 4px 0 8px; border: 1px solid #919b9c; border-bottom: 0; border-radius: 3px 3px 0 0; background: linear-gradient(#fff, #ecebe6); white-space: nowrap; cursor: default; user-select: none; touch-action: none; }
+.tab.on { height: 24px; margin-bottom: -1px; border-top: 2px solid #ffc83c; background: #fcfcfe; }
+.tab:hover:not(.on) { border-top: 2px solid #ffc83c; }
+.tab-label { overflow: hidden; text-overflow: ellipsis; }
+.tab-close, .tab-add { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 2px; background: transparent; color: #555; line-height: 1; }
+.tab-close:hover, .tab-add:hover { background: #e05a32; color: #fff; }
+.tab-add { align-self: center; margin-left: 2px; font-weight: 700; }
+.tab-add:hover { background: #316ac5; }
+.tab-body { position: relative; display: flex; min-height: 0; padding: 3px; border: 1px solid #919b9c; border-top: 0; background: #fcfcfe; }
+.tab-body > * { flex: 1; min-width: 0; }
+
+/* ─── 葉 ─── */
+.leaf-box { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.leaf-slot { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
+.leaf-slot > .leaf { flex: 1; }
 .leaf { position: relative; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid #7f9db9; background: #fff; }
+.leaf-caption { display: flex; align-items: center; gap: 2px; height: 20px; padding: 0 2px 0 2px; background: linear-gradient(#f7f6f1, #e3e1d6); border: 1px solid #b5b2a4; border-bottom: 0; user-select: none; cursor: grab; touch-action: none; }
+.cap-app { height: 16px; padding: 0 6px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: 11px; white-space: nowrap; }
+.cap-app:hover, .cap-btn:hover { border-color: #316ac5; background: #c1d2ee; }
+.cap-fill { flex: 1; }
+.cap-btn { width: 18px; height: 16px; padding: 0; border: 1px solid transparent; border-radius: 2px; background: transparent; line-height: 1; }
+body[data-locked="1"] .leaf-caption, body[data-locked="1"] .edge, body[data-locked="1"] .tab-close, body[data-locked="1"] .tab-add { display: none; }
+body[data-locked="1"] .divider { pointer-events: none; }
 
+.empty-leaf { align-items: center; justify-content: center; gap: 12px; background: #f4f3ee; }
+.empty-title { font-weight: 700; color: #333; }
+.empty-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 360px; }
+.empty-app { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; padding: 8px 4px; border: 1px solid transparent; border-radius: 3px; background: transparent; }
+.empty-app:hover { border-color: #316ac5; background: #c1d2ee; }
+.empty-icon { font-size: 24px; }
+.empty-note { color: #777; font-size: 11px; }
 
 .pane-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; filter: saturate(0.6); }
 
-.menu { position: absolute; z-index: 1000; border: 1px solid #0831d9; border-radius: 4px; background: #fff; }
+/* ─── ドラッグの印 ─── */
+.dock-preview { position: fixed; z-index: 3000; border: 2px solid #316ac5; border-radius: 3px; background: rgba(49, 106, 197, 0.25); pointer-events: none; transition: left 60ms, top 60ms, width 60ms, height 60ms; }
+.dock-preview[data-kind="ws"] { background: rgba(255, 200, 60, 0.45); border-color: #ffc83c; }
+.dock-preview[data-kind="float"] { border-style: dashed; transition: none; }
+.drag-ghost { position: fixed; z-index: 3001; padding: 2px 8px; border: 1px solid #0831d9; border-radius: 3px; background: #ffffe1; white-space: nowrap; pointer-events: none; }
+body[data-dragging="1"] * { user-select: none; }
 
-.taskbar { display: flex; align-items: stretch; background: linear-gradient(#3168d5, #245edb 10%, #1941a5); }
+/* ─── メニュー ─── */
+.menu { position: absolute; z-index: 1000; border: 1px solid #0831d9; border-radius: 4px; background: #fff; }
+.ctx-menu { position: fixed; z-index: 2000; min-width: 180px; padding: 2px; border: 1px solid #aca899; border-radius: 0; }
+.menu-item { display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 8px 0 2px; border: 0; background: transparent; text-align: left; white-space: nowrap; }
+.menu-item:hover:not(:disabled), .menu-item.open { background: #316ac5; color: #fff; }
+.menu-item:disabled { color: #aca899; }
+.menu-check { width: 18px; text-align: center; }
+.menu-label { flex: 1; }
+.menu-arrow { font-size: 8px; }
+.menu-sep { height: 1px; margin: 3px 2px; background: #aca899; }
+
+/* ─── タスクバー ─── */
+.taskbar { position: relative; z-index: 1500; display: flex; align-items: stretch; gap: 4px; background: linear-gradient(#3168d5, #245edb 10%, #1941a5); }
 .start { padding: 0 18px 0 12px; border: 0; border-radius: 0 10px 10px 0; background: linear-gradient(#3c9a3c, #2f8f2f 50%, #237a23); color: #fff; font: italic 700 15px "Trebuchet MS", sans-serif; cursor: pointer; }
 .start.on { background: #1e6a1e; }
-.tasks { flex: 1; }
-.tray { display: flex; align-items: center; gap: 12px; padding: 0 10px; border-left: 1px solid #0f3fa8; background: linear-gradient(#0c59b9, #139ee9 10%, #18b9fe 50%, #139ee9); color: #fff; font-size: 11px; }
+.pager { display: flex; align-items: center; gap: 2px; padding: 0 6px; border-right: 1px solid #0f3fa8; }
+.ws, .ws-edit { height: 22px; min-width: 22px; padding: 0 8px; border: 1px solid #1a3d9c; border-radius: 3px; background: linear-gradient(#5c8ff0, #3c6fdc); color: #fff; font-size: 11px; white-space: nowrap; }
+.ws.on { background: linear-gradient(#1e4ab0, #2a5bcc); border-color: #0b2a78; font-weight: 700; }
+.ws:hover:not(.on) { filter: brightness(1.12); }
+.ws-edit { width: 110px; background: #fff; color: #000; }
+.tasks { flex: 1; display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; }
+.task { flex: 0 1 160px; min-width: 60px; height: 24px; padding: 0 8px; overflow: hidden; border: 1px solid #1a3d9c; border-radius: 3px; background: linear-gradient(#5c8ff0, #3c6fdc); color: #fff; font-size: 11px; text-align: left; white-space: nowrap; text-overflow: ellipsis; }
+.task.on { background: linear-gradient(#1e4ab0, #2a5bcc); border-color: #0b2a78; }
+.task.min { opacity: 0.75; font-style: italic; }
+.tray { display: flex; align-items: center; gap: 10px; padding: 0 10px; border-left: 1px solid #0f3fa8; background: linear-gradient(#0c59b9, #139ee9 10%, #18b9fe 50%, #139ee9); color: #fff; font-size: 11px; white-space: nowrap; }
+.tray-btn { width: 22px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: #fff; font-size: 13px; line-height: 1; }
+.tray-btn:hover:not(:disabled) { border-color: #fff; }
+.tray-btn:disabled { opacity: 0.45; }
+.tray-btn.on { background: rgba(0, 0, 0, 0.2); }
 .server.connected::before { content: "● "; color: #9f9; }
 .server.unsupported::before, .server.no-token::before, .server.offline::before { content: "● "; color: #fc6; }
-.start-menu { left: 0; bottom: 30px; width: 260px; overflow: hidden; border-radius: 6px 6px 0 0; }
+.start-menu { position: fixed; left: 0; bottom: 30px; z-index: 1600; width: 260px; overflow: hidden; border-radius: 6px 6px 0 0; }
 .start-head { padding: 10px; background: linear-gradient(#1868ce, #0e60cb); color: #fff; font: 700 15px "Trebuchet MS", sans-serif; }
 .start-item { display: flex; gap: 8px; align-items: center; width: 100%; padding: 8px 12px; border: 0; background: #fff; text-align: left; cursor: pointer; }
 .start-item:hover { background: #316ac5; color: #fff; }
-

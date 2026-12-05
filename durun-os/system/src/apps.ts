@@ -46,13 +46,16 @@ const showImage = (slot: PaneSlot, url: string): void => {
 
 const refreshPane = async (id: string, slot: PaneSlot): Promise<void> => {
   const live = document.body.dataset.dragging !== '1' && uncovered(slot.el);
+  const was = slot.live;
+  // 待つ前に決める。待つ間に次の判定が来て、窓の外へ出した後のペインをもう一度撮らないように。
+  slot.live = live;
   if (live) {
     slot.img?.remove();
     window.shell.pane.place(id, rectOf(slot.el));
-  } else if (slot.live) {
-    showImage(slot, await window.shell.pane.freeze(id));
+  } else if (was) {
+    const url = await window.shell.pane.freeze(id);
+    if (!slot.live) showImage(slot, url);
   }
-  slot.live = live;
 };
 
 let scheduled = false;
@@ -144,4 +147,71 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
       for (const d of disposers.splice(0)) d();
     },
   };
+};
+
+// ─── 葉の置き場 ─────────────────────────────────────────────────────────
+// 木を組み替えても、葉の DOM とアプリを作り直さない（Dockview の考え）。葉は一度 mount したらここで持ち続け、
+// 描く場所が変わったら要素を移す。moveBefore() は iframe や入力中の状態を保ったまま移せる。
+
+type Pooled = { el: HTMLElement; app: string; handle: LeafHandle };
+const pool = new Map<string, Pooled>();
+let parking: HTMLElement | undefined;
+
+const parkingLot = (): HTMLElement => {
+  if (parking?.isConnected) return parking;
+  parking = Object.assign(document.createElement('div'), { className: 'leaf-parking' });
+  parking.setAttribute('aria-hidden', 'true');
+  document.body.append(parking);
+  return parking;
+};
+
+type MoveBefore = { moveBefore?: (node: Node, child: Node | null) => void };
+
+const moveInto = (parent: HTMLElement, el: HTMLElement): void => {
+  if (el.parentElement === parent) return;
+  const mb = (parent as HTMLElement & MoveBefore).moveBefore;
+  if (mb && el.isConnected && parent.isConnected) {
+    try {
+      mb.call(parent, el, null);
+      return;
+    } catch {
+      // 移せないとき（文書をまたぐなど）は付け替える。
+    }
+  }
+  parent.append(el);
+};
+
+/** 葉の要素を slot に出す。初めてなら mount する。アプリが替わっていたら作り直す。 */
+export const showLeaf = (slot: HTMLElement, leafId: string, appId: string, intent: Intent, boot: Boot, dispatch: (a: LayoutAction) => void): void => {
+  let p = pool.get(leafId);
+  if (p && p.app !== appId) {
+    p.handle.dispose();
+    p.el.remove();
+    pool.delete(leafId);
+    p = undefined;
+  }
+  if (!p) {
+    const el = Object.assign(document.createElement('div'), { className: 'leaf' });
+    parkingLot().append(el);
+    p = { el, app: appId, handle: mountLeaf(el, leafId, appId, intent, boot, dispatch) };
+    pool.set(leafId, p);
+  }
+  moveInto(slot, p.el);
+};
+
+/** slot に出ていた葉を置き場へ戻す。すでに別の場所へ移っていたら触らない。 */
+export const hideLeaf = (slot: HTMLElement, leafId: string): void => {
+  const p = pool.get(leafId);
+  if (p && p.el.parentElement === slot) moveInto(parkingLot(), p.el);
+};
+
+/** 木から消えた葉を閉じる。 */
+export const pruneLeaves = (alive: Iterable<string>): void => {
+  const keep = new Set(alive);
+  for (const [id, p] of pool) {
+    if (keep.has(id)) continue;
+    p.handle.dispose();
+    p.el.remove();
+    pool.delete(id);
+  }
 };

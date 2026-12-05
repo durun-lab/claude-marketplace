@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ShellApi } from '@durun-os/system/types';
+import type { History, LayoutDoc, ShellApi } from '@durun-os/system/types';
 
 const on = <T>(channel: string, fn: (v: T) => void): void => {
   ipcRenderer.on(channel, (_e, v: T) => fn(v));
@@ -8,7 +8,7 @@ const on = <T>(channel: string, fn: (v: T) => void): void => {
 const api: ShellApi = {
   boot: () => ipcRenderer.invoke('boot'),
   dispatch: (a) => ipcRenderer.send('dispatch', a),
-  onLayout: (fn) => on('layout', fn),
+  onLayout: (fn) => on<{ doc: LayoutDoc; history: History }>('layout', (v) => fn(v.doc, v.history)),
   saveState: (leafId, version, value) => ipcRenderer.send('state', leafId, version, value),
   sessions: () => ipcRenderer.invoke('sessions'),
   ready: () => ipcRenderer.send('ready'),

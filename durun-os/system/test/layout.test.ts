@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultDoc, reduce, validate } from '../src/layout.ts';
-import type { FreeProps, LayoutDoc, SplitProps } from '../src/types.ts';
+import { defaultDoc, migrate, reduce, restore, validate } from '../src/layout.ts';
+import { parentOf } from '../src/tree.ts';
+import type { ContainerNode, FreeProps, LayoutAction, LayoutDoc, SplitProps, TabsProps } from '../src/types.ts';
 
 let n = 0;
 const newId = (): string => `x${++n}`;
+const run = (doc: LayoutDoc, ...actions: LayoutAction[]): LayoutDoc => {
+  let d = doc;
+  for (const a of actions) {
+    d = reduce(d, a, newId);
+    assert.equal(validate(d), undefined, `${a.type} の後の木が崩れた`);
+  }
+  return d;
+};
+const box = (d: LayoutDoc, id: string): ContainerNode => d.nodes[id] as ContainerNode;
 
 test('初めの配置は検証を通る', () => {
   assert.equal(validate(defaultDoc()), undefined);
@@ -12,33 +22,103 @@ test('初めの配置は検証を通る', () => {
 
 test('崩れた木を見つける', () => {
   const d = defaultDoc();
-  const dangling: LayoutDoc = { ...d, nodes: { ...d.nodes, work: { ...d.nodes.work, children: ['chat', 'nope'] } as LayoutDoc['nodes'][string] } };
+  const dangling = structuredClone(d);
+  box(dangling, 'work').children = ['chat', 'nope'];
   assert.match(String(validate(dangling)), /nope/);
   const twoParents = structuredClone(d);
-  (twoParents.nodes.desk as { children: string[] }).children.push('chat');
-  ((twoParents.nodes.desk as { props: FreeProps }).props.rects).chat = { x: 0, y: 0, width: 200, height: 200 };
+  box(twoParents, 'desk').children.push('chat');
+  (box(twoParents, 'desk').props as FreeProps).rects.chat = { x: 0, y: 0, width: 200, height: 200 };
   assert.match(String(validate(twoParents)), /親が 2 つ/);
-  assert.equal(validate({ version: 2 }), '形が違う');
+  assert.equal(validate({ version: 3 }), '形が違う');
+});
+
+test('版 1 の木を作業場 1 つの版 2 に上げる', () => {
+  const v1 = { version: 1, windows: [{ rootId: 'desk', bounds: { x: 0, y: 0, width: 800, height: 600 } }], nodes: { desk: { id: 'desk', kind: 'container', layout: 'free', props: { rects: {}, order: [] }, children: [] } } };
+  const up = migrate(v1) as LayoutDoc;
+  assert.equal(validate(up), undefined);
+  assert.equal(up.workspaces[0]?.rootId, 'desk');
 });
 
 test('開いて閉じると、葉と矩形と重なり順が揃って増減する', () => {
-  const opened = reduce(defaultDoc(), { type: 'open', parent: 'desk', app: 'notes', intent: { action: 'view', type: 'notes' }, rect: { x: 10, y: 10, width: 300, height: 300 } }, newId);
-  const id = (opened.nodes.desk as { children: string[] }).children.at(-1) ?? '';
-  assert.equal(validate(opened), undefined);
-  assert.equal((opened.nodes.desk as { props: FreeProps }).props.order.at(-1), id);
-  const closed = reduce(opened, { type: 'close', parent: 'desk', child: 'work' }, newId);
-  assert.equal(validate(closed), undefined);
+  const opened = run(defaultDoc(), { type: 'open', app: 'notes', intent: { action: 'view', type: 'notes' }, to: { kind: 'float', parent: 'desk', rect: { x: 10, y: 10, width: 300, height: 300 } } });
+  const id = box(opened, 'desk').children.at(-1) ?? '';
+  assert.equal((box(opened, 'desk').props as FreeProps).order.at(-1), id);
+  const closed = run(opened, { type: 'close', node: 'work' });
   assert.equal(closed.nodes.pane1, undefined, '閉じた枠の中の葉も消える');
 });
 
-test('手前に出すと重なり順の末尾に移る', () => {
-  const d = reduce(defaultDoc(), { type: 'raise', parent: 'desk', child: 'work' }, newId);
-  assert.deepEqual((d.nodes.desk as { props: FreeProps }).props.order, ['notes', 'work']);
+test('葉を閉じて子が 1 つになった split は畳まれ、枠の矩形は残った子へ移る', () => {
+  const d = run(defaultDoc(), { type: 'close', node: 'chat' });
+  assert.equal(d.nodes.work, undefined);
+  assert.ok((box(d, 'desk').props as FreeProps).rects.pane1);
+  assert.equal(parentOf(d, 'pane1')?.id, 'desk');
+});
+
+test('葉の右へ置くと、同じ向きの split なら隣に入り、比率を半分ずつ分ける', () => {
+  const d = run(defaultDoc(), { type: 'relocate', node: 'notes', to: { kind: 'dock', target: 'pane1', zone: 'right' } });
+  assert.deepEqual(box(d, 'work').children, ['chat', 'pane1', 'notes']);
+  const r = (box(d, 'work').props as SplitProps).ratios;
+  assert.ok(Math.abs((r[1] ?? 0) - 0.29) < 1e-9 && Math.abs((r[2] ?? 0) - 0.29) < 1e-9);
+});
+
+test('違う向きで置くと包む。真ん中に置くとタブになる', () => {
+  const below = run(defaultDoc(), { type: 'relocate', node: 'notes', to: { kind: 'dock', target: 'pane1', zone: 'bottom' } });
+  const col = parentOf(below, 'notes') as ContainerNode;
+  assert.equal((col.props as SplitProps).dir, 'column');
+  assert.deepEqual(col.children, ['pane1', 'notes']);
+  const tabbed = run(defaultDoc(), { type: 'relocate', node: 'notes', to: { kind: 'dock', target: 'chat', zone: 'center' } });
+  const tabs = parentOf(tabbed, 'notes') as ContainerNode;
+  assert.equal(tabs.layout, 'tabs');
+  assert.equal((tabs.props as TabsProps).active, 'notes');
+});
+
+test('子を自分の中へは置けない。親の split へ置き直すと、畳まれた先の子に置く', () => {
+  const d = defaultDoc();
+  assert.equal(reduce(d, { type: 'relocate', node: 'work', to: { kind: 'dock', target: 'chat', zone: 'left' } }, newId), d);
+  const moved = run(d, { type: 'relocate', node: 'chat', to: { kind: 'dock', target: 'work', zone: 'bottom' } });
+  assert.equal((parentOf(moved, 'chat')?.props as SplitProps).dir, 'column');
+});
+
+test('並べ方を替えて戻すと、前の比率が戻る', () => {
+  const d = run(defaultDoc(), { type: 'relayout', node: 'work', layout: 'tabs' }, { type: 'relayout', node: 'work', layout: 'split', dir: 'row' });
+  assert.deepEqual((box(d, 'work').props as SplitProps).ratios, [0.42, 0.58]);
+  const free = run(defaultDoc(), { type: 'relayout', node: 'work', layout: 'free' });
+  assert.ok((box(free, 'work').props as FreeProps).rects.chat);
+});
+
+test('枠を浮かせて別の作業場へ送り、作業場を複製・削除する', () => {
+  const floated = run(defaultDoc(), { type: 'relocate', node: 'chat', to: { kind: 'float', parent: 'desk', rect: { x: 0, y: 0, width: 300, height: 300 } } });
+  assert.equal(parentOf(floated, 'chat')?.id, 'desk');
+  const sent = run(floated, { type: 'ws/send', node: 'chat', id: 'ws2' });
+  assert.equal(parentOf(sent, 'chat')?.id, 'tile');
+  const dup = run(sent, { type: 'ws/duplicate', id: 'ws2' });
+  assert.equal(dup.workspaces.length, 3);
+  assert.equal(dup.windows[0]?.workspace, dup.workspaces[2]?.id);
+  const removed = run(dup, { type: 'ws/remove', id: 'ws2' });
+  assert.equal(removed.nodes.tile, undefined);
+  assert.equal(removed.workspaces.length, 2);
+});
+
+test('最後の作業場は消せない。作業場を足すと、その作業場に替わる', () => {
+  const one = run(defaultDoc(), { type: 'ws/remove', id: 'ws2' });
+  assert.equal(reduce(one, { type: 'ws/remove', id: 'ws1' }, newId), one);
+  const added = run(one, { type: 'ws/add', name: '新しい', preset: 'grid' });
+  const ws = added.workspaces.at(-1);
+  assert.equal(added.windows[0]?.workspace, ws?.id);
+  assert.equal(box(added, ws?.rootId ?? '').children.length, 4);
+});
+
+test('undo で戻すとき、ペインの URL は今のものを使う', () => {
+  const before = defaultDoc();
+  const after = run(before, { type: 'close', node: 'notes' }, { type: 'intent', leaf: 'pane1', intent: { action: 'view', type: 'url', target: 'https://b.example/' } });
+  const back = restore(before, after);
+  assert.ok(back.nodes.notes);
+  assert.equal((back.nodes.pane1 as { intent: { target?: string } }).intent.target, 'https://b.example/');
 });
 
 test('比率は足して 1 にそろえ、小さすぎる比率は断る', () => {
-  const d = reduce(defaultDoc(), { type: 'ratios', parent: 'work', ratios: [1, 3] }, newId);
-  assert.deepEqual((d.nodes.work as { props: SplitProps }).props.ratios, [0.25, 0.75]);
+  const d = run(defaultDoc(), { type: 'ratios', parent: 'work', ratios: [1, 3] });
+  assert.deepEqual((box(d, 'work').props as SplitProps).ratios, [0.25, 0.75]);
   const same = defaultDoc();
   assert.equal(reduce(same, { type: 'ratios', parent: 'work', ratios: [0.01, 0.99] }, newId), same);
 });
