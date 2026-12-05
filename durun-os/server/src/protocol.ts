@@ -22,6 +22,7 @@ export type LiveSession = { id: string; name: string; status: string };
 export const BUS_PATHS = {
   stream: '/api/host/bus',
   apps: '/api/host/bus/apps',
+  awake: '/api/host/bus/awake',
   emit: '/api/host/bus/emit',
   resource: '/api/host/resources/',
 } as const;

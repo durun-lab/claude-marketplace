@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useState } from 'preact/hooks';
-import { type AppModule, Button, defineApp, type SettingsHost, TextInput } from '@durun-os/sdk';
+import { AppBoundary, type AppModule, Button, defineApp, type SettingsHost, TextInput } from '@durun-os/sdk';
 
 const manifest = defineApp({
   id: 'notes',
@@ -77,7 +77,12 @@ export const notesApp: AppModule<typeof manifest, NotesState> = {
       items = s.items;
     };
     const model = createModel(initial, save);
-    render(<View model={model} settings={ctx.host.settings} />, el);
+    render(
+      <AppBoundary onError={ctx.fail}>
+        <View model={model} settings={ctx.host.settings} />
+      </AppBoundary>,
+      el,
+    );
     return { suspend: () => model.get(), dispose: () => render(null, el) };
   },
 };

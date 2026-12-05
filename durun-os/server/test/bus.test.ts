@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createBus, OS_SOURCE } from '../src/bus.ts';
-import { emitFromBody, parseDeclarations, parseSince } from '../src/busHttp.ts';
+import { emitFromBody, parseDeclarations, parseSince, setAwake } from '../src/busHttp.ts';
 import type { BusMessage } from '../src/protocol.ts';
 import { diffSessions } from '../src/sessions.ts';
 
@@ -42,6 +42,14 @@ test('休んでいるアプリには配らない', () => {
   const bus = setup();
   bus.setDeliverable((id) => id !== 'pr');
   assert.deepEqual(bus.emit('chat', 'session.changed'), { ok: true, to: [] });
+});
+
+test('画面が知らせた起きているアプリにだけ配る', () => {
+  const bus = setup();
+  setAwake(bus, { apps: ['chat'] });
+  assert.deepEqual(bus.emit('chat', 'session.changed'), { ok: true, to: [] });
+  setAwake(bus, { apps: ['chat', 'pr'] });
+  assert.deepEqual(bus.emit('chat', 'session.changed'), { ok: true, to: ['pr'] });
 });
 
 test('OS が出すイベントは宣言を照らさない', () => {

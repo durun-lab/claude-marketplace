@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { type AppContext, type AppModule, Button, defineApp, type PaneView, type SessionLite, TextInput } from '@durun-os/sdk';
+import { AppBoundary, type AppContext, type AppModule, Button, defineApp, type PaneView, type SessionLite, TextInput } from '@durun-os/sdk';
 
 const manifest = defineApp({ id: 'browser', title: 'ブラウザ', icon: '🌐', capabilities: ['browserPane', 'sessions'], stateVersion: 1, defaultSize: [720, 520] });
 type Ctx = AppContext<typeof manifest, undefined>;
@@ -108,7 +108,12 @@ const View = ({ ctx }: { ctx: Ctx }) => {
 export const browserApp: AppModule<typeof manifest, undefined> = {
   manifest,
   mount: (el, ctx) => {
-    render(<View ctx={ctx} />, el);
+    render(
+      <AppBoundary onError={ctx.fail}>
+        <View ctx={ctx} />
+      </AppBoundary>,
+      el,
+    );
     return { suspend: () => undefined, dispose: () => render(null, el) };
   },
 };

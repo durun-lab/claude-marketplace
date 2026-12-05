@@ -102,7 +102,11 @@ export const createPanes = (opts: Options) => {
     p.owner = w;
   };
 
-  const ensure = (paneId: string, url: string): Pane => {
+  /** 休ませて閉じたペイン。木に葉が残っている間は、syncPanes に作り直させない。 */
+  const sleeping = new Set<string>();
+
+  const ensure = (paneId: string, url: string): Pane | undefined => {
+    if (sleeping.has(paneId)) return undefined;
     const found = panes.get(paneId);
     if (found) return found;
     const v = new WebContentsView({ webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -278,8 +282,25 @@ export const createPanes = (opts: Options) => {
       else if (op === 'forward') wc?.navigationHistory.goForward();
       else wc?.reload();
     },
+    /** 休ませる。ビューを閉じ、URL は葉の Intent が持つ。貸している間は閉じず、false を返す。 */
+    suspend: (paneId: string): boolean => {
+      const p = panes.get(paneId);
+      if (!p) return true;
+      if (p.lease) return false;
+      if (!p.owner.isDestroyed()) p.owner.contentView.removeChildView(p.view);
+      p.view.webContents.close();
+      panes.delete(paneId);
+      sleeping.add(paneId);
+      return true;
+    },
+    /** 休んでいたペインを url から開き直す。開いていれば何もしない。 */
+    resume: (paneId: string, url: string): void => {
+      sleeping.delete(paneId);
+      ensure(paneId, url);
+    },
     /** 木から消えたペインを閉じる。 */
     keepOnly: (ids: string[]): void => {
+      for (const id of sleeping) if (!ids.includes(id)) sleeping.delete(id);
       for (const [id, p] of panes) {
         if (ids.includes(id)) continue;
         revoke(id);

@@ -43,6 +43,17 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     max: 0.95,
     step: 0.05,
   },
+  {
+    key: 'windows.suspendAfterMinutes',
+    type: 'number',
+    title: '裏に回った窓を休ませるまでの分',
+    description: '見えない窓の中身をこの時間が過ぎたら閉じ、メモリを返します。見せたときに保存した状態から開き直します。',
+    category: 'windows',
+    default: 5,
+    min: 1,
+    max: 120,
+    step: 1,
+  },
 ];
 
 const KEY = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;

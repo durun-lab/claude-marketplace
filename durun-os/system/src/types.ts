@@ -100,10 +100,15 @@ export type Boot = {
   startedAt: number;
   /** この画面が外へ出した窓なら、その id。ホストの窓なら無い。 */
   winId?: string;
+  /** 裏に回った葉を suspended に落とすまでの時間。試すときだけ短くする。 */
+  suspendAfterMs?: number;
   settings: SettingsDoc;
 };
 
-export type Metrics = { startupMs?: number; switchMs?: number; memoryMb: number; processes: number };
+/** 画面の葉を休み方ごとに数えたもの。メモリの増減と並べて読む。 */
+export type LeafCounts = { active: number; hidden: number; suspended: number; failed: number };
+
+export type Metrics = { startupMs?: number; switchMs?: number; memoryMb: number; processes: number; leaves?: LeafCounts };
 
 /** サーバーが流す 1 件（server/src/protocol.ts の BusMessage と同じ形。ホストが中継する）。 */
 export type BusMessage =
@@ -118,6 +123,8 @@ export type BusDecl = { id: string; emits: string[]; subscribes: string[] };
 export type BusLink = {
   /** 全アプリの宣言を丸ごと送る。再接続のたびにホストが送り直す。 */
   declare: (apps: BusDecl[]) => void;
+  /** この画面で起きている葉を持つアプリ。ホストが全部の窓の分を合わせ、サーバーはそこにだけイベントを配る。 */
+  awake: (apps: string[]) => void;
   /** 宣言していないイベントはサーバーが弾き、理由を reject で返す。 */
   emit: (app: string, name: string, resource?: string) => Promise<void>;
   read: (resource: string) => Promise<{ rev: number; value: unknown } | undefined>;
@@ -134,6 +141,8 @@ export type ShellApi = {
   bus: BusLink;
   ready: () => void;
   reportSwitch: (ms: number) => void;
+  /** 葉の休み方の内訳を知らせる。ホストは全部の窓の分を足して Metrics に載せる。 */
+  reportLeaves: (counts: LeafCounts) => void;
   onMetrics: (fn: (m: Metrics) => void) => void;
   onServer: (fn: (s: ServerStatus) => void) => void;
   /** ほかの窓の画面が保存した葉の値。葉が窓を移っても、前の中身で開くため。 */
@@ -163,6 +172,10 @@ export type ShellApi = {
     history: (paneId: string, op: 'back' | 'forward' | 'reload') => void;
     lend: (paneId: string, sessionId: string, sessionName: string, minutes: number) => void;
     revoke: (paneId: string) => void;
+    /** ビューを閉じて URL だけ残す。貸している間は閉じず、false を返す。 */
+    suspend: (paneId: string) => Promise<boolean>;
+    /** 閉じたビューを url から開き直す。開いていれば何もしない。 */
+    resume: (paneId: string, url: string) => void;
     onView: (fn: (v: PaneView) => void) => void;
     /** 今の状態を onView に流し直してもらう。葉を開き直したときに使う。 */
     hello: (paneId: string) => void;

@@ -18,6 +18,12 @@ export const parseDeclarations = (body: unknown): AppEvents[] => {
   return list.flatMap((a: { id?: unknown; emits?: unknown; subscribes?: unknown }) => (typeof a?.id === 'string' ? [{ id: a.id, emits: strings(a.emits), subscribes: strings(a.subscribes) }] : []));
 };
 
+/** 起きている葉を持つアプリの一覧を受け、そこにだけイベントを配る。休んだアプリは戻ったときに resources.read で読み直す。 */
+export const setAwake = (bus: Bus, body: unknown): void => {
+  const awake = new Set(strings((body as { apps?: unknown })?.apps));
+  bus.setDeliverable((id) => awake.has(id));
+};
+
 /** ?since= の JSON。読めなければ、続きを求めない接続として扱う。 */
 export const parseSince = (raw: string | null): BusSince | undefined => {
   if (!raw) return undefined;
