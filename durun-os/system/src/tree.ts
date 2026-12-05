@@ -12,7 +12,15 @@ export const containerOf = (doc: LayoutDoc, id: string, layout?: ContainerLayout
   return n?.kind === 'container' && (!layout || n.layout === layout) ? n : undefined;
 };
 
-export const isRoot = (doc: LayoutDoc, id: string): boolean => doc.workspaces.some((w) => w.rootId === id);
+/** デスクトップの根か、外へ出した窓の根。 */
+export const isRoot = (doc: LayoutDoc, id: string): boolean => doc.workspaces.some((w) => w.rootId === id) || !!doc.outer?.some((w) => w.rootId === id);
+
+/** id を含む外の窓。 */
+export const outerOf = (doc: LayoutDoc, id: string): string | undefined => {
+  let cur = id;
+  for (let p = parentOf(doc, cur); p; p = parentOf(doc, cur)) cur = p.id;
+  return doc.outer?.find((w) => w.rootId === cur)?.id;
+};
 
 /** id が anc か、その子孫か。 */
 export const within = (doc: LayoutDoc, id: string, anc: string): boolean => {
@@ -47,7 +55,7 @@ export const dropSubtree = (doc: LayoutDoc, id: string): LayoutDoc => {
 /** from を指している親かデスクトップの根を、to に付け替える。 */
 const replaceRef = (doc: LayoutDoc, from: string, to: string): LayoutDoc => {
   const p = parentOf(doc, from);
-  if (!p) return { ...doc, workspaces: doc.workspaces.map((w) => (w.rootId === from ? { ...w, rootId: to } : w)) };
+  if (!p) return { ...doc, workspaces: doc.workspaces.map((w) => (w.rootId === from ? { ...w, rootId: to } : w)), outer: doc.outer?.map((w) => (w.rootId === from ? { ...w, rootId: to } : w)) };
   return put(doc, { ...p, children: p.children.map((c) => (c === from ? to : c)), props: opsOf(p.layout).replace(p.props, from, to) });
 };
 

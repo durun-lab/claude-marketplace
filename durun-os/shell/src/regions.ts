@@ -3,12 +3,15 @@
 // 窓の上は、ピラミッドを上から見た形に分ける。中央の四角は重ねる。上下左右の 4 領域は外側と内側に分け、
 // 外側は別の窓として並べ（相手の窓を半分にする）、内側は同じ窓の中のペインとして並べる。
 import type { Rect } from '@durun-os/sdk';
-import { activeWorkspace, EMPTY_APP, type FreeProps, holeOf, type LayoutAction, type LayoutDoc, parentOf, type Zone, within } from '@durun-os/system';
+import { EMPTY_APP, type FreeProps, holeOf, type LayoutAction, type LayoutDoc, PANE_EDGE, parentOf, type Zone, within } from '@durun-os/system';
+import { outerWin, rootOf } from './ctx.ts';
 import { keepGrabbable, type Size } from './drag.ts';
 
 /** 窓の辺からの距離（窓の大きさに対する割合）。これより近ければ外側の帯、次の値より近ければ内側の帯、残りが中央。 */
 const OUTER = 0.15;
-const INNER = 0.3;
+const INNER = PANE_EDGE;
+/** 外へ出した窓は 1 組のタイルなので、別の窓として並べる帯を持たず、辺は全部ペインにする。 */
+const outerBand = (): number => (outerWin() ? 0 : OUTER);
 /** 何もない背景で、デスクトップの端からこの距離（と、その外へ行き過ぎた所）では半分に寄せる。 */
 const DESK_SNAP = 32;
 /** 空きを辺と真ん中に分ける割合。葉へ置くときと同じ。 */
@@ -26,7 +29,8 @@ export type Region =
   | { kind: 'desk'; snap?: Zone };
 
 export const takeSnapshot = (doc: LayoutDoc, node: string): Snapshot | undefined => {
-  const root = activeWorkspace(doc).rootId;
+  const root = rootOf(doc);
+  if (!root) return undefined;
   const desk = document.querySelector<HTMLElement>(`[data-drop="free"][data-node="${root}"]`);
   if (!desk) return undefined;
   const leaves: Box[] = [];
@@ -83,7 +87,7 @@ export const regionAt = (doc: LayoutDoc, snap: Snapshot, node: string, x: number
     const bar = snap.tabbars.find((t) => t.frame === c && inside(t.rect, cx, cy));
     if (bar) return { kind: 'tabs', target: bar.id, rect: bar.rect };
     const { zone, dist } = pyramid(r, px, py);
-    const band = dist < OUTER ? 'outer' : dist < INNER ? 'inner' : 'center';
+    const band = dist < outerBand() ? 'outer' : dist < INNER ? 'inner' : 'center';
     const leaf = snap.leaves.filter((l) => l.frame === c && inside(l.rect, cx, cy)).sort((p, q) => p.rect.width * p.rect.height - q.rect.width * q.rect.height)[0]?.id;
     return { kind: 'frame', frame: c, rect: r, band, zone, leaf };
   }
@@ -191,8 +195,8 @@ export const regionShapes = (region: Region, snap: Snapshot): Shape[] => {
       const r = region.rect;
       const on = (band: 'outer' | 'inner' | 'center', zone: Zone): boolean => region.band === band && (band === 'center' || region.zone === zone);
       return [
-        ...EDGE_ZONES.map((z) => ({ pts: off(bandShape(r, z, 0, OUTER)), dest: 'window' as const, active: on('outer', z) })),
-        ...EDGE_ZONES.map((z) => ({ pts: off(bandShape(r, z, OUTER, INNER)), dest: 'pane' as const, active: on('inner', z) })),
+        ...EDGE_ZONES.map((z) => ({ pts: off(bandShape(r, z, 0, outerBand())), dest: 'window' as const, active: on('outer', z) })),
+        ...EDGE_ZONES.map((z) => ({ pts: off(bandShape(r, z, outerBand(), INNER)), dest: 'pane' as const, active: on('inner', z) })),
         { pts: off(bandShape(r, 'center', INNER, INNER)), dest: 'tabs', active: on('center', 'center') },
       ];
     }
@@ -219,3 +223,9 @@ export const regionShapes = (region: Region, snap: Snapshot): Shape[] => {
       return [];
   }
 };
+
+/** 外の窓がドラッグされてきたとき、この窓（1 組のタイル）のどこに入るかを塗る形。辺の帯はペイン、中央はタブ。 */
+export const tileShapes = (r: Rect, zone: Zone): Shape[] => [
+  ...EDGE_ZONES.map((z) => ({ pts: bandShape(r, z, 0, INNER), dest: 'pane' as const, active: zone === z })),
+  { pts: bandShape(r, 'center', INNER, INNER), dest: 'tabs' as const, active: zone === 'center' },
+];

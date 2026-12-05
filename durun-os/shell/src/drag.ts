@@ -1,9 +1,10 @@
 // ドラッグ。掴んでいる間から、離したときと同じ組み替えを画面側の木に当てて描く（印や枠は出さない）。
 // どこへ置くかは regions.ts が、掴んでいる窓が無いとしたときの配置で決める。
+// 窓がこの画面の外へ大きくはみ出したら、その場で OS の窓として切り離し、離すまでポインタに付いて動かす（Chrome のタブを引き抜くのと同じ）。
 import type { Rect } from '@durun-os/sdk';
-import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked } from '@durun-os/system';
-import { dispatch, isLocked, setPreview, shellState } from './ctx.ts';
-import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot } from './regions.ts';
+import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, type Zone } from '@durun-os/system';
+import { dispatch, isLocked, rootOf, setPreview, shellState } from './ctx.ts';
+import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot, tileShapes } from './regions.ts';
 
 const THRESHOLD = 5;
 const TITLE_H = 28;
@@ -102,6 +103,43 @@ const showShapes = (shapes: Shape[]): void => {
   svg.replaceChildren(...kids);
 };
 
+/** 外の窓がこの窓の上へドラッグされてきた。この窓（1 組のタイル）のどこに入るかを塗る。ペインは画像に替えて、塗りを上に出す。 */
+export const showTileHint = (zone: Zone | undefined): void => {
+  setDragging(!!zone);
+  showShapes(zone ? tileShapes({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }, zone) : []);
+};
+
+/** 掴んだ窓（大きさと掴んだ位置は g）が、この画面の外へはみ出している割合。 */
+const outsideRatio = (g: Grab, ev: PointerEvent): number => {
+  const x = ev.clientX - g.ox;
+  const y = ev.clientY - g.oy;
+  const w = Math.max(0, Math.min(x + g.w, window.innerWidth) - Math.max(x, 0));
+  const h = Math.max(0, Math.min(y + g.h, window.innerHeight) - Math.max(y, 0));
+  return 1 - (w * h) / (g.w * g.h);
+};
+const pointerOut = (ev: PointerEvent): boolean => ev.clientX < 0 || ev.clientY < 0 || ev.clientX >= window.innerWidth || ev.clientY >= window.innerHeight;
+/** ポインタが画面の外にあり、窓がこの割合よりはみ出したら切り離す。戻すのは、ポインタが画面に戻り、はみ出しが次の割合を割ったとき。 */
+const TEAR_OFF = 0.5;
+const TEAR_BACK = 0.3;
+const newWinId = (): string => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** 外へ出した窓の見出しを掴んで、OS の窓そのものを動かす。ほかの外の窓の上で離すと、その窓のペインかタブになる。 */
+export const dragOuter = (e: PointerEvent, id: string): void => {
+  const ox = e.clientX;
+  const oy = e.clientY;
+  let moved = false;
+  drag(
+    e,
+    (_dx, _dy, ev) => {
+      moved = true;
+      window.shell.win.drag(id, ev.screenX, ev.screenY, ox, oy);
+    },
+    (_dx, _dy, ev) => {
+      if (moved) window.shell.win.drop(id, ev.screenX, ev.screenY);
+    },
+  );
+};
+
 /** デスクトップのボタンだけは組み替えを描けない（ほかのデスクトップへ移る）ので、ボタンを光らせる。 */
 const markWs = (el: HTMLElement | undefined): void => {
   for (const b of document.querySelectorAll('.ws.drop-on')) if (b !== el) b.classList.remove('drop-on');
@@ -181,6 +219,33 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
   let action: LayoutAction | undefined;
   let ws: string | undefined;
   let snap: Snapshot | undefined;
+  /** 切り離して OS の窓にしたら、その窓の id。 */
+  let torn: string | undefined;
+  /** 切り離すか戻すかを決める。決めたら true を返し、この動きでは組み替えを描かない。 */
+  const tearOff = (b: LayoutDoc, g: Grab, ev: PointerEvent): boolean => {
+    const out = outsideRatio(g, ev);
+    if (torn) {
+      if (pointerOut(ev) || out >= TEAR_BACK) {
+        window.shell.win.drag(torn, ev.screenX, ev.screenY, g.ox, g.oy);
+        return true;
+      }
+      // 画面へ戻ってきたら、この画面の窓に戻し、続けて組み替えを描く。
+      torn = undefined;
+      const root = rootOf(b);
+      if (root) dispatch({ type: 'relocate', node, to: { kind: 'float', parent: root, rect: { x: ev.clientX - g.ox, y: ev.clientY - g.oy, width: g.w, height: g.h } } });
+      return false;
+    }
+    if (!pointerOut(ev) || out < TEAR_OFF) return false;
+    torn = newWinId();
+    const open: LayoutAction = { type: 'outer/open', node, id: torn, bounds: { x: Math.round(ev.screenX - g.ox), y: Math.round(ev.screenY - g.oy), width: Math.round(g.w), height: Math.round(g.h) } };
+    action = undefined;
+    ws = undefined;
+    markWs(undefined);
+    showShapes([]);
+    setPreview(reduce(b, open, newPreviewId));
+    dispatch(open);
+    return true;
+  };
   drag(
     e,
     (dx, dy, ev) => {
@@ -188,6 +253,7 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       // ドラッグの間に届いた木（手前に出したなど）にも当てるよう、毎回いちばん新しい木から組み替える。
       base = shellState.doc;
       grab ??= grabOf(base, node, from, ev.clientX, ev.clientY);
+      if (tearOff(base, grab, ev)) return;
       // 葉とタブの列の位置は、組み替える前（掴んだ瞬間）の画面から取っておく。
       snap ??= takeSnapshot(base, node);
       if (!snap) return;
@@ -198,10 +264,15 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       showShapes(region && region.kind !== 'ws' ? regionShapes(region, snap) : []);
       setPreview(action && !ws ? reduce(base, action, newPreviewId) : base);
     },
-    () => {
+    (_dx, _dy, ev) => {
       markWs(undefined);
       showShapes([]);
       if (!base) return onClick?.();
+      if (torn) {
+        // 離した後も、木が届くまでは切り離した後の木を描き続ける。
+        dropped = true;
+        return window.shell.win.drop(torn, ev.screenX, ev.screenY);
+      }
       const final: LayoutAction | undefined = ws ? { type: 'ws/send', node, id: ws } : action;
       if (!final) return setPreview(undefined);
       dropped = true;

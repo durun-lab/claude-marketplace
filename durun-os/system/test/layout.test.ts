@@ -136,3 +136,38 @@ test('比率は足して 1 にそろえ、小さすぎる比率は断る', () =>
   const same = defaultDoc();
   assert.equal(reduce(same, { type: 'ratios', parent: 'work', ratios: [0.01, 0.99] }, newId), same);
 });
+
+const BOUNDS = { x: 2000, y: 100, width: 500, height: 400 };
+
+test('窓をホストの外へ出すと、中の窓 1 つを最大化した外の窓になり、ほかの外の窓へはペインとして入る', () => {
+  const d = run(defaultDoc(), { type: 'outer/open', node: 'notes', id: 'w1', bounds: BOUNDS });
+  const root = d.outer?.[0]?.rootId ?? '';
+  assert.deepEqual(box(d, root).children, ['notes']);
+  assert.equal((box(d, root).props as FreeProps).maximized, 'notes');
+  assert.ok(!box(d, 'desk').children.includes('notes'));
+  const two = run(d, { type: 'outer/open', node: 'pane1', id: 'w2', bounds: BOUNDS });
+  const merged = run(two, { type: 'relocate', node: 'pane1', to: { kind: 'dock', target: 'notes', zone: 'right' } });
+  assert.equal(merged.outer?.length, 1, '中身が無くなった外の窓は閉じる');
+  const inner = box(merged, box(merged, root).children[0] ?? '');
+  assert.equal(inner.layout, 'split');
+  assert.deepEqual(inner.children, ['notes', 'pane1']);
+  assert.equal((box(merged, root).props as FreeProps).maximized, inner.id, '包んだ枝を最大化したまま');
+});
+
+test('外の窓の中身を閉じるか別のデスクトップへ送ると、外の窓も閉じる', () => {
+  const d = run(defaultDoc(), { type: 'outer/open', node: 'notes', id: 'w1', bounds: BOUNDS });
+  assert.equal(run(d, { type: 'close', node: 'notes' }).outer?.length, 0);
+  const back = run(d, { type: 'ws/send', node: 'notes', id: 'ws1' });
+  assert.equal(back.outer?.length, 0);
+  assert.ok(box(back, 'desk').children.includes('notes'));
+  assert.equal(run(d, { type: 'outer/close', id: 'w1' }).nodes.notes, undefined);
+});
+
+test('デスクトップの大きさに合わせると、整列した枠を伸ばして大きさを覚える', () => {
+  const d = run(defaultDoc(), { type: 'rects', parent: 'desk', rects: { work: { x: 0, y: 0, width: 600, height: 800 }, notes: { x: 600, y: 0, width: 600, height: 800 } } });
+  const first = run(d, { type: 'fit', parent: 'desk', area: { width: 1200, height: 800 } });
+  assert.deepEqual((box(first, 'desk').props as FreeProps).area, { width: 1200, height: 800 });
+  const wide = run(first, { type: 'fit', parent: 'desk', area: { width: 1600, height: 800 } });
+  assert.deepEqual((box(wide, 'desk').props as FreeProps).rects.notes, { x: 800, y: 0, width: 800, height: 800 });
+  assert.equal(reduce(wide, { type: 'fit', parent: 'desk', area: { width: 1600, height: 800 } }, newId), wide, '同じ大きさなら木を変えない');
+});

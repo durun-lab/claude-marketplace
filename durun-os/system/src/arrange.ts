@@ -187,3 +187,42 @@ export const holeOf = (rects: Rect[], area: Size): Rect | undefined => {
   const hole = { x: xs[i0] as number, y: ys[j0] as number, width: (xs[i1 + 1] as number) - (xs[i0] as number), height: (ys[j1 + 1] as number) - (ys[j0] as number) };
   return hole.width >= MIN_SIZE && hole.height >= MIN_SIZE ? hole : undefined;
 };
+
+/** 辺のうち、デスクトップの端か、ほかの枠と向かい合う辺の上にあるものの数。 */
+const edgesOnLine = (r: Rect, others: Rect[], area: Size): number => {
+  const touch = (ax: Axis, far: boolean): boolean => {
+    const line = far ? r[ax.pos] + r[ax.len] : r[ax.pos];
+    if (near(line, far ? area[ax.len] : 0)) return true;
+    return others.some((o) => near(far ? o[ax.pos] : o[ax.pos] + o[ax.len], line) && overlaps(r, o, ax));
+  };
+  return [touch(AXES.v, false), touch(AXES.v, true), touch(AXES.h, false), touch(AXES.h, true)].filter(Boolean).length;
+};
+
+/**
+ * デスクトップの大きさが from から to へ変わったときの矩形。整列した枠（辺の 3 本以上が端かほかの枠の辺の上にある）だけを返す。
+ * 辺の座標ごとに同じ式で伸ばすので、共有していた辺は伸ばした後も共有したまま。浮いている枠は動かさない。
+ */
+export const fitRects = (rects: Record<string, Rect>, ids: string[], from: Size, to: Size): Record<string, Rect> => {
+  const fx = (v: number): number => (near(v, from.width) ? to.width : Math.round((v * to.width) / from.width));
+  const fy = (v: number): number => (near(v, from.height) ? to.height : Math.round((v * to.height) / from.height));
+  const out: Record<string, Rect> = {};
+  for (const id of ids) {
+    const r = rects[id] as Rect;
+    const others = ids.filter((k) => k !== id).map((k) => rects[k] as Rect);
+    if (edgesOnLine(r, others, from) < 3) continue;
+    const x = fx(r.x);
+    const y = fy(r.y);
+    out[id] = { x, y, width: fx(r.x + r.width) - x, height: fy(r.y + r.height) - y };
+  }
+  return out;
+};
+
+type Zone4 = 'left' | 'right' | 'top' | 'bottom';
+/** 1 組のタイルとして扱う窓の上で、辺からこの割合まではその辺のペイン、内側はタブとして入る。 */
+export const PANE_EDGE = 0.3;
+export const paneZoneAt = (r: Rect, x: number, y: number): Zone4 | 'center' => {
+  const fx = (x - r.x) / r.width;
+  const fy = (y - r.y) / r.height;
+  const [zone, dist] = Object.entries({ left: fx, right: 1 - fx, top: fy, bottom: 1 - fy }).sort((a, b) => a[1] - b[1])[0] as [Zone4, number];
+  return dist < PANE_EDGE ? zone : 'center';
+};

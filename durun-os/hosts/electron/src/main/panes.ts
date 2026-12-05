@@ -16,7 +16,8 @@ const FLAT_ROLES = new Set(['generic', 'none', 'LineBreak']);
 /** 親の StaticText と同じ文字を、行ごとに割っただけのもの。 */
 const SKIP_ROLES = new Set(['InlineTextBox']);
 
-type Pane = { id: string; view: WebContentsView; lease?: Lease; expiry?: NodeJS.Timeout; doing?: string };
+/** owner はペインを載せている OS の窓。葉が外の窓へ移ったら、その窓へ載せ替える。 */
+type Pane = { id: string; view: WebContentsView; owner: BrowserWindow; lease?: Lease; expiry?: NodeJS.Timeout; doing?: string };
 export type LeaseRow = Lease & { paneId: string; url: string; title: string };
 type AXNode = { nodeId: string; ignored?: boolean; role?: { value: string }; name?: { value: string }; value?: { value: unknown }; childIds?: string[]; backendDOMNodeId?: number };
 
@@ -95,11 +96,17 @@ export const createPanes = (opts: Options) => {
     return p.view.webContents.debugger.sendCommand(method, params);
   };
 
+  const moveTo = (p: Pane, w: BrowserWindow): void => {
+    if (!p.owner.isDestroyed()) p.owner.contentView.removeChildView(p.view);
+    w.contentView.addChildView(p.view);
+    p.owner = w;
+  };
+
   const ensure = (paneId: string, url: string): Pane => {
     const found = panes.get(paneId);
     if (found) return found;
     const v = new WebContentsView({ webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
-    const p: Pane = { id: paneId, view: v };
+    const p: Pane = { id: paneId, view: v, owner: opts.win };
     const wc = v.webContents;
     const guard = (e: Electron.Event, target: string): void => {
       if (opts.blocked(target)) e.preventDefault();
@@ -239,16 +246,19 @@ export const createPanes = (opts: Options) => {
     lend,
     revoke,
     run,
-    place: (paneId: string, rect: Rect): void => {
+    /** from は置いてほしいと言ってきた画面の窓。今載せている窓と違えば、その窓へ載せ替える。 */
+    place: (paneId: string, rect: Rect, from?: BrowserWindow | null): void => {
       const p = panes.get(paneId);
       if (!p) return;
+      if (from && from !== p.owner && !from.isDestroyed()) moveTo(p, from);
       p.view.setBounds({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) });
       p.view.setVisible(true);
       publish(p);
     },
-    freeze: async (paneId: string): Promise<string> => {
+    /** 葉を手放した画面からの頼みは聞かない。葉が別の窓へ移った後に、前の窓がペインを隠さないため。 */
+    freeze: async (paneId: string, from?: BrowserWindow | null): Promise<string> => {
       const p = panes.get(paneId);
-      if (!p) return '';
+      if (!p || (from && from !== p.owner)) return '';
       const b = p.view.getBounds();
       // 窓の外にあるペインや大きさの無いペインを撮ると空の画像になる。そのときは前の画像を使ってもらう。
       const onScreen = p.view.getVisible() && b.x > OFFSCREEN && b.width > 1 && b.height > 1;
@@ -273,9 +283,17 @@ export const createPanes = (opts: Options) => {
       for (const [id, p] of panes) {
         if (ids.includes(id)) continue;
         revoke(id);
-        opts.win.contentView.removeChildView(p.view);
+        if (!p.owner.isDestroyed()) p.owner.contentView.removeChildView(p.view);
         p.view.webContents.close();
         panes.delete(id);
+      }
+    },
+    /** 閉じる窓に載っているペインを、ホストの窓の外れへ移しておく。窓を閉じてもペインの中身は消さない。 */
+    release: (w: BrowserWindow): void => {
+      for (const p of panes.values()) {
+        if (p.owner !== w) continue;
+        moveTo(p, opts.win);
+        p.view.setBounds({ ...p.view.getBounds(), x: OFFSCREEN, y: OFFSCREEN });
       }
     },
     republish: (paneId: string): void => {

@@ -2,11 +2,11 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesOf, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
-import { dispatch, markSwitch, onPreview, restoreLock, shellState, switchClock } from './ctx.ts';
+import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
+import { dispatch, keptRoots, markSwitch, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
-import { onDocArrivedAfterDrop, setDragging } from './drag.ts';
+import { onDocArrivedAfterDrop, setDragging, showTileHint } from './drag.ts';
 import { MenuLayer } from './Menu.tsx';
 import { onDocArrived } from './menus.ts';
 import { Node } from './Node.tsx';
@@ -52,6 +52,10 @@ const Shell = () => {
     });
     window.shell.onMetrics(setMetrics);
     window.shell.onServer(setServer);
+    window.shell.onState((leafId, version, value) => {
+      shellState.boot.states[leafId] = { version, value };
+    });
+    window.shell.win.onHint(showTileHint);
     window.addEventListener('keydown', (e) => {
       const a = shortcut(e);
       if (!a) return;
@@ -62,7 +66,8 @@ const Shell = () => {
   }, []);
   useLayoutEffect(() => {
     // 描き終えてから、木から消えた葉を閉じる。ほかのデスクトップの葉は置き場で生かしておく（仮想デスクトップと同じ）。
-    pruneLeaves(leavesOf(doc));
+    // 外へ出した窓の葉は、その窓の画面だけが生かす。
+    pruneLeaves(leavesUnder(doc, keptRoots(doc)));
     schedulePanes();
     const t0 = switchClock.started;
     if (t0 === undefined) return;
@@ -74,6 +79,16 @@ const Shell = () => {
   const view = preview ?? doc;
   useLayoutEffect(() => schedulePanes(), [view]);
   const ws = activeWorkspace(view);
+  if (outerWin()) {
+    // 外へ出した窓は 1 組のタイルだけを描く。見出しは中の窓の見出しが OS の窓の見出しを兼ねる。
+    const root = rootOf(view);
+    return (
+      <div class="desktop outer">
+        <main class="area">{root && <Node key={root} doc={view} id={root} />}</main>
+        <MenuLayer />
+      </div>
+    );
+  }
   return (
     <div class="desktop">
       <main class="area">

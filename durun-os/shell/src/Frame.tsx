@@ -2,8 +2,8 @@
 // 見出しを掴んで別の葉の上へ持っていくと、その葉の隣やタブに入る。画面の端へ寄せるとスナップする。
 import type { Rect } from '@durun-os/sdk';
 import type { ContainerNode, Edge, FreeProps, LayoutDoc } from '@durun-os/system';
-import { dispatch, iconOf, markSwitch, titleOf } from './ctx.ts';
-import { dragLive, dragResize, keepGrabbable, type Size } from './drag.ts';
+import { dispatch, iconOf, markSwitch, outerWin, rootOf, titleOf } from './ctx.ts';
+import { dragLive, dragOuter, dragResize, keepGrabbable, type Size } from './drag.ts';
 import { onContext } from './Menu.tsx';
 import { frameMenu } from './menus.ts';
 import { Node } from './Node.tsx';
@@ -17,11 +17,16 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
   const r = keepGrabbable(props.rects[id] as Rect, areaSize);
   const max = props.maximized === id;
   const set = (a: Parameters<typeof dispatch>[0]): void => dispatch(a);
+  // 外へ出した窓のただ 1 つの枠は、見出しが OS の窓の見出しを兼ねる。動かす・最大化・最小化は OS の窓に当てる。
+  const win = outerWin() && parent.id === rootOf(doc) ? outerWin() : undefined;
+  const toggleMax = (): void => (win ? window.shell.win.op(win, 'maximize') : set({ type: 'maximize', parent: parent.id, child: id, on: !max }));
+  const minimize = (): void => (win ? window.shell.win.op(win, 'minimize') : set({ type: 'minimize', parent: parent.id, child: id, on: true }));
 
   /** 見出しを掴むと、掴んでいる間から枠そのものが動き、ほかの葉の上では組み込まれた配置を描く。 */
   const moveTitle = (e: PointerEvent): void => {
     if ((e.target as HTMLElement).closest('button')) return;
-    dragLive(e, id);
+    if (win) dragOuter(e, win);
+    else dragLive(e, id);
   };
 
   /** 縁を掴むと大きさを変える。辺を共有する枠（整列しているとき）は、タイルの仕切りと同じく一緒に動く。 */
@@ -46,16 +51,16 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
       <header
         class="title"
         onPointerDown={moveTitle}
-        onDblClick={() => set({ type: 'maximize', parent: parent.id, child: id, on: !max })}
+        onDblClick={toggleMax}
         onContextMenu={onContext(() => frameMenu(doc, parent, id))}
       >
         <span class="title-icon">{iconOf(doc, id)}</span>
         <span class="title-text">{titleOf(doc, id)}</span>
-        <button type="button" class="tbtn" title="最小化" onClick={() => set({ type: 'minimize', parent: parent.id, child: id, on: true })}>
+        <button type="button" class="tbtn" title="最小化" onClick={minimize}>
           _
         </button>
-        <button type="button" class="tbtn" title={max ? '元に戻す' : '最大化'} onClick={() => set({ type: 'maximize', parent: parent.id, child: id, on: !max })}>
-          {max ? '❐' : '□'}
+        <button type="button" class="tbtn" title={max && !win ? '元に戻す' : '最大化'} onClick={toggleMax}>
+          {max && !win ? '❐' : '□'}
         </button>
         <button type="button" class="tbtn close" title="閉じる" onClick={() => set({ type: 'close', node: id })}>
           ×

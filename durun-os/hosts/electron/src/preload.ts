@@ -15,6 +15,15 @@ const api: ShellApi = {
   reportSwitch: (ms) => ipcRenderer.send('switch', ms),
   onMetrics: (fn) => on('metrics', fn),
   onServer: (fn) => on('server', fn),
+  onState: (fn) => {
+    ipcRenderer.on('state', (_e, leafId: string, version: number, value: unknown) => fn(leafId, version, value));
+  },
+  win: {
+    drag: (id, x, y, ox, oy) => ipcRenderer.send('win:drag', id, x, y, ox, oy),
+    drop: (id, x, y) => ipcRenderer.send('win:drop', id, x, y),
+    op: (id, op) => ipcRenderer.send('win:op', id, op),
+    onHint: (fn) => on('drop:hint', fn),
+  },
   pane: {
     place: (id, rect) => ipcRenderer.send('pane:place', id, rect),
     freeze: (id) => ipcRenderer.invoke('pane:freeze', id),

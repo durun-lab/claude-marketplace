@@ -4,6 +4,9 @@ body { background: #3a6ea5; color: #000; font: 12px Tahoma, "MS UI Gothic", "Mei
 button, input, select { font: inherit; }
 
 .desktop { display: grid; grid-template-rows: minmax(0, 1fr) 30px; height: 100%; }
+/* 外へ出した窓。タスクバーを持たず、枠が窓いっぱいに広がる。 */
+.desktop.outer { grid-template-rows: minmax(0, 1fr); }
+.desktop.outer .area > .free { background: #ece9d8; }
 .area { position: relative; min-height: 0; display: flex; }
 .area > * { flex: 1; }
 

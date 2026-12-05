@@ -30,6 +30,14 @@ const Free = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // ホストの窓の大きさが変わったら、整列した枠を新しい大きさへ伸ばしてもらう。undo で前の大きさの配置に戻ったときも合わせ直す。
+  const desk = doc.workspaces.some((w) => w.rootId === node.id);
+  const known = (shellState.doc.nodes[node.id] as ContainerNode | undefined)?.props as FreeProps | undefined;
+  useEffect(() => {
+    if (!desk || !area || !area.width || !area.height) return;
+    if (known?.area?.width === area.width && known.area.height === area.height) return;
+    dispatch({ type: 'fit', parent: node.id, area });
+  }, [desk, area, known?.area?.width, known?.area?.height]);
   return (
     <div
       ref={ref}

@@ -45,12 +45,12 @@ const free: Ops<FreeProps> = {
   insert: (p, _children, child, _index, opts) => ({ ...p, rects: { ...p.rects, [child]: clampRect(opts?.rect ?? cascadeRect(p.order.length)) }, order: [...p.order, child] }),
   remove: (p, _children, child) => {
     const { [child]: _, ...rects } = p.rects;
-    return { rects, order: p.order.filter((c) => c !== child), minimized: p.minimized?.filter((c) => c !== child), maximized: p.maximized === child ? undefined : p.maximized };
+    return { ...p, rects, order: p.order.filter((c) => c !== child), minimized: p.minimized?.filter((c) => c !== child), maximized: p.maximized === child ? undefined : p.maximized };
   },
   replace: (p, from, to) => {
     const { [from]: rect, ...rects } = p.rects;
     const swap = (c: string): string => (c === from ? to : c);
-    return { rects: { ...rects, [to]: rect as Rect }, order: p.order.map(swap), minimized: p.minimized?.map(swap), maximized: p.maximized === from ? to : p.maximized };
+    return { ...p, rects: { ...rects, [to]: rect as Rect }, order: p.order.map(swap), minimized: p.minimized?.map(swap), maximized: p.maximized === from ? to : p.maximized };
   },
   check: (p, children) => (children.some((c) => !p.rects?.[c]) ? '矩形の無い子がある' : undefined),
 };

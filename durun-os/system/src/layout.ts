@@ -1,11 +1,12 @@
 // レイアウトの木。権威はメインに置き、画面は写しを描く。素の TS で書き、Electron にも DOM にも依存しない。
 import type { Intent, Rect } from '@durun-os/sdk';
-import { alignRects } from './arrange.ts';
+import { alignRects, fitRects } from './arrange.ts';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
-import { cloneSubtree, closeNode, containerOf, dropSubtree, isRoot, type NewId, parentOf, place, relocate, workspaceOf } from './tree.ts';
-import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type SplitProps, type Workspace } from './types.ts';
+import { cloneSubtree, closeNode, containerOf, detach, dropSubtree, isRoot, type NewId, parentOf, place, relocate, subtreeIds, workspaceOf } from './tree.ts';
+import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type SplitProps, type Workspace } from './types.ts';
 
-export { parentOf, workspaceOf, within } from './tree.ts';
+export { outerOf, parentOf, workspaceOf, within } from './tree.ts';
+export { PANE_EDGE, paneZoneAt } from './arrange.ts';
 
 const leaf = (id: string, app: string, intent: Intent = { action: 'view', type: app }): LayoutNode => ({ id, kind: 'leaf', app, intent });
 const box = (id: string, layout: ContainerNode['layout'], children: string[], props?: ContainerNode['props']): ContainerNode => ({ id, kind: 'container', layout, children, props: props ?? opsOf(layout).init(children) });
@@ -73,8 +74,10 @@ export const validate = (doc: unknown): string | undefined => {
     const why = ops.check(n.props as never, n.children);
     if (why) return `${n.id}: ${why}`;
   }
-  const roots = new Set(d.workspaces.map((w) => w.rootId));
-  if (roots.size !== d.workspaces.length) return '根を共有するデスクトップがある';
+  if (d.outer !== undefined && !Array.isArray(d.outer)) return '外の窓の形が違う';
+  const rootIds = [...d.workspaces.map((w) => w.rootId), ...(d.outer ?? []).map((w) => w.rootId)];
+  const roots = new Set(rootIds);
+  if (roots.size !== rootIds.length) return '根を共有するデスクトップか外の窓がある';
   for (const r of roots) {
     const n = d.nodes[r];
     if (n?.kind !== 'container' || n.layout !== 'free') return `デスクトップの根 ${r} が自由配置でない`;
@@ -133,6 +136,44 @@ const setRects = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'rects' }>): 
   return put(doc, { ...p, props: { ...props, rects, maximized: undefined } });
 };
 
+/** デスクトップの大きさが変わったら、整列した枠をその大きさへ伸ばし、今の大きさを覚える。 */
+const fit = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'fit' }>): LayoutDoc => {
+  const p = containerOf(doc, a.parent, 'free');
+  if (!p || a.area.width < 1 || a.area.height < 1) return doc;
+  const props = p.props as FreeProps;
+  const from = props.area;
+  if (from && from.width === a.area.width && from.height === a.area.height) return doc;
+  const shown = props.order.filter((c) => !props.minimized?.includes(c));
+  const rects = from ? { ...props.rects, ...fitRects(props.rects, shown, from, a.area) } : props.rects;
+  return put(doc, { ...p, props: { ...props, rects, area: { width: a.area.width, height: a.area.height } } });
+};
+
+/** node を今の場所から外し、中の窓 1 つだけを最大化した自由配置に入れて、外の窓の根にする。 */
+const openOuter = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'outer/open' }>, newId: NewId): LayoutDoc => {
+  if (!doc.nodes[a.node] || isRoot(doc, a.node) || doc.outer?.some((o) => o.id === a.id)) return doc;
+  const rootId = newId();
+  const props: FreeProps = { rects: { [a.node]: { x: 0, y: 0, width: a.bounds.width, height: a.bounds.height } }, order: [a.node], maximized: a.node };
+  const w: OuterWindow = { id: a.id, rootId, bounds: a.bounds };
+  return { ...put(detach(doc, a.node), box(rootId, 'free', [a.node], props)), outer: [...(doc.outer ?? []), w] };
+};
+
+/** 中身が無くなった外の窓を閉じる。中の窓は 1 つだけで、いつも最大化しておく。 */
+const tidyOuter = (doc: LayoutDoc): LayoutDoc => {
+  if (!doc.outer?.length) return doc;
+  let next = doc;
+  for (const w of doc.outer) {
+    const root = containerOf(next, w.rootId, 'free');
+    if (!root?.children.length) {
+      next = { ...dropSubtree(next, w.rootId), outer: next.outer?.filter((o) => o.id !== w.id) };
+      continue;
+    }
+    const props = root.props as FreeProps;
+    const only = root.children[0] as string;
+    if (props.maximized !== only || props.minimized?.length) next = put(next, { ...root, props: { ...props, maximized: only, minimized: undefined } });
+  }
+  return next;
+};
+
 const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc => {
   switch (a.type) {
     case 'move':
@@ -182,6 +223,16 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       return setRects(doc, a);
     case 'tile':
       return tile(doc, a);
+    case 'fit':
+      return fit(doc, a);
+    case 'outer/open':
+      return openOuter(doc, a, newId);
+    case 'outer/close': {
+      const w = doc.outer?.find((o) => o.id === a.id);
+      return w ? { ...dropSubtree(doc, w.rootId), outer: doc.outer?.filter((o) => o.id !== a.id) } : doc;
+    }
+    case 'outer/bounds':
+      return doc.outer?.some((o) => o.id === a.id) ? { ...doc, outer: doc.outer.map((o) => (o.id === a.id ? { ...o, bounds: a.bounds } : o)) } : doc;
     default:
       return reduceWorkspace(doc, a, newId);
   }
@@ -230,10 +281,16 @@ const reduceWorkspace = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutD
 };
 
 /** アクションを当てた新しい木を返す。当てられないアクションは木をそのまま返す。 */
-export const reduce = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc => reduceTree(doc, a, newId);
+export const reduce = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc => {
+  const next = reduceTree(doc, a, newId);
+  return next === doc ? doc : tidyOuter(next);
+};
 
-/** undo の積み方。見るだけの操作（手前に出す、タブを選ぶ、デスクトップを替える、ペインの URL）は戻す対象にしない。 */
-export const UNDOABLE = (a: LayoutAction): boolean => !['raise', 'activeTab', 'ws/switch', 'intent', 'undo', 'redo'].includes(a.type);
+/** undo の積み方。見るだけの操作（手前に出す、タブを選ぶ、デスクトップを替える、ペインの URL）と、窓の大きさや位置に合わせる操作は戻す対象にしない。 */
+export const UNDOABLE = (a: LayoutAction): boolean => !['raise', 'activeTab', 'ws/switch', 'intent', 'fit', 'outer/bounds', 'undo', 'redo'].includes(a.type);
+
+/** いくつかの根の下にある葉。画面ごとに、自分が描く葉だけを生かすために使う。 */
+export const leavesUnder = (doc: LayoutDoc, roots: string[]): string[] => roots.flatMap((r) => subtreeIds(doc, r)).filter((id) => doc.nodes[id]?.kind === 'leaf');
 
 /** undo で前の木に戻すとき、今も残っている葉の Intent と、今見ているデスクトップは今のものを使う。ペインが前の URL へ戻らないようにするため。 */
 export const restore = (past: LayoutDoc, now: LayoutDoc): LayoutDoc => {
@@ -246,7 +303,9 @@ export const restore = (past: LayoutDoc, now: LayoutDoc): LayoutDoc => {
     const cur = now.windows[i]?.workspace;
     return cur && past.workspaces.some((s) => s.id === cur) ? { ...w, workspace: cur } : w;
   });
-  return { ...past, nodes, windows: windows.map((w, i) => ({ ...w, bounds: now.windows[i]?.bounds ?? w.bounds })) };
+  // 外の窓は、今も開いているものは今の位置のまま。
+  const outer = past.outer?.map((o) => ({ ...o, bounds: now.outer?.find((n) => n.id === o.id)?.bounds ?? o.bounds }));
+  return { ...past, nodes, outer, windows: windows.map((w, i) => ({ ...w, bounds: now.windows[i]?.bounds ?? w.bounds })) };
 };
 
 /** 木に含まれる、ある種類のアプリの葉。 */

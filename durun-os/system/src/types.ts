@@ -3,7 +3,8 @@ import type { Intent, PaneView, Rect, SessionLite } from '@durun-os/sdk';
 
 export type ContainerLayout = 'free' | 'split' | 'tabs' | 'grid';
 /** free の子の矩形と重なり順。order は奥から手前の順。 */
-export type FreeProps = { rects: Record<string, Rect>; order: string[]; minimized?: string[]; maximized?: string };
+/** area は rects を並べたときのデスクトップの大きさ。ホストの窓の大きさが変わったら、整列した枠をこれから新しい大きさへ伸ばす。 */
+export type FreeProps = { rects: Record<string, Rect>; order: string[]; minimized?: string[]; maximized?: string; area?: { width: number; height: number } };
 export type SplitProps = { dir: 'row' | 'column'; ratios: number[] };
 export type TabsProps = { active: string };
 export type GridProps = { cols: number };
@@ -24,12 +25,19 @@ export type LayoutNode = LeafNode | ContainerNode;
 /** 仮想デスクトップ。木の根を 1 つずつ持つ。 */
 export type Workspace = { id: string; name: string; rootId: string };
 
+/**
+ * ホストの窓の外へ出した窓。OS の窓 1 つを 1 組のタイルとして使う。
+ * 根は、中の窓を 1 つだけ最大化して持つ自由配置。中の窓の見出しが OS の窓の見出しになる。
+ */
+export type OuterWindow = { id: string; rootId: string; bounds: Rect };
+
 export type LayoutDoc = {
   version: 2;
   /** OS のウィンドウ。どのデスクトップを出しているかを持つ。 */
   windows: { bounds: Rect; workspace: string }[];
   workspaces: Workspace[];
   nodes: Record<string, LayoutNode>;
+  outer?: OuterWindow[];
 };
 
 /** アプリを選んでいない葉。シェルがアプリの選び手を出す（Blender の、枠と中身の種類を分ける考え）。 */
@@ -63,6 +71,12 @@ export type LayoutAction =
   | { type: 'rects'; parent: string; rects: Record<string, Rect> }
   /** いくつかのアクションを順に当て、undo では 1 回で戻す。 */
   | { type: 'batch'; actions: LayoutAction[] }
+  /** デスクトップの大きさが変わった。整列した枠を新しい大きさへ伸ばす。 */
+  | { type: 'fit'; parent: string; area: { width: number; height: number } }
+  /** node をホストの窓の外へ出し、OS の窓 id にする。bounds は画面の座標。 */
+  | { type: 'outer/open'; node: string; id: string; bounds: Rect }
+  | { type: 'outer/close'; id: string }
+  | { type: 'outer/bounds'; id: string; bounds: Rect }
   | { type: 'ws/add'; name: string }
   | { type: 'ws/switch'; id: string }
   | { type: 'ws/rename'; id: string; name: string }
@@ -83,6 +97,8 @@ export type Boot = {
   /** 互換のアプリが包む、いまのダッシュボードの画面の URL。 */
   legacyBase: string;
   startedAt: number;
+  /** この画面が外へ出した窓なら、その id。ホストの窓なら無い。 */
+  winId?: string;
 };
 
 export type Metrics = { startupMs?: number; switchMs?: number; memoryMb: number; processes: number };
@@ -98,6 +114,17 @@ export type ShellApi = {
   reportSwitch: (ms: number) => void;
   onMetrics: (fn: (m: Metrics) => void) => void;
   onServer: (fn: (s: ServerStatus) => void) => void;
+  /** ほかの窓の画面が保存した葉の値。葉が窓を移っても、前の中身で開くため。 */
+  onState: (fn: (leafId: string, version: number, value: unknown) => void) => void;
+  /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
+  win: {
+    drag: (id: string, x: number, y: number, ox: number, oy: number) => void;
+    /** 離した。ほかの外の窓の上ならペインかタブとして入る。 */
+    drop: (id: string, x: number, y: number) => void;
+    op: (id: string, op: 'minimize' | 'maximize') => void;
+    /** 外の窓がドラッグされてきたとき、この窓のどこに入るか。undefined で消す。 */
+    onHint: (fn: (zone: Zone | undefined) => void) => void;
+  };
   pane: {
     place: (paneId: string, rect: Rect) => void;
     /** 画像に替えて隠す。重なりやドラッグの間に使う（VS Code の方式）。 */

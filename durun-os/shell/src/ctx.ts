@@ -1,8 +1,25 @@
 // シェルの中で共有する値。木の写しはメインから届くたびに差し替わる。
-import { appOf, type Boot, EMPTY_APP, type LayoutAction, type LayoutDoc } from '@durun-os/system';
+import { activeWorkspace, appOf, type Boot, EMPTY_APP, type LayoutAction, type LayoutDoc } from '@durun-os/system';
 
 /** doc はメインから届いた木。view は画面に描いている木で、ドラッグの間だけ組み替えた後の木になる。 */
 export const shellState: { boot: Boot; doc: LayoutDoc; view: LayoutDoc } = { boot: undefined as unknown as Boot, doc: undefined as unknown as LayoutDoc, view: undefined as unknown as LayoutDoc };
+
+/** この画面が外へ出した窓なら、その id。 */
+export const outerWin = (): string | undefined => shellState.boot?.winId;
+
+/** この画面が描く根。外へ出した窓ならその窓の根、ホストの窓なら今のデスクトップの根。窓がもう無ければ undefined。 */
+export const rootOf = (doc: LayoutDoc): string | undefined => {
+  const id = outerWin();
+  return id ? doc.outer?.find((o) => o.id === id)?.rootId : activeWorkspace(doc).rootId;
+};
+
+/** この画面が生かしておく葉の根。ホストの窓は、ほかのデスクトップの葉も置き場で生かしておく。 */
+export const keptRoots = (doc: LayoutDoc): string[] => {
+  const id = outerWin();
+  if (!id) return doc.workspaces.map((w) => w.rootId);
+  const r = rootOf(doc);
+  return r ? [r] : [];
+};
 
 let previewListener: ((d: LayoutDoc | undefined) => void) | undefined;
 export const onPreview = (fn: (d: LayoutDoc | undefined) => void): void => {

@@ -6,7 +6,8 @@ import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
 import type { Rect } from '@durun-os/sdk';
 import { TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
-import type { Boot, LayoutAction, LayoutDoc, LayoutNode, Metrics, ServerStatus } from '@durun-os/system/types';
+import type { Boot, LayoutAction, LayoutDoc, LayoutNode, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
 import { linkServer } from './serverLink.ts';
@@ -18,7 +19,8 @@ const DATA_DIR = process.env.DURUN_OS_DATA_DIR ?? join(homedir(), '.durun-os');
 const LEGACY_PORT = Number(process.env.DURUN_DASHBOARD_PORT ?? 7337);
 const SHELL_ORIGIN = 'app://shell';
 const METRICS_MS = 2000;
-const SHOT_DELAY_MS = 4000;
+/** 起動から撮るまで。試しのスクリプトが長いときは DURUN_OS_SHOT_DELAY で延ばす。 */
+const SHOT_DELAY_MS = Number(process.env.DURUN_OS_SHOT_DELAY) || 4000;
 
 if (process.env.DURUN_OS_USER_DATA) app.setPath('userData', process.env.DURUN_OS_USER_DATA);
 app.setAppUserModelId('dev.durun.os');
@@ -32,8 +34,13 @@ let doc: LayoutDoc = store.loadDoc();
 let win: BrowserWindow | null = null;
 const metrics: Metrics = { memoryMb: 0, processes: 0 };
 
+/** ホストの窓の画面にだけ送る。タスクバーが使う値。 */
 const send = (channel: string, value: unknown): void => {
   if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+};
+/** 外へ出した窓を含め、全部の画面に送る。木とペインの様子はどの窓でも描く。 */
+const broadcast = (channel: string, ...args: unknown[]): void => {
+  for (const w of [win, ...outers.all()]) if (w && !w.isDestroyed()) w.webContents.send(channel, ...args);
 };
 
 const blocked = (url: string): boolean => {
@@ -58,7 +65,7 @@ const syncPanes = (): void => {
 const HISTORY_LIMIT = 100;
 const past: LayoutDoc[] = [];
 const future: LayoutDoc[] = [];
-const sendLayout = (): void => send('layout', { doc, history: { canUndo: past.length > 0, canRedo: future.length > 0 } });
+const sendLayout = (): void => broadcast('layout', { doc, history: { canUndo: past.length > 0, canRedo: future.length > 0 } });
 
 /** undo と redo。木を戻しても、葉の保存値は残しているので、閉じた葉は前の中身で開き直る。 */
 const travel = (from: LayoutDoc[], to: LayoutDoc[]): LayoutDoc | undefined => {
@@ -85,6 +92,7 @@ const apply = (action: LayoutAction): void => {
   doc = next;
   store.saveDoc(doc);
   syncPanes();
+  outers.sync();
   sendLayout();
 };
 
@@ -94,12 +102,26 @@ const panes = createPanes({
     return win;
   },
   blocked,
-  publish: (v) => send('pane:view', v),
+  publish: (v) => broadcast('pane:view', v),
   onUrl: (paneId, url) => {
     const leaf = doc.nodes[paneId];
     if (leaf?.kind === 'leaf' && leaf.intent.target !== url) apply({ type: 'intent', leaf: paneId, intent: { ...leaf.intent, target: url } });
   },
   onLeases: (rows) => link.setLeases(rows),
+});
+
+const outers = createOuters({
+  doc: () => doc,
+  apply: (a) => apply(a),
+  create: (o: OuterWindow) => {
+    const w = new BrowserWindow({ ...o.bounds, frame: false, show: false, minWidth: 200, minHeight: 120, title: 'durun-os', backgroundColor: '#ece9d8', webPreferences: shellPrefs() });
+    prepareShell(w);
+    // 掴んだまま出てくる窓なので、手前に出しても入力は奪わない。
+    w.once('ready-to-show', () => w.showInactive());
+    void w.loadURL(`${SHELL_ORIGIN}/index.html`);
+    return w;
+  },
+  release: (w) => panes.release(w),
 });
 
 let serverStatus: ServerStatus | undefined;
@@ -114,11 +136,20 @@ const link = linkServer({
 });
 
 const registerIpc = (): void => {
-  ipcMain.handle('boot', (): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now() }));
+  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender) }));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
-  ipcMain.on('state', (_e, leafId: string, version: number, value: unknown) => store.saveState(leafId, version, value));
+  ipcMain.on('state', (e, leafId: string, version: number, value: unknown) => {
+    store.saveState(leafId, version, value);
+    // 葉が別の窓へ移ったとき、移った先の画面が今の中身で開けるよう、ほかの画面にも知らせる。
+    for (const w of [win, ...outers.all()]) if (w && !w.isDestroyed() && w.webContents !== e.sender) w.webContents.send('state', leafId, version, value);
+  });
+  ipcMain.on('win:drag', (_e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy));
+  ipcMain.on('win:drop', (_e, id: string, x: number, y: number) => outers.drop(id, x, y));
+  ipcMain.on('win:op', (_e, id: string, op: 'minimize' | 'maximize') => outers.op(id, op));
   ipcMain.handle('sessions', () => link.sessions());
-  ipcMain.on('ready', () => {
+  ipcMain.on('ready', (e) => {
+    // 起動の計測と試しのスクリプトは、ホストの窓が描き終えたときだけ。
+    if (e.sender !== win?.webContents) return;
     metrics.startupMs = Math.round(performance.now());
     console.log(`startup ${metrics.startupMs}ms`);
     send('metrics', metrics);
@@ -130,8 +161,8 @@ const registerIpc = (): void => {
     metrics.switchMs = Math.round(ms);
     console.log(`switch ${metrics.switchMs}ms`);
   });
-  ipcMain.on('pane:place', (_e, id: string, r: Rect) => panes.place(id, r));
-  ipcMain.handle('pane:freeze', (_e, id: string) => panes.freeze(id));
+  ipcMain.on('pane:place', (e, id: string, r: Rect) => panes.place(id, r, BrowserWindow.fromWebContents(e.sender)));
+  ipcMain.handle('pane:freeze', (e, id: string) => panes.freeze(id, BrowserWindow.fromWebContents(e.sender)));
   ipcMain.on('pane:navigate', (_e, id: string, url: string) => panes.navigate(id, url));
   ipcMain.on('pane:history', (_e, id: string, op: 'back' | 'forward' | 'reload') => panes.history(id, op));
   ipcMain.on('pane:lend', (_e, id: string, sessionId: string, name: string, minutes: number) => panes.lend(id, sessionId, name, minutes));
@@ -147,6 +178,9 @@ const autoLend = (): void => {
   // 窓やペインが隠れている間もエージェントが操作できるかを試す。
   if (process.env.DURUN_OS_HIDE === 'minimize') win?.minimize();
   if (process.env.DURUN_OS_HIDE === 'freeze' && first) void panes.freeze(first);
+  // ホストの窓の大きさを変えたときの追従を試す。DURUN_OS_RESIZE=ミリ秒:幅:高さ。
+  const [after, rw, rh] = (process.env.DURUN_OS_RESIZE ?? '').split(':').map(Number);
+  if (after && rw && rh) setTimeout(() => win?.setSize(rw, rh), after);
   // 画面の操作を試す。人間のクリックの代わりに、シェルの中でスクリプトを動かす。
   if (process.env.DURUN_OS_EVAL && win) console.log(`content ${JSON.stringify(screen.dipToScreenRect(win, win.getContentBounds()))} scale ${screen.getDisplayMatching(win.getBounds()).scaleFactor}`);
   if (process.env.DURUN_OS_EVAL) void win?.webContents.executeJavaScript(process.env.DURUN_OS_EVAL).catch((e: Error) => console.error(e.message));
@@ -155,7 +189,11 @@ const autoLend = (): void => {
 /** ビューと子ウィンドウを含めた画面そのものを撮る。capturePage はビューを含まない。 */
 const shot = (file: string): Promise<void> => {
   if (!win) return Promise.resolve();
-  const r = screen.dipToScreenRect(win, win.getBounds());
+  // 外へ出した窓も写るよう、全部の窓を囲む四角を撮る。
+  const rects = [win, ...outers.all()].map((w) => screen.dipToScreenRect(w, w.getBounds()));
+  const x0 = Math.min(...rects.map((q) => q.x));
+  const y0 = Math.min(...rects.map((q) => q.y));
+  const r = { x: x0, y: y0, width: Math.max(...rects.map((q) => q.x + q.width)) - x0, height: Math.max(...rects.map((q) => q.y + q.height)) - y0 };
   const script = [
     'Add-Type -AssemblyName System.Drawing',
     'Add-Type -MemberDefinition \'[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();\' -Name W -Namespace N',
@@ -181,32 +219,37 @@ const serveShell = (): void => {
   });
 };
 
-const createWindow = (): void => {
-  const bounds = doc.windows[0]?.bounds;
-  win = new BrowserWindow({
-    ...bounds,
-    show: false,
-    title: 'durun-os',
-    backgroundColor: '#3a6ea5',
-    webPreferences: { preload: join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true },
-  });
-  win.setMenuBarVisibility(false);
-  if (process.env.DURUN_OS_SHOT || process.env.DURUN_OS_EVAL) win.setAlwaysOnTop(true);
-  win.webContents.on('console-message', (e) => console.log('[shell]', e.message));
+function shellPrefs(): Electron.WebPreferences {
+  return { preload: join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true };
+}
+
+/** シェルを載せる窓に共通の設定。ホストの窓にも外へ出した窓にも使う。 */
+function prepareShell(w: BrowserWindow): void {
+  w.setMenuBarVisibility(false);
+  if (process.env.DURUN_OS_SHOT || process.env.DURUN_OS_EVAL) w.setAlwaysOnTop(true);
+  w.webContents.on('console-message', (e) => console.log('[shell]', e.message));
   // シェル自身は app:// の外へ移らない。
-  win.webContents.on('will-navigate', (e, url) => {
+  w.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith(SHELL_ORIGIN)) e.preventDefault();
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
+const createWindow = (): void => {
+  const bounds = doc.windows[0]?.bounds;
+  win = new BrowserWindow({ ...bounds, show: false, title: 'durun-os', backgroundColor: '#3a6ea5', webPreferences: shellPrefs() });
+  prepareShell(win);
   win.once('ready-to-show', () => win?.show());
   win.on('close', () => {
     if (!win) return;
+    outers.quit();
     const [w] = doc.windows;
     if (w) doc = { ...doc, windows: [{ ...w, bounds: win.getBounds() }, ...doc.windows.slice(1)] };
     store.saveDoc(doc);
   });
   win.on('closed', () => app.quit());
   syncPanes();
+  outers.sync();
   void win.loadURL(`${SHELL_ORIGIN}/index.html`);
   setInterval(() => {
     const all = app.getAppMetrics();
