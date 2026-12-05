@@ -42,22 +42,25 @@ const tool = async (name, args = {}) => {
   return { text, isError: r.isError };
 };
 
-const pane = (action, args = {}) => tool('pane', { action, ...args });
+const os = (command, args = {}) => tool('durun-os', { command, args });
+const browser = (verb, args = {}) => os(`browser ${verb}`, args);
 
 try {
   await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'durun-os-agent', version: '0' } });
   const { tools } = await call('tools/list', {});
   console.log('ツール:', tools.map((t) => t.name).join(', '));
-  const first = await pane('snapshot');
+  await os('help');
+  await os('browser help');
+  const first = await browser('snapshot');
   if (first.isError) process.exit(1);
-  await pane('navigate', { url });
-  const snap = await pane('snapshot');
+  await browser('navigate', { url });
+  const snap = await browser('snapshot');
   const link = /- link "[^"]+" \[ref=(e\d+)\]/.exec(snap.text.split('\n').slice(20).join('\n'));
-  if (link) await pane('click', { ref: link[1] });
-  const search = /- (?:searchbox|textbox|combobox) "[^"]*" \[ref=(e\d+)\]/.exec((await pane('snapshot')).text);
-  if (search) await pane('type', { ref: search[1], text: 'Electron', submit: true });
-  await pane('scroll', { dy: 400 });
-  await pane('screenshot');
+  if (link) await browser('click', { ref: link[1] });
+  const search = /- (?:searchbox|textbox|combobox) "[^"]*" \[ref=(e\d+)\]/.exec((await browser('snapshot')).text);
+  if (search) await browser('type', { ref: search[1], text: 'Electron', submit: true });
+  await browser('scroll', { dy: 400 });
+  await browser('screenshot');
 } finally {
   rmSync(sessionFile, { force: true });
 }

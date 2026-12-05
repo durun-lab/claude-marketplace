@@ -172,11 +172,11 @@ export const manifest = defineApp({
     ui: "apps/pr-review/dist/ui.js",
     service: "apps/pr-review/dist/service.js",
   },
-  // 外から呼べる操作。キー、MIDI、OSC、ワークフロー、セッションから同じ名前で呼ぶ
+  // 外から呼べる操作。id は操作だけで、キー、MIDI、OSC、ワークフロー、セッションから「durun-os pr-review next-file」の形で呼ぶ
   commands: [
-    { id: "pr-review.nextFile", title: "次のファイル", args: [] },
-    { id: "pr-review.approve", title: "承認", args: [], confirm: true },
-    { id: "pr-review.scroll", title: "スクロール", args: [{ name: "amount", type: "number", range: [-1, 1] }] },
+    { id: "next-file", title: "次のファイル", args: [] },
+    { id: "approve", title: "承認", args: [], confirm: true },
+    { id: "scroll", title: "スクロール", args: [{ name: "amount", type: "number", range: [-1, 1] }] },
   ],
   // ほかのアプリと交わすイベント
   events: { emits: ["pr.reviewSubmitted"], subscribes: ["session.branchChanged"] },
@@ -280,7 +280,7 @@ menus: {
     { label: "ファイル", items: ["pr-review.refresh", "-", "pr-review.openInBrowser"] },
     { label: "表示", items: ["pr-review.toggleViewed"] },
   ],
-  toolbar: ["pr-review.prevFile", "pr-review.nextFile", "-", "pr-review.approve"],
+  toolbar: ["prev-file", "next-file", "-", "approve"],
   // 右クリックした対象の種類ごとの項目。when で出す場面を絞る
   context: [
     { target: "file", items: ["pr-review.openInEditor", "pr-review.copyPath"] },
@@ -573,16 +573,33 @@ durun-os/
 
 ## MCP のツール
 
-セッションの文脈を圧迫しないよう、MCP のツールは種類ごとに 1 つにまとめ、操作は引数（`action`）で選ぶ。ペインの 6 つの操作は `pane` ツール 1 つにした。
+MCP のツールは `durun-os` 1 つだけにする。命令は CLI と同じ階層で書き、セッションは `command` に「<範囲> <操作>」を、引数を `args` に渡す。セッションの文脈に載るツールの定義を、アプリが増えても 1 つ分に保つため。
+
+### 命令の決まり
+
+```
+durun-os help                    範囲の一覧
+durun-os <範囲> help             その範囲の操作と引数
+durun-os <範囲> <操作>           操作を呼ぶ。引数は args に渡す
+```
+
+- 段は 2 つで固定する。3 段目は作らず、細かい違いは引数で表す。
+- 範囲はアプリの id（`browser`、`notes` など）か、OS 全体の命令をまとめる `os`。
+- 操作は動詞で、小文字とハイフンだけ（`snapshot`、`next-file`）。`help` は予約する。
+- アプリのマニフェストの `commands` の id は操作だけを書き（`next-file`）、範囲はアプリの id から決まる。キー、MIDI、ワークフローからも同じ「<アプリの id> <操作>」で呼ぶ。
+- 名前の決まりは、サーバーが登録するときに確かめて落とす（`server/src/commands.ts`）。
 
 | 先行事例 | 採るもの |
 |---|---|
-| GitHub の MCP サーバー | 似た操作を `issue_read` などにまとめ、`method` の引数で選ぶ |
+| git、gh、kubectl | 名詞（範囲）の下に動詞（操作）を置く 2 段の階層。`help` で下の段を一覧する |
 | durun-dashboard の `mm_tool`、`fl_gopher` | 1 つのツールで、相手側の多くの操作を名前で呼び分ける |
-| Atlassian の MCP サーバー | よく使う少数のツールだけを並べ、ほかは `discover` で探して `execute` で呼ぶ |
+| Atlassian の MCP サーバー | よく使う少数のツールだけを並べ、ほかは `discover` で探して `execute` で呼ぶ。durun-os では `help` が discover に当たる |
+| VS Code のコマンド | 操作に、拡張の名前で区切った id を付け、どの入口からも同じ id で呼ぶ |
 | Playwright MCP（避ける例） | 操作ごとに 20 以上のツールを並べ、どのセッションの文脈にも定義が載る |
 
-これから足すもの: アプリの操作（マニフェストの `commands`）は、アプリごとにツールを足さず、一覧を返す `list` と、名前で呼ぶ `run` の 2 つの action を持つ 1 つのツールにまとめる（Atlassian の discover と execute に倣う）。
+いまある範囲は `browser` だけ（人間が貸したペインを操作する 6 つの操作）。サーバーが命令の表を持っている。
+
+これから足すもの: アプリの命令は、ホストがマニフェストの `commands` をサーバーへ登録し、サーバーがホストへ中継する。範囲 `os` には、開いているアプリや窓の一覧などを置く。
 
 ## モック
 
@@ -610,7 +627,7 @@ durun-os/
 | システム層の置き場所 | 木の権威はメイン。木は素の TS（`system/src/layout.ts`）で、アクションを `reduce` に通す。画面側（`system/src/apps.ts`）は、アプリの登録と mount、保存値の版の照合、ペインの生かし方を持つ | VS Code（メインがウィンドウを持つ）、Wave Terminal（アクション） |
 | サーバー | `durun-dashboard/server` を使わず、`durun-os/server` に新しく書く。ポートは 7340、データは `~/.durun-os` | — |
 | サーバーの守り | 起動ごとのトークンを `DURUN_OS_DATA_DIR/native-token` に置き、`/api/host/*` は `x-durun-token` で照合する。MCP は `x-claude-pid` で呼び手を決める（`headersHelper` でトークンを付けるのは未着手） | Jupyter のトークン |
-| ペインの守り | エージェントは CDP を直に触らず、`pane` ツールの 6 つの action（snapshot・navigate・click・type・scroll・screenshot）だけを使う。中で使う CDP のメソッドは許可リスト（Runtime、クッキー、Storage は入れない）。貸し出しの権威はメインで、サーバーとメインの両方で照らす。貸し出しは保存せず、再起動で消える。ペインは `persist:agent-pane` のパーティションで開き、サーバーとダッシュボードのオリジン、`app://` へは移らせない | Chrome 拡張の `activeTab`、Playwright MCP のアクセシビリティツリーと ref |
+| ペインの守り | エージェントは CDP を直に触らず、`durun-os browser` の 6 つの操作（snapshot・navigate・click・type・scroll・screenshot）だけを使う。中で使う CDP のメソッドは許可リスト（Runtime、クッキー、Storage は入れない）。貸し出しの権威はメインで、サーバーとメインの両方で照らす。貸し出しは保存せず、再起動で消える。ペインは `persist:agent-pane` のパーティションで開き、サーバーとダッシュボードのオリジン、`app://` へは移らせない | Chrome 拡張の `activeTab`、Playwright MCP のアクセシビリティツリーと ref |
 | 重なりの方式 | A（スクリーンショット差し替え）。判定と、替えている間に窓の外へ出すことは「作業場の構成」の節 | VS Code |
 | 木と保存値の形 | 木は「作業場の構成」の節の `LayoutDoc` に、`free` は矩形と重なり順、`split` は向きと比率を `props` に持つ。開き直す値（URL、セッションの id）は葉の Intent に書く。アプリの保存値は葉の id ごとに `{ version, value }` で持ち、版が違えば `migrate` に通す | iOS の scene、Android の保存値 |
 | サーバーを `utilityProcess` に載せるか | 載せない。別のプロセスのままにする | — |
@@ -620,8 +637,8 @@ durun-os/
 2 つ目のモックで分かった課題:
 
 - 互換のチャットは、iframe にダッシュボードの画面全体が入る。セッション 1 つだけを出す道が要る。
-- 本物のセッションから `pane` を呼ぶには、プラグインの `.mcp.json` に durun-os のサーバーを足す必要がある。Windows では headersHelper の `$PPID` が claude の PID にならないので、呼び手の決め方も要る。
-- 窓を最小化している間は `pane` の screenshot が撮れない（ほかの操作は通る）。窓の外へ出したペインで scroll が効いていない疑いがある。
+- 本物のセッションから `durun-os` を呼ぶには、プラグインの `.mcp.json` に durun-os のサーバーを足す必要がある。Windows では headersHelper の `$PPID` が claude の PID にならないので、呼び手の決め方も要る。
+- 窓を最小化している間は `durun-os browser screenshot` が撮れない（ほかの操作は通る）。窓の外へ出したペインで scroll が効いていない疑いがある。
 - 隠れた窓でも操作できるよう、Chromium の `CalculateNativeWinOcclusion` を切った。その分、裏でも描画し続ける。
 - ペインの上でドラッグを離したときの直しは、本物のマウスでは確かめていない。
 

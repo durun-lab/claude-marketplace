@@ -1,11 +1,9 @@
-// ホストのブラウザペインを、人間が貸したセッションにだけ MCP ツールで操作させる。
-// ペインと貸し出しの権威はホストにある。サーバーは貸し出しの写しを持ち、ツールの呼び出しをホストへ中継する。
+// ホストのブラウザペインを、人間が貸したセッションにだけ durun-os browser の命令で操作させる。
+// ペインと貸し出しの権威はホストにある。サーバーは貸し出しの写しを持ち、命令をホストへ中継する。
 import crypto from 'node:crypto';
 import type { ServerResponse } from 'node:http';
+import { type Command, text, type ToolResult } from './commands.ts';
 import type { PaneCall, PaneLease, PaneMethod, PaneReply } from './protocol.ts';
-
-type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
-export type ToolResult = { content: ToolContent[]; isError?: boolean };
 
 const CALL_TIMEOUT_MS = 30_000;
 const KEEPALIVE_MS = 15_000;
@@ -76,50 +74,29 @@ const relay = (lease: PaneLease, method: PaneMethod, params: Record<string, unkn
     host?.write(`data: ${JSON.stringify(call)}\n\n`);
   });
 
-const ACTIONS: readonly PaneMethod[] = ['snapshot', 'navigate', 'click', 'type', 'scroll', 'screenshot'];
+const PANE_ARG = '貸しているペインが複数あるときだけ、操作するペインの id';
 
-const fail = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
+/** 貸されたペインを選び、ホストへ中継して、答えをツールの結果にする。 */
+const onPane =
+  (method: PaneMethod) =>
+  async (sessionId: string, args: Record<string, unknown>): Promise<ToolResult> => {
+    const { pane, ...params } = args;
+    const lease = pickLease(leases, sessionId, typeof pane === 'string' ? pane : undefined, Date.now(), host !== undefined);
+    if (typeof lease === 'string') return text(lease, true);
+    const reply = await relay(lease, method, params);
+    if (reply.error) return text(reply.error, true);
+    const content: ToolResult['content'] = [];
+    if (reply.text) content.push({ type: 'text', text: reply.text });
+    if (reply.image) content.push({ type: 'image', data: reply.image, mimeType: 'image/png' });
+    return { content };
+  };
 
-/** pane ツールの 1 回の呼び出し。action で操作を選ぶ。 */
-export const callPane = async (sessionId: string, args: Record<string, unknown>): Promise<ToolResult> => {
-  const { pane, action, ...params } = args;
-  const method = ACTIONS.find((a) => a === action);
-  if (!method) return fail(`action に ${ACTIONS.join('、')} のどれかを渡してください。`);
-  const lease = pickLease(leases, sessionId, typeof pane === 'string' ? pane : undefined, Date.now(), host !== undefined);
-  if (typeof lease === 'string') return fail(lease);
-  const reply = await relay(lease, method, params);
-  if (reply.error) return fail(reply.error);
-  const content: ToolContent[] = [];
-  if (reply.text) content.push({ type: 'text', text: reply.text });
-  if (reply.image) content.push({ type: 'image', data: reply.image, mimeType: 'image/png' });
-  return { content };
-};
-
-// 操作ごとにツールを分けず、1 つのツールの action で選ぶ。セッションの文脈に載るツールの定義を小さく保つため。
-export const PANE_TOOL = {
-  name: 'pane',
-  description: [
-    '人間がこのセッションに貸したブラウザペインを操作する。貸されている間だけ使える。action で操作を選ぶ。',
-    'snapshot: URL、タイトル、アクセシビリティツリーを返す。各要素に ref（e12 など）が付く。クッキーとストレージは読めない。',
-    'navigate: url を開く。history に back・forward・reload を渡すと履歴を移る。',
-    'click: ref の要素の中央をクリックする。',
-    'type: text を入力する。ref を渡すとその要素をクリックしてから入力し、submit が true なら最後に Enter を押す。',
-    'scroll: dy ピクセルだけ縦にスクロールする（正なら下へ）。',
-    'screenshot: 見えている範囲を PNG で返す。',
-  ].join('\n'),
-  inputSchema: {
-    type: 'object',
-    properties: {
-      action: { type: 'string', enum: ACTIONS },
-      pane: { type: 'string', description: '貸しているペインが複数あるときだけ、操作するペインの id。' },
-      url: { type: 'string' },
-      history: { type: 'string', enum: ['back', 'forward', 'reload'] },
-      ref: { type: 'string' },
-      text: { type: 'string' },
-      submit: { type: 'boolean' },
-      dy: { type: 'number' },
-    },
-    required: ['action'],
-  },
-};
-
+/** durun-os browser の命令。人間がこのセッションに貸したペインだけを操作する。 */
+export const BROWSER_COMMANDS: Command[] = [
+  { scope: 'browser', verb: 'snapshot', summary: 'URL、タイトル、アクセシビリティツリーを返す。各要素に ref（e12 など）が付く。クッキーとストレージは読めない', args: { pane: PANE_ARG }, run: onPane('snapshot') },
+  { scope: 'browser', verb: 'navigate', summary: 'URL を開くか、履歴を移る', args: { url: '開く URL', history: 'back・forward・reload のどれか（url の代わり）', pane: PANE_ARG }, run: onPane('navigate') },
+  { scope: 'browser', verb: 'click', summary: 'ref の要素の中央をクリックする', args: { ref: 'snapshot が返した ref', pane: PANE_ARG }, run: onPane('click') },
+  { scope: 'browser', verb: 'type', summary: '文字を入力する', args: { text: '入力する文字', ref: '先にクリックする要素の ref（省略可）', submit: 'true なら最後に Enter を押す', pane: PANE_ARG }, run: onPane('type') },
+  { scope: 'browser', verb: 'scroll', summary: '縦にスクロールする', args: { dy: 'ピクセル。正なら下へ', pane: PANE_ARG }, run: onPane('scroll') },
+  { scope: 'browser', verb: 'screenshot', summary: '見えている範囲を PNG で返す', args: { pane: PANE_ARG }, run: onPane('screenshot') },
+];

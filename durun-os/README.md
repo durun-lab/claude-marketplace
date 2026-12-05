@@ -9,7 +9,7 @@ cd durun-os
 pnpm install
 pnpm start      # サーバー（7340）とホストを起動する
 pnpm sandbox    # データと CLAUDE_CONFIG_DIR を一時ディレクトリに分けて起動する（7341）
-pnpm agent      # sandbox の間に別のターミナルで。セッションの代わりに MCP から pane ツールを呼ぶ
+pnpm agent      # sandbox の間に別のターミナルで。セッションの代わりに MCP から durun-os browser の命令を呼ぶ
 pnpm check / pnpm test
 ```
 

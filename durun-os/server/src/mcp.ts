@@ -1,11 +1,14 @@
-// MCP（Streamable HTTP）の入口。応答はどれも 1 回の JSON で返す。
+// MCP（Streamable HTTP）の入口。ツールは durun-os 1 つで、命令は commands.ts の決まりで呼び分ける。応答はどれも 1 回の JSON で返す。
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { callPane, PANE_TOOL, type ToolResult } from './panes.ts';
+import { createRegistry, DURUN_OS_TOOL, text } from './commands.ts';
+import { BROWSER_COMMANDS } from './panes.ts';
 
 const FALLBACK_PROTOCOL = '2025-06-18';
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
-const INSTRUCTIONS = 'durun-os は、人間が使うデスクトップ環境です。pane ツールは、人間がブラウザペインをこのセッションに貸している間だけ使えます。最初に action: snapshot で読み、返った ref を click と type に渡してください。';
+const INSTRUCTIONS = 'durun-os は、人間とエージェントが使うデスクトップ環境です。durun-os ツールの command に「<範囲> <操作>」を書いて呼びます。何ができるかは command: "help" で読んでください。durun-os browser の命令は、人間がブラウザペインをこのセッションに貸している間だけ使えます。';
+
+const registry = createRegistry([...BROWSER_COMMANDS]);
 
 type RpcId = string | number | null;
 type RpcMessage = { id?: RpcId; method?: string; params?: Record<string, unknown> };
@@ -13,8 +16,6 @@ type RpcMessage = { id?: RpcId; method?: string; params?: Record<string, unknown
 const send = (res: ServerResponse, body: object): void => {
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', ...body }));
 };
-
-const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) });
 
 /** 呼び手のセッションを決める。決められなければ undefined。 */
 export type SessionOf = (req: IncomingMessage) => string | undefined;
@@ -31,14 +32,15 @@ export const handleMcp = async (req: IncomingMessage, res: ServerResponse, body:
     case 'ping':
       return send(res, { id: msg.id, result: {} });
     case 'tools/list':
-      return send(res, { id: msg.id, result: { tools: [PANE_TOOL] } });
+      return send(res, { id: msg.id, result: { tools: [DURUN_OS_TOOL] } });
     case 'tools/call': {
       const sessionId = sessionOf(req);
       const name = String(msg.params?.name ?? '');
-      const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
-      if (name !== PANE_TOOL.name) return send(res, { id: msg.id, result: text(`知らないツールです: ${name}`, true) });
+      const args = (msg.params?.arguments ?? {}) as { command?: unknown; args?: unknown };
+      if (name !== DURUN_OS_TOOL.name) return send(res, { id: msg.id, result: text(`知らないツールです: ${name}`, true) });
       if (!sessionId) return send(res, { id: msg.id, result: text('呼び出し元のセッションを特定できません。', true) });
-      return send(res, { id: msg.id, result: await callPane(sessionId, args) });
+      const commandArgs = args.args && typeof args.args === 'object' ? (args.args as Record<string, unknown>) : {};
+      return send(res, { id: msg.id, result: await registry.run(sessionId, String(args.command ?? ''), commandArgs) });
     }
     default:
       return send(res, { id: msg.id, error: { code: METHOD_NOT_FOUND, message: `Method not found: ${String(msg.method)}` } });
