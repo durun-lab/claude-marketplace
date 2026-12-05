@@ -117,4 +117,5 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   migrate?: (old: unknown, fromVersion: number) => S | undefined;
 };
 
-export { Button } from '@durun-os/ui';
+// 部品とその props の型。見た目はスキン（<html data-skin>）に従う。
+export * from '@durun-os/ui';

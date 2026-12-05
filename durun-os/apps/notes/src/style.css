@@ -1,7 +1,7 @@
 .notes { display: flex; flex-direction: column; height: 100%; }
 .notes ul { flex: 1; margin: 0; padding: 4px; overflow: auto; list-style: none; }
-.notes li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-bottom: 1px dotted #ccc; }
+.notes li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-bottom: 1px dotted var(--sep-dark); }
 .notes li > span { flex: 1; overflow-wrap: anywhere; }
-.notes li.empty { color: #888; }
-.notes form { padding: 4px; border-top: 1px solid #aca899; background: #f1efe2; }
-.notes input { width: 100%; padding: 3px 4px; border: 1px solid #7f9db9; }
+.notes li.empty { color: var(--text-disabled); }
+.notes-input { display: flex; padding: 4px; border-top: 1px solid var(--sep-dark); background: var(--face); }
+.notes-input > * { flex: 1; }

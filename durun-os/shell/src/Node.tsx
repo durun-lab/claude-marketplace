@@ -106,14 +106,16 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
     dispatch({ type: 'activeTab', parent: node.id, child: c });
   };
   return (
-    <div class="tabs">
-      <div class="tabstrip" data-drop="tabbar" data-node={node.id} onContextMenu={onContext(() => containerMenu(doc, node))}>
+    <div class="ui-tabs tabs">
+      <div class="ui-tablist tabstrip" role="tablist" data-drop="tabbar" data-node={node.id} onContextMenu={onContext(() => containerMenu(doc, node))}>
         {node.children.map((c) => {
           const label = `${iconOf(doc, c)} ${titleOf(doc, c)}`;
           return (
             <div
               key={c}
-              class={`tab${c === active ? ' on' : ''}`}
+              class="ui-tab tab"
+              role="tab"
+              aria-selected={c === active}
               onPointerDown={(e) => dragLive(e, c, () => select(c), (e.currentTarget as HTMLElement).closest('.tabs')?.querySelector<HTMLElement>('.tab-body') ?? undefined)}
               onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', node: c })}
               onContextMenu={onContext(() => (doc.nodes[c]?.kind === 'leaf' ? leafMenu(doc, c) : containerMenu(doc, doc.nodes[c] as ContainerNode)))}
@@ -137,7 +139,7 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
           +
         </button>
       </div>
-      <div class="tab-body">{active && (doc.nodes[active]?.kind === 'leaf' ? <LeafHost node={doc.nodes[active] as never} /> : <Node doc={doc} id={active} />)}</div>
+      <div class="ui-tabpanel tab-body" role="tabpanel">{active && (doc.nodes[active]?.kind === 'leaf' ? <LeafHost node={doc.nodes[active] as never} /> : <Node doc={doc} id={active} />)}</div>
     </div>
   );
 };

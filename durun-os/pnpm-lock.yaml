@@ -51,6 +51,15 @@ importers:
         specifier: workspace:*
         version: link:../../sdk
 
+  apps/ui-gallery:
+    dependencies:
+      '@durun-os/sdk':
+        specifier: workspace:*
+        version: link:../../sdk
+      preact:
+        specifier: ^10.29.8
+        version: 10.29.8
+
   hosts/electron:
     dependencies:
       '@durun-os/app-browser':
@@ -65,6 +74,9 @@ importers:
       '@durun-os/app-session-chat':
         specifier: workspace:*
         version: link:../../apps/session-chat
+      '@durun-os/app-ui-gallery':
+        specifier: workspace:*
+        version: link:../../apps/ui-gallery
       '@durun-os/sdk':
         specifier: workspace:*
         version: link:../../sdk

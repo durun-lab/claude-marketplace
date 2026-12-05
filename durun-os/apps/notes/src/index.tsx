@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useState } from 'preact/hooks';
-import { type AppModule, Button, defineApp, type SettingsHost } from '@durun-os/sdk';
+import { type AppModule, Button, defineApp, type SettingsHost, TextInput } from '@durun-os/sdk';
 
 const manifest = defineApp({
   id: 'notes',
@@ -56,14 +56,9 @@ const View = ({ model, settings }: { model: Model; settings: SettingsHost }) => 
         ))}
         {!s.items.length && <li class="empty">メモはまだありません。</li>}
       </ul>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          model.commit();
-        }}
-      >
-        <input value={s.draft} placeholder="メモを書いて Enter" onInput={(e) => model.setDraft(e.currentTarget.value)} />
-      </form>
+      <div class="notes-input">
+        <TextInput value={s.draft} placeholder="メモを書いて Enter" onInput={model.setDraft} onEnter={() => model.commit()} />
+      </div>
     </div>
   );
 };
