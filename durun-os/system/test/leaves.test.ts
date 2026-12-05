@@ -50,6 +50,7 @@ class FakeEl {
 const body = new FakeEl();
 
 const reports: LeafCounts[] = [];
+const awakeReports: string[][] = [];
 const saved: Record<string, unknown> = {};
 const paneCalls: string[] = [];
 let paneRefuses = false;
@@ -60,6 +61,7 @@ g.window = {
   shell: {
     saveState: (leafId: string, _v: number, value: unknown) => void (saved[leafId] = value),
     reportLeaves: (c: LeafCounts) => void reports.push(c),
+    bus: { awake: (apps: string[]) => void awakeReports.push(apps), read: async () => undefined, emit: async () => undefined, onMessage: () => undefined },
     pane: {
       suspend: async (id: string) => {
         paneCalls.push(`suspend ${id}`);
@@ -91,7 +93,7 @@ const counterApp = (id: string, extra: Partial<AppManifest> = {}): AppModule<App
   },
 });
 
-const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0 });
+const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0, settings: { version: 1, values: {} } });
 const intent: Intent = { action: 'view', type: 'x' };
 const noop = (): void => undefined;
 const slot = (): HTMLElement => {
@@ -126,6 +128,20 @@ beforeEach(() => {
   paneRefuses = false;
   reports.length = 0;
   sys.configureLeaves({ now: () => t, suspendAfterMs: 5 * MIN });
+});
+
+test('起きている葉を持つアプリだけをバスへ知らせる。同じアプリの葉が 1 枚でも見えていれば起きている', () => {
+  const b = boot();
+  const s1 = slot();
+  const s2 = slot();
+  show(s1, 'a', 'counter', b);
+  show(s2, 'b', 'counter', b);
+  sys.hideLeaf(s1, 'a');
+  assert.deepEqual(awakeReports.at(-1), ['counter']);
+  sys.hideLeaf(s2, 'b');
+  assert.deepEqual(awakeReports.at(-1), []);
+  show(s1, 'a', 'counter', b);
+  assert.deepEqual(awakeReports.at(-1), ['counter']);
 });
 
 test('裏に回って待ち時間がたつと suspended に落ち、起きるまで dispose される', async () => {

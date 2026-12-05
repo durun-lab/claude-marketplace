@@ -2,9 +2,19 @@
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useState } from 'preact/hooks';
-import { AppBoundary, type AppModule, Button, defineApp } from '@durun-os/sdk';
+import { AppBoundary, type AppModule, Button, defineApp, type SettingsHost, TextInput } from '@durun-os/sdk';
 
-const manifest = defineApp({ id: 'notes', title: 'メモ', icon: '📝', capabilities: ['storage'], stateVersion: 2, defaultSize: [320, 360] });
+const manifest = defineApp({
+  id: 'notes',
+  title: 'メモ',
+  icon: '📝',
+  capabilities: ['storage', 'settings'],
+  events: { emits: ['notes.changed'], subscribes: [] },
+  stateVersion: 2,
+  defaultSize: [320, 360],
+  // アプリも設定の項目を足せる。カテゴリを省いたので、コントロールパネルでは「メモ」の分野に入る。
+  settings: [{ key: 'notes.newestFirst', type: 'boolean', title: '新しいメモを上に並べる', default: false }],
+});
 
 /** 版 1 は下書きの文字列だけだった。版 2 で、確定したメモの一覧を足した。 */
 type NotesState = { items: string[]; draft: string };
@@ -27,13 +37,17 @@ const createModel = (initial: NotesState, save: (s: NotesState) => void) => {
 };
 type Model = ReturnType<typeof createModel>;
 
-const View = ({ model }: { model: Model }) => {
+const View = ({ model, settings }: { model: Model; settings: SettingsHost }) => {
   const [s, setS] = useState(model.get());
+  const [newestFirst, setNewestFirst] = useState(settings.get('notes.newestFirst') === true);
   useEffect(() => model.subscribe(() => setS(model.get())), [model]);
+  useEffect(() => settings.onChange(() => setNewestFirst(settings.get('notes.newestFirst') === true)), [settings]);
+  const rows = s.items.map((t, i) => ({ t, i }));
+  if (newestFirst) rows.reverse();
   return (
     <div class="notes">
       <ul>
-        {s.items.map((t, i) => (
+        {rows.map(({ t, i }) => (
           <li key={i}>
             <span>{t}</span>
             <Button onClick={() => model.remove(i)}>
@@ -43,14 +57,9 @@ const View = ({ model }: { model: Model }) => {
         ))}
         {!s.items.length && <li class="empty">メモはまだありません。</li>}
       </ul>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          model.commit();
-        }}
-      >
-        <input value={s.draft} placeholder="メモを書いて Enter" onInput={(e) => model.setDraft(e.currentTarget.value)} />
-      </form>
+      <div class="notes-input">
+        <TextInput value={s.draft} placeholder="メモを書いて Enter" onInput={model.setDraft} onEnter={() => model.commit()} />
+      </div>
     </div>
   );
 };
@@ -59,10 +68,18 @@ export const notesApp: AppModule<typeof manifest, NotesState> = {
   manifest,
   migrate: (old, from) => (from === 1 && typeof old === 'string' ? { items: [], draft: old } : undefined),
   mount: (el, ctx) => {
-    const model = createModel(ctx.state ?? { items: [], draft: '' }, ctx.host.storage.save);
+    const initial = ctx.state ?? { items: [], draft: '' };
+    let items = initial.items;
+    // 下書きの入力のたびには出さず、確定したメモが変わったときだけ知らせる。
+    const save = (s: NotesState): void => {
+      ctx.host.storage.save(s);
+      if (s.items !== items) ctx.events.emit('notes.changed');
+      items = s.items;
+    };
+    const model = createModel(initial, save);
     render(
       <AppBoundary onError={ctx.fail}>
-        <View model={model} />
+        <View model={model} settings={ctx.host.settings} />
       </AppBoundary>,
       el,
     );

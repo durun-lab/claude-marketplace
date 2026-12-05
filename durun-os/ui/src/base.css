@@ -1,0 +1,124 @@
+/* 部品の骨組み。並び・大きさ・状態の出し分けだけを持ち、色と縁はスキン（skins/*.css）が持つ。 */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--desktop); color: var(--text); font: var(--font); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:disabled { color: var(--text-disabled); text-shadow: var(--disabled-emboss); }
+
+/* ─── 窓 ─── */
+.ui-window { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: var(--win-pad); background: var(--face); }
+.ui-window-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ui-titlebar { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; height: var(--title-h); margin: var(--title-margin); padding: var(--title-pad); overflow: hidden; color: var(--title-text); font: var(--font-title); white-space: nowrap; user-select: none; cursor: default; touch-action: none; }
+.ui-title-icon { flex: 0 0 auto; display: grid; place-items: center; width: 16px; height: 16px; font-size: 13px; line-height: 1; }
+.ui-title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-title-buttons { flex: 0 0 auto; display: flex; align-items: center; gap: var(--tb-gap); }
+.ui-tbtn { flex: 0 0 auto; width: var(--tb-w); height: var(--tb-h); min-width: 0; padding: 0; border: 0; background-repeat: no-repeat; background-position: 0 0; background-size: 100% 100%; }
+.ui-tbtn[data-kind='min'] { --tb-glyph: var(--tb-min); }
+.ui-tbtn[data-kind='max'] { --tb-glyph: var(--tb-max); }
+.ui-tbtn[data-kind='restore'] { --tb-glyph: var(--tb-restore); }
+.ui-tbtn[data-kind='help'] { --tb-glyph: var(--tb-help); }
+.ui-tbtn[data-kind='menu'] { --tb-glyph: var(--tb-menu); }
+.ui-tbtn[data-kind='close'] { --tb-glyph: var(--tb-close); margin-left: var(--tb-close-gap); }
+/* 小さい見出し（ペインやツールの窓）。高さとボタンだけを詰める。 */
+.ui-titlebar.is-small { --title-h: var(--cap-h); --tb-w: var(--cap-tb-w); --tb-h: var(--cap-tb-h); font: var(--font-caption); }
+
+/* ─── ボタン ─── */
+.ui-button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 75px; height: 23px; padding: 0 10px; white-space: nowrap; cursor: default; }
+.ui-button.is-compact { min-width: 23px; padding: 0 5px; }
+
+/* ─── チェックボックスとラジオ ─── */
+.ui-check, .ui-radio { position: relative; display: inline-flex; align-items: center; gap: 5px; min-height: 16px; user-select: none; }
+.ui-check > input, .ui-radio > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.ui-check-box, .ui-radio-box { flex: 0 0 auto; width: 13px; height: 13px; background-repeat: no-repeat; background-position: center; }
+input:focus-visible + .ui-check-box + span, input:focus-visible + .ui-radio-box + span { outline: 1px dotted var(--text); outline-offset: 0; }
+
+/* ─── 入力 ─── */
+.ui-input, .ui-select { min-width: 0; height: var(--field-h); padding: 2px 4px; outline: none; appearance: none; }
+.ui-textarea { height: auto; min-height: 48px; resize: vertical; }
+.ui-select { padding-right: 22px; background-repeat: no-repeat; }
+.ui-slider { width: 100%; height: 24px; margin: 0; background: transparent; appearance: none; }
+.ui-slider:focus { outline: none; }
+.ui-slider::-webkit-slider-runnable-track { height: 4px; }
+.ui-slider::-webkit-slider-thumb { width: 11px; height: 21px; margin-top: -9px; appearance: none; background-repeat: no-repeat; background-size: 100% 100%; }
+
+/* ─── プログレスバー ─── */
+.ui-progress { position: relative; height: var(--progress-h); overflow: hidden; }
+.ui-progress-fill { height: 100%; transition: width 0.2s; }
+
+/* ─── タブ ─── */
+.ui-tabs { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ui-tablist { position: relative; z-index: 1; display: flex; align-items: flex-end; gap: var(--tab-gap); min-width: 0; padding: 0 2px; }
+.ui-tab { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 8px; white-space: nowrap; cursor: default; user-select: none; }
+.ui-tab[aria-selected='true'] { z-index: 2; height: 23px; margin-bottom: -1px; }
+.ui-tabpanel { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* ─── グループボックス ─── */
+.ui-group { min-width: 0; margin: 0; padding: 6px 8px 8px; }
+.ui-group > legend { padding: 0 2px; }
+
+/* ─── 一覧と木 ─── */
+.ui-list, .ui-tree { min-height: 0; overflow: auto; outline: none; }
+.ui-list-item { display: flex; align-items: center; gap: 4px; height: 16px; padding: 0 3px; white-space: nowrap; cursor: default; user-select: none; }
+.ui-tree { margin: 0; padding: 3px; list-style: none; }
+.ui-tree ul { margin: 0; padding: 0 0 0 19px; list-style: none; }
+.ui-tree-row { position: relative; display: flex; align-items: center; gap: 3px; height: 17px; white-space: nowrap; cursor: default; user-select: none; }
+.ui-tree-toggle { flex: 0 0 auto; position: relative; z-index: 1; width: 9px; height: 9px; margin: 0 2px; padding: 0; background-repeat: no-repeat; background-size: 100% 100%; }
+.ui-tree-toggle.is-leaf { visibility: hidden; }
+.ui-tree-label { padding: 0 2px; }
+/* 点線のつなぎ。縦は親の ul、横は行ごとに引く。 */
+.ui-tree ul > li { position: relative; }
+.ui-tree ul > li::before { content: ''; position: absolute; left: -12px; top: 0; bottom: 0; border-left: 1px dotted var(--tree-line); }
+.ui-tree ul > li:last-child::before { bottom: auto; height: 9px; }
+.ui-tree ul > li > .ui-tree-row::before { content: ''; position: absolute; left: -12px; top: 8px; width: 10px; border-top: 1px dotted var(--tree-line); }
+
+/* ─── メニュー ─── */
+.ui-menu { display: flex; flex-direction: column; min-width: 150px; }
+.ui-menu-item { display: flex; align-items: center; width: 100%; min-height: var(--menu-item-h); padding: 0 6px 0 0; border: 0; background: transparent; text-align: left; white-space: nowrap; cursor: default; }
+.ui-menu-check { flex: 0 0 auto; width: 20px; height: 16px; display: grid; place-items: center; background-repeat: no-repeat; background-position: center; }
+.ui-menu-item.is-checked > .ui-menu-check { background-image: var(--menu-check); }
+.ui-menu-item.is-radio > .ui-menu-check { background-image: var(--menu-radio); }
+.ui-menu-label { flex: 1; padding-right: 16px; }
+.ui-menu-key { padding-right: 8px; }
+.ui-menu-arrow { width: 8px; height: 8px; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); transform: scale(0.5, 0.875); }
+.ui-menu-sep { margin: 3px 1px; }
+.ui-menubar { display: flex; align-items: stretch; gap: 0; height: var(--menubar-h); padding: 0 2px; user-select: none; }
+.ui-menubar-item { position: relative; display: flex; align-items: center; padding: 0 6px; border: 0; background: transparent; cursor: default; }
+.ui-menubar-drop { position: absolute; z-index: 50; left: 0; top: 100%; }
+
+/* ─── ツールバーとステータスバー ─── */
+.ui-toolbar { display: flex; align-items: center; gap: 1px; min-height: 26px; padding: 1px 3px; overflow: hidden; }
+.ui-tool { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 5px; white-space: nowrap; cursor: default; }
+.ui-tool-icon { font-size: 14px; line-height: 1; }
+.ui-tool-sep { flex: 0 0 auto; width: 2px; height: 20px; margin: 0 3px; }
+.ui-statusbar { display: flex; align-items: stretch; gap: var(--status-gap); height: 22px; padding: 2px 2px 1px; }
+.ui-status-field { display: flex; align-items: center; min-width: 0; padding: 0 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ui-status-field.is-fill { flex: 1; }
+
+/* ─── ダイアログとツールチップ ─── */
+.ui-dialog { display: inline-flex; min-width: 240px; }
+.ui-dialog-body { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.ui-dialog-buttons { display: flex; justify-content: flex-end; gap: 6px; }
+.ui-tip { position: relative; display: inline-flex; }
+.ui-tooltip { position: absolute; z-index: 100; left: 4px; top: calc(100% + 4px); display: none; padding: 1px 4px 2px; white-space: nowrap; pointer-events: none; }
+.ui-tip:hover > .ui-tooltip, .ui-tooltip.is-shown { display: block; }
+
+/* ─── タスクバー ─── */
+.ui-taskbar { position: relative; display: flex; align-items: stretch; height: var(--bar-h); }
+.ui-start { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; border: 0; cursor: default; }
+.ui-start-logo { flex: 0 0 auto; background: var(--start-logo) center / 100% 100% no-repeat; }
+.ui-task { flex: 0 1 160px; display: flex; align-items: center; gap: 5px; min-width: 40px; height: var(--task-h); padding: 0 7px; overflow: hidden; white-space: nowrap; text-align: left; cursor: default; }
+.ui-task-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-tray { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 0 10px; white-space: nowrap; }
+.ui-startmenu { position: fixed; left: 0; bottom: var(--bar-h); z-index: 1600; display: flex; min-width: 240px; }
+.ui-startmenu-list { flex: 1; display: flex; flex-direction: column; padding: 2px 0; }
+.ui-startmenu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 2px 12px 2px 8px; border: 0; background: transparent; text-align: left; white-space: nowrap; cursor: default; }
+.ui-startmenu-icon { width: 24px; font-size: 20px; line-height: 1; text-align: center; }
+
+/* ─── スクロールバー（全体に効かせ、アプリの中も同じ見た目にする） ─── */
+::-webkit-scrollbar { width: var(--sb-size); height: var(--sb-size); }
+::-webkit-scrollbar-button { display: none; width: var(--sb-size); height: var(--sb-size); background-repeat: no-repeat; background-size: 100% 100%; }
+::-webkit-scrollbar-button:vertical:start:decrement { display: block; background-image: var(--sb-up); }
+::-webkit-scrollbar-button:vertical:end:increment { display: block; background-image: var(--sb-down); }
+::-webkit-scrollbar-button:horizontal:start:decrement { display: block; background-image: var(--sb-left); }
+::-webkit-scrollbar-button:horizontal:end:increment { display: block; background-image: var(--sb-right); }
+::-webkit-scrollbar-corner { background: var(--face); }

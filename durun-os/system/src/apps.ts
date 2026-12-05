@@ -1,6 +1,9 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
-import type { AppManifest, AppModule, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import { appBusApi, type BusClient, createBusClient } from './bus.ts';
+import { registerAppCommands } from './commands.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
+import { settingsHost } from './settingsClient.ts';
 import type { Boot, LayoutAction, LeafCounts, ShellApi } from './types.ts';
 
 declare global {
@@ -12,9 +15,21 @@ declare global {
 const registry = new Map<string, AppModule>();
 export const registerApp = <M extends AppManifest, S>(m: AppModule<M, S>): void => {
   registry.set(m.manifest.id, m as unknown as AppModule);
+  registerAppCommands(m.manifest.id, m.manifest.commands);
 };
 export const appOf = (id: string): AppModule | undefined => registry.get(id);
 export const apps = (): AppModule[] => [...registry.values()];
+
+// ─── イベントと資源 ───────────────────────────────────────────────────────
+
+let bus: BusClient | undefined;
+const busClient = (): BusClient => (bus ??= createBusClient(window.shell.bus));
+
+/** 登録したアプリの宣言をサーバーへ送り、サーバーからの流れをアプリへ振り分ける。 */
+export const startBus = (): void => {
+  window.shell.bus.onMessage(busClient().handle);
+  window.shell.bus.declare(apps().map((a) => ({ id: a.manifest.id, emits: [...(a.manifest.events?.emits ?? [])], subscribes: [...(a.manifest.events?.subscribes ?? [])] })));
+};
 
 // ─── ブラウザペイン ───────────────────────────────────────────────────────
 
@@ -171,16 +186,20 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     boot.states[leafId] = { version: mod.manifest.stateVersion, value };
     window.shell.saveState(leafId, mod.manifest.stateVersion, value);
   };
+  const bus = appBusApi(appId, mod.manifest.events, busClient(), window.shell.bus, register);
   const host = {
     storage: caps.has('storage') ? { save } : undefined,
     browserPane: caps.has('browserPane') ? paneHost(leafId, intent.target ?? 'about:blank', register) : undefined,
     sessions: caps.has('sessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
+    resources: caps.has('resources') ? bus.resources : undefined,
+    settings: caps.has('settings') ? settingsHost(register) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {
     leafId,
     intent,
     state: hooks.discardState ? undefined : stateFor(mod, boot.states[leafId]),
     host,
+    events: bus.events as EventsFor<AppManifest>,
     setIntent: (next) => dispatch({ type: 'intent', leaf: leafId, intent: next }),
     register,
     onVisible: (fn) => {
@@ -232,6 +251,8 @@ type Pooled = {
   crashes: number;
   /** アプリへ最後に知らせた見え方。同じ値を二重に配らない。 */
   visible: boolean;
+  /** 落ちた葉の表示を消す関数。描いた部品を外してから、アプリを mount し直す。 */
+  clearFailure?: () => void;
 };
 const pool = new Map<string, Pooled>();
 let parking: HTMLElement | undefined;
@@ -257,12 +278,22 @@ export const isLeafAwake = (leafId: string): boolean => life.isAwake(leafId);
 
 export const leafCounts = (): LeafCounts => life.counts();
 
+/** 起きている葉を持つアプリ。サーバーのバスは、ここに無いアプリへイベントを配らない。 */
+const awakeApps = (): string[] => [...new Set([...pool].filter(([id]) => life.isAwake(id)).map(([, p]) => p.app))].sort();
+
 let reported = '';
+let reportedAwake: string | undefined;
 const reportCounts = (): void => {
   const c = JSON.stringify(life.counts());
-  if (c === reported) return;
-  reported = c;
-  window.shell.reportLeaves(life.counts());
+  if (c !== reported) {
+    reported = c;
+    window.shell.reportLeaves(life.counts());
+  }
+  const awake = awakeApps();
+  const a = awake.join('\n');
+  if (a === reportedAwake) return;
+  reportedAwake = a;
+  window.shell.bus.awake(awake);
 };
 
 const parkingLot = (): HTMLElement => {
@@ -297,18 +328,38 @@ const notifyVisible = (p: Pooled, visible: boolean): void => {
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** 落ちた葉の表示。見た目はスキンの側が決めるので、ここは最小限にとどめる。 */
-const renderFailure = (leafId: string, p: Pooled): void => {
-  const title = appOf(p.app)?.manifest.title ?? p.app;
+export type FailureInfo = { title: string; message: string; reload: () => void };
+/** 落ちた葉の表示を el に描き、消す関数を返す。 */
+export type FailureView = (el: HTMLElement, info: FailureInfo) => () => void;
+
+/** シェルが部品で描く表示を渡すまでの代わり。システム層は preact に依存しないので、素の DOM で描く。 */
+const plainFailure: FailureView = (el, info) => {
   const box = Object.assign(document.createElement('div'), { className: 'leaf-error' });
   Object.assign(box.style, { padding: '12px', fontSize: '13px' });
-  const msg = Object.assign(document.createElement('p'), { textContent: `${title} が止まりました。` });
-  const detail = Object.assign(document.createElement('p'), { textContent: errorText(p.failed?.error) });
+  const msg = Object.assign(document.createElement('p'), { textContent: `${info.title} が止まりました。` });
+  const detail = Object.assign(document.createElement('p'), { textContent: info.message });
   const button = Object.assign(document.createElement('button'), { type: 'button', textContent: '再読み込み' });
-  button.onclick = () => reloadLeaf(leafId);
+  button.onclick = info.reload;
   box.append(msg, detail, button);
+  el.append(box);
+  return () => box.remove();
+};
+let failureView: FailureView = plainFailure;
+
+/** 落ちた葉の表示を差し替える。見た目をスキンに従わせるため、部品を持つシェルが渡す。 */
+export const setFailureView = (view: FailureView): void => {
+  failureView = view;
+};
+
+const clearFailure = (p: Pooled): void => {
+  p.clearFailure?.();
+  p.clearFailure = undefined;
+};
+
+const renderFailure = (leafId: string, p: Pooled): void => {
+  clearFailure(p);
   p.el.textContent = '';
-  p.el.append(box);
+  p.clearFailure = failureView(p.el, { title: appOf(p.app)?.manifest.title ?? p.app, message: errorText(p.failed?.error), reload: () => reloadLeaf(leafId) });
 };
 
 /** アプリが落ちた。この葉だけを止めて「再読み込み」の表示に替える。後始末は、落ちた描画の中から呼ばれても壊れないよう、次の microtask に回す。 */
@@ -350,6 +401,7 @@ const startLeaf = (leafId: string, p: Pooled, discardState = false): void => {
 const reloadLeaf = (leafId: string): void => {
   const p = pool.get(leafId);
   if (!p?.failed) return;
+  clearFailure(p);
   p.el.textContent = '';
   startLeaf(leafId, p, p.crashes >= 2);
   reportCounts();
@@ -360,6 +412,7 @@ export const showLeaf = (slot: HTMLElement, leafId: string, appId: string, inten
   let p = pool.get(leafId);
   if (p && p.app !== appId) {
     p.handle?.dispose();
+    clearFailure(p);
     p.el.remove();
     pool.delete(leafId);
     life.forget(leafId);
@@ -457,6 +510,7 @@ export const pruneLeaves = (alive: Iterable<string>): void => {
   for (const [id, p] of pool) {
     if (keep.has(id)) continue;
     p.handle?.dispose();
+    clearFailure(p);
     p.el.remove();
     pool.delete(id);
     life.forget(id);

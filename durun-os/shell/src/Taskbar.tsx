@@ -1,36 +1,42 @@
 // タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
 import { useEffect, useState } from 'preact/hooks';
+import { StartButton, StartMenu, TaskButton } from '@durun-os/sdk';
 import { activeWorkspace, apps, type ContainerNode, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
 import { dispatch, iconOf, isLocked, markSwitch, setLocked, titleOf } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
-import { addDesktop, frameMenu, workspaceMenu } from './menus.ts';
+import { run } from './commands.ts';
+import { frameMenu, workspaceMenu } from './menus.ts';
 
 const SERVER_LABEL: Record<ServerStatus['state'], string> = { connected: 'サーバー: 貸し出し可', 'no-token': 'サーバー: トークン無し', unsupported: 'サーバー: 貸し出しに未対応', offline: 'サーバー: 未接続' };
 const OPEN_OFFSET = 40;
+const MINUTE_MS = 60_000;
 
-const StartMenu = ({ doc, onClose }: { doc: LayoutDoc; onClose: () => void }) => {
+/** トレイの時計。分が変わる時刻に合わせて描き直す。 */
+const Clock = () => {
+  const [now, setNow] = useState(new Date());
+  useEffect(() => {
+    const t = setTimeout(() => setNow(new Date()), MINUTE_MS - (now.getTime() % MINUTE_MS));
+    return () => clearTimeout(t);
+  }, [now]);
+  return <span class="clock">{now.toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit' })}</span>;
+};
+
+const StartPanel = ({ doc, onClose }: { doc: LayoutDoc; onClose: () => void }) => {
   const ws = activeWorkspace(doc);
   const root = doc.nodes[ws.rootId] as ContainerNode;
+  const open = (app: string, size: readonly [number, number]): void => {
+    const [width, height] = size;
+    const n = root.children.length;
+    const to = root.layout === 'free' ? { kind: 'float' as const, parent: root.id, rect: { x: OPEN_OFFSET + n * 24, y: OPEN_OFFSET + n * 24, width, height } } : { kind: 'append' as const, parent: root.id };
+    dispatch({ type: 'open', app, intent: { action: 'view', type: app }, to });
+    onClose();
+  };
   return (
-    <div class="menu start-menu" data-overlay role="menu" onPointerDown={(e) => e.stopPropagation()}>
-      <div class="start-head">Durun — {ws.name}</div>
-      {apps().map((a) => (
-        <button
-          type="button"
-          class="start-item"
-          key={a.manifest.id}
-          onClick={() => {
-            const [width, height] = a.manifest.defaultSize;
-            const n = root.children.length;
-            const to = root.layout === 'free' ? { kind: 'float' as const, parent: root.id, rect: { x: OPEN_OFFSET + n * 24, y: OPEN_OFFSET + n * 24, width, height } } : { kind: 'append' as const, parent: root.id };
-            dispatch({ type: 'open', app: a.manifest.id, intent: { action: 'view', type: a.manifest.id }, to });
-            onClose();
-          }}
-        >
-          <span>{a.manifest.icon}</span> {a.manifest.title}
-          {a.manifest.compat && <small>（互換）</small>}
-        </button>
-      ))}
+    <div data-overlay>
+      <StartMenu
+        title={`Durun — ${ws.name}`}
+        items={apps().map((a) => ({ id: a.manifest.id, label: a.manifest.title, icon: a.manifest.icon, note: a.manifest.compat ? '（互換）' : undefined, onSelect: () => open(a.manifest.id, a.manifest.defaultSize) }))}
+      />
     </div>
   );
 };
@@ -48,7 +54,7 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
         editing === w.id ? (
           <input
             key={w.id}
-            class="ws-edit"
+            class="ui-input ws-edit"
             ref={(el) => el?.focus()}
             defaultValue={w.name}
             onKeyDown={(e) => {
@@ -61,7 +67,7 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
           <button
             type="button"
             key={w.id}
-            class={`ws${w.id === active ? ' on' : ''}`}
+            class={`ui-task ws${w.id === active ? ' is-active on' : ''}`}
             data-drop="ws"
             data-ws={w.id}
             title={`Ctrl+Alt+${i + 1}。ダブルクリックで名前を変える。葉の見出しをここへ落とすと送れる`}
@@ -79,10 +85,10 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
       )}
       <button
         type="button"
-        class="ws ws-add"
+        class="ui-task ws ws-add"
         title="デスクトップを足す"
         onClick={() => {
-          addDesktop(doc);
+          run('desktop.add');
         }}
       >
         +
@@ -103,19 +109,19 @@ const Tasks = ({ doc }: { doc: LayoutDoc }) => {
       {root.children.map((c) => {
         const min = props.minimized?.includes(c);
         return (
-          <button
-            type="button"
+          <TaskButton
             key={c}
-            class={`task${c === top ? ' on' : ''}${min ? ' min' : ''}`}
+            active={c === top}
+            icon={iconOf(doc, c)}
+            label={titleOf(doc, c)}
+            title={min ? '最小化しています' : undefined}
             onClick={() => {
               markSwitch();
               if (c === top) dispatch({ type: 'minimize', parent: root.id, child: c, on: true });
               else dispatch({ type: 'raise', parent: root.id, child: c });
             }}
             onContextMenu={onContext(() => frameMenu(doc, root, c))}
-          >
-            {iconOf(doc, c)} {titleOf(doc, c)}
-          </button>
+          />
         );
       })}
     </div>
@@ -136,13 +142,11 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
   }, [start]);
   return (
     <>
-      <footer class="taskbar">
-        <button type="button" class={`start${start ? ' on' : ''}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => setStart(!start)}>
-          スタート
-        </button>
+      <footer class="ui-taskbar taskbar">
+        <StartButton open={start} onClick={() => setStart(!start)} />
         <Pager doc={doc} />
         <Tasks doc={doc} />
-        <div class="tray">
+        <div class="ui-tray tray">
           <button type="button" class="tray-btn" title="元に戻す（Ctrl+Z）" disabled={!history.canUndo} onClick={() => dispatch({ type: 'undo' })}>
             ↶
           </button>
@@ -166,9 +170,10 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
           <span>
             {metrics.memoryMb}MB / {metrics.processes}
           </span>
+          <Clock />
         </div>
       </footer>
-      {start && <StartMenu doc={doc} onClose={() => setStart(false)} />}
+      {start && <StartPanel doc={doc} onClose={() => setStart(false)} />}
     </>
   );
 };
