@@ -27,11 +27,21 @@ const resized = (r: Rect, edge: Edge, dx: number, dy: number): Rect => {
   return { x, y, width, height };
 };
 
-type Props = { doc: LayoutDoc; parent: ContainerNode; id: string; z: number; top: boolean };
+const TITLE_H = 28;
+const GRAB_W = 120;
 
-export const Frame = ({ doc, parent, id, z, top }: Props) => {
+/** 見出しがデスクトップの中に残るように寄せる。下や右へ出しすぎると、掴めなくなるため。 */
+const keepGrabbable = (r: Rect, area: Size | undefined): Rect => {
+  if (!area) return r;
+  return { ...r, x: Math.min(Math.max(0, r.x), Math.max(0, area.width - GRAB_W)), y: Math.min(Math.max(0, r.y), Math.max(0, area.height - TITLE_H)) };
+};
+
+export type Size = { width: number; height: number };
+type Props = { doc: LayoutDoc; parent: ContainerNode; id: string; z: number; top: boolean; area?: Size };
+
+export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
   const props = parent.props as FreeProps;
-  const rect = props.rects[id] as Rect;
+  const rect = keepGrabbable(props.rects[id] as Rect, areaSize);
   const max = props.maximized === id;
   const [live, setLive] = useState<Rect | undefined>();
   const r = live ?? rect;
@@ -43,10 +53,11 @@ export const Frame = ({ doc, parent, id, z, top }: Props) => {
     const area = (self?.parentElement ?? document.body).getBoundingClientRect();
     let target: Drop | undefined;
     const base = max ? { ...rect, x: e.clientX - area.left - rect.width / 2, y: 0 } : rect;
+    const at = (dx: number, dy: number): Rect => keepGrabbable({ ...base, x: base.x + dx, y: base.y + dy }, area);
     drag(
       e,
       (dx, dy, ev) => {
-        setLive({ ...base, x: base.x + dx, y: base.y + dy });
+        setLive(at(dx, dy));
         target = hitTest(ev.clientX, ev.clientY, { node: id, exclude: self, ownFree: parent.id }) ?? snapOf(area, ev.clientX, ev.clientY);
         showPreview(target);
       },
@@ -58,7 +69,7 @@ export const Frame = ({ doc, parent, id, z, top }: Props) => {
           return set({ type: 'move', parent: parent.id, child: id, rect: target.rect });
         }
         const a = target && actionFor(id, target);
-        set(a ?? { type: 'move', parent: parent.id, child: id, rect: { ...base, x: base.x + dx, y: base.y + dy } });
+        set(a ?? { type: 'move', parent: parent.id, child: id, rect: at(dx, dy) });
       },
     );
   };
@@ -66,10 +77,11 @@ export const Frame = ({ doc, parent, id, z, top }: Props) => {
   const resize = (e: PointerEvent, edge: Edge): void => {
     if (isLocked()) return;
     e.stopPropagation();
+    const at = (dx: number, dy: number): Rect => keepGrabbable(resized(rect, edge, dx, dy), areaSize);
     drag(
       e,
-      (dx, dy) => setLive(resized(rect, edge, dx, dy)),
-      (dx, dy) => (dx || dy ? set({ type: 'move', parent: parent.id, child: id, rect: resized(rect, edge, dx, dy) }) : setLive(undefined)),
+      (dx, dy) => setLive(at(dx, dy)),
+      (dx, dy) => (dx || dy ? set({ type: 'move', parent: parent.id, child: id, rect: at(dx, dy) }) : setLive(undefined)),
     );
   };
 
@@ -81,6 +93,7 @@ export const Frame = ({ doc, parent, id, z, top }: Props) => {
   const style = max && !live ? { zIndex: z } : { left: r.x, top: r.y, width: r.width, height: r.height, zIndex: z };
   return (
     <section
+      data-overlay
       class={`frame${top ? ' top' : ''}${max && !live ? ' max' : ''}${live ? ' moving' : ''}`}
       style={style}
       onPointerDownCapture={() => {

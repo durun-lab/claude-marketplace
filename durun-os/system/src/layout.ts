@@ -2,7 +2,7 @@
 import type { Intent, Rect } from '@durun-os/sdk';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
 import { cloneSubtree, closeNode, containerOf, dropSubtree, isRoot, type NewId, parentOf, place, relocate, workspaceOf } from './tree.ts';
-import { type ContainerNode, EMPTY_APP, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type SplitProps, type Workspace, type WorkspacePreset } from './types.ts';
+import { type ContainerNode, EMPTY_APP, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type SplitProps, type Workspace } from './types.ts';
 
 export { parentOf, workspaceOf, within } from './tree.ts';
 
@@ -13,8 +13,8 @@ export const defaultDoc = (): LayoutDoc => ({
   version: 2,
   windows: [{ bounds: { x: 80, y: 60, width: 1360, height: 860 }, workspace: 'ws1' }],
   workspaces: [
-    { id: 'ws1', name: '作業', rootId: 'desk' },
-    { id: 'ws2', name: 'タイル', rootId: 'tile' },
+    { id: 'ws1', name: 'デスクトップ 1', rootId: 'desk' },
+    { id: 'ws2', name: 'デスクトップ 2', rootId: 'desk2' },
   ],
   nodes: {
     desk: box('desk', 'free', ['work', 'notes'], {
@@ -25,6 +25,8 @@ export const defaultDoc = (): LayoutDoc => ({
     chat: leaf('chat', 'session-chat', { action: 'view', type: 'session' }),
     pane1: leaf('pane1', 'browser', { action: 'view', type: 'url', target: 'https://example.com/' }),
     notes: leaf('notes', 'notes', { action: 'view', type: 'notes' }),
+    // タイル型は、枠を 1 つ最大化して中を分けたものとして表す。
+    desk2: box('desk2', 'free', ['tile'], { rects: { tile: { x: 40, y: 40, width: 900, height: 600 } }, order: ['tile'], maximized: 'tile' } satisfies FreeProps),
     tile: box('tile', 'split', ['tileTabs', 'tileRight'], { dir: 'row', ratios: [0.5, 0.5] } satisfies SplitProps),
     tileTabs: box('tileTabs', 'tabs', ['notes2', 'empty1'], { active: 'notes2' }),
     notes2: leaf('notes2', 'notes', { action: 'view', type: 'notes' }),
@@ -37,19 +39,34 @@ export const defaultDoc = (): LayoutDoc => ({
 
 type DocV1 = { version: 1; windows: { rootId: string; bounds: Rect }[]; nodes: Record<string, LayoutNode> };
 
+/** 根が自由配置でないデスクトップは、元の根を最大化した枠 1 つに包む。タイル型は、枠を最大化したものと同じに扱う。 */
+const freeRoots = (d: LayoutDoc): LayoutDoc => {
+  if (!d.workspaces?.every((w) => d.nodes?.[w.rootId])) return d;
+  let next = d;
+  for (const w of d.workspaces) {
+    const root = d.nodes[w.rootId];
+    if (root?.kind === 'container' && root.layout === 'free') continue;
+    const id = `${w.rootId}-desk`;
+    const props: FreeProps = { rects: { [w.rootId]: cascadeRect(0) }, order: [w.rootId], maximized: w.rootId };
+    next = { ...next, nodes: { ...next.nodes, [id]: box(id, 'free', [w.rootId], props) }, workspaces: next.workspaces.map((s) => (s.id === w.id ? { ...s, rootId: id } : s)) };
+  }
+  return next;
+};
+
 /** 古い版の木を今の版に上げる。上げられない形はそのまま返し、validate に落としてもらう。 */
 export const migrate = (doc: unknown): unknown => {
-  const d = doc as DocV1;
+  const d = doc as DocV1 | LayoutDoc;
+  if (d?.version === 2) return freeRoots(d);
   if (d?.version !== 1 || !Array.isArray(d.windows)) return doc;
-  const workspaces = d.windows.map((w, i) => ({ id: `ws${i + 1}`, name: `作業場 ${i + 1}`, rootId: w.rootId }));
-  return { version: 2, windows: d.windows.slice(0, 1).map((w) => ({ bounds: w.bounds, workspace: 'ws1' })), workspaces, nodes: d.nodes } satisfies LayoutDoc;
+  const workspaces = d.windows.map((w, i) => ({ id: `ws${i + 1}`, name: `デスクトップ ${i + 1}`, rootId: w.rootId }));
+  return freeRoots({ version: 2, windows: d.windows.slice(0, 1).map((w) => ({ bounds: w.bounds, workspace: 'ws1' })), workspaces, nodes: d.nodes });
 };
 
 /** 親が 1 つ、循環なし、宙に浮いた id なし、props と子が合う。どれかが崩れていたら理由を返す。 */
 export const validate = (doc: unknown): string | undefined => {
   const d = doc as LayoutDoc;
   if (d?.version !== 2 || !Array.isArray(d.windows) || !Array.isArray(d.workspaces) || !d.workspaces.length || typeof d.nodes !== 'object' || !d.nodes) return '形が違う';
-  if (d.windows.some((w) => !d.workspaces.some((s) => s.id === w.workspace))) return '窓が無い作業場を指している';
+  if (d.windows.some((w) => !d.workspaces.some((s) => s.id === w.workspace))) return '窓が無いデスクトップを指している';
   const parentMap = new Map<string, string>();
   for (const n of Object.values(d.nodes)) {
     if (n.kind !== 'container') continue;
@@ -64,8 +81,11 @@ export const validate = (doc: unknown): string | undefined => {
     if (why) return `${n.id}: ${why}`;
   }
   const roots = new Set(d.workspaces.map((w) => w.rootId));
-  if (roots.size !== d.workspaces.length) return '根を共有する作業場がある';
-  for (const r of roots) if (d.nodes[r]?.kind !== 'container') return `作業場の根 ${r} が枝でない`;
+  if (roots.size !== d.workspaces.length) return '根を共有するデスクトップがある';
+  for (const r of roots) {
+    const n = d.nodes[r];
+    if (n?.kind !== 'container' || n.layout !== 'free') return `デスクトップの根 ${r} が自由配置でない`;
+  }
   for (const id of Object.keys(d.nodes)) {
     if (roots.has(id) === parentMap.has(id)) return `${id} は根でも子でもないか、両方`;
     const seen = new Set<string>();
@@ -91,7 +111,8 @@ const toTop = (order: string[], child: string): string[] => [...order.filter((c)
 /** 子を保ったまま並べ方を替える。前の並べ方の props は memo に残し、戻したときに使う。 */
 const relayout = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'relayout' }>): LayoutDoc => {
   const n = containerOf(doc, a.node);
-  if (!n || (n.layout === a.layout && (a.layout !== 'split' || (n.props as SplitProps).dir === a.dir))) return doc;
+  // デスクトップの根は自由配置のまま。
+  if (!n || isRoot(doc, n.id) || (n.layout === a.layout && (a.layout !== 'split' || (n.props as SplitProps).dir === a.dir))) return doc;
   const memo = { ...n.memo, [n.layout]: n.props };
   let props = opsOf(a.layout).init(n.children, memo[a.layout] as never);
   if (a.layout === 'split') props = { ...(props as SplitProps), dir: a.dir ?? 'row' };
@@ -163,24 +184,14 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
   }
 };
 
-const presetRoot = (preset: WorkspacePreset, newId: NewId): LayoutNode[] => {
-  const empties = (k: number): LayoutNode[] => Array.from({ length: k }, () => leaf(newId(), EMPTY_APP));
-  if (preset === 'free') return [box(newId(), 'free', [])];
-  const kids = empties(preset === 'grid' ? 4 : preset === 'columns' ? 2 : 1);
-  const ids = kids.map((k) => k.id);
-  const layout = preset === 'columns' ? 'split' : preset;
-  return [box(newId(), layout, ids), ...kids];
-};
-
 const reduceWorkspace = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc => {
   const showing = (d: LayoutDoc, id: string): LayoutDoc => ({ ...d, windows: d.windows.map((w, i) => (i === 0 ? { ...w, workspace: id } : w)) });
   switch (a.type) {
     case 'ws/add': {
-      const [root, ...rest] = presetRoot(a.preset, newId) as [LayoutNode, ...LayoutNode[]];
+      // 新しいデスクトップは空の自由配置。タイル型は、枠を最大化すれば同じになる。
+      const root = box(newId(), 'free', []);
       const ws: Workspace = { id: newId(), name: a.name, rootId: root.id };
-      const nodes = { ...doc.nodes };
-      for (const n of [root, ...rest]) nodes[n.id] = n;
-      return showing({ ...doc, nodes, workspaces: [...doc.workspaces, ws] }, ws.id);
+      return showing({ ...doc, nodes: { ...doc.nodes, [root.id]: root }, workspaces: [...doc.workspaces, ws] }, ws.id);
     }
     case 'ws/switch':
       return doc.workspaces.some((w) => w.id === a.id) && doc.windows[0]?.workspace !== a.id ? showing(doc, a.id) : doc;
@@ -218,10 +229,10 @@ const reduceWorkspace = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutD
 /** アクションを当てた新しい木を返す。当てられないアクションは木をそのまま返す。 */
 export const reduce = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc => reduceTree(doc, a, newId);
 
-/** undo の積み方。見るだけの操作（手前に出す、タブを選ぶ、作業場を替える、ペインの URL）は戻す対象にしない。 */
+/** undo の積み方。見るだけの操作（手前に出す、タブを選ぶ、デスクトップを替える、ペインの URL）は戻す対象にしない。 */
 export const UNDOABLE = (a: LayoutAction): boolean => !['raise', 'activeTab', 'ws/switch', 'intent', 'undo', 'redo'].includes(a.type);
 
-/** undo で前の木に戻すとき、今も残っている葉の Intent と、今見ている作業場は今のものを使う。ペインが前の URL へ戻らないようにするため。 */
+/** undo で前の木に戻すとき、今も残っている葉の Intent と、今見ているデスクトップは今のものを使う。ペインが前の URL へ戻らないようにするため。 */
 export const restore = (past: LayoutDoc, now: LayoutDoc): LayoutDoc => {
   const nodes = { ...past.nodes };
   for (const [id, n] of Object.entries(now.nodes)) {

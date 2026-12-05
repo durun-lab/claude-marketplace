@@ -34,7 +34,7 @@ const List = ({ items, x, y, sub }: { items: MenuItem[]; x: number; y: number; s
     if (nx !== pos.x || ny !== pos.y) setPos({ x: Math.max(MARGIN, nx), y: ny });
   }, [x, y]);
   return (
-    <div class="menu ctx-menu" ref={ref} style={{ left: pos.x, top: pos.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
+    <div class="menu ctx-menu" data-overlay ref={ref} style={{ left: pos.x, top: pos.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
       {items.map((it, i) =>
         it === 'sep' ? (
           <div key={`s${i}`} class="menu-sep" />

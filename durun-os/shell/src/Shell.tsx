@@ -55,7 +55,7 @@ const Shell = () => {
     requestAnimationFrame(() => requestAnimationFrame(() => window.shell.ready()));
   }, []);
   useLayoutEffect(() => {
-    // 描き終えてから、木から消えた葉を閉じる。ほかの作業場の葉は置き場で生かしておく（仮想デスクトップと同じ）。
+    // 描き終えてから、木から消えた葉を閉じる。ほかのデスクトップの葉は置き場で生かしておく（仮想デスクトップと同じ）。
     pruneLeaves(leavesOf(doc));
     schedulePanes();
     const t0 = switchClock.started;

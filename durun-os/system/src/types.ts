@@ -26,7 +26,7 @@ export type Workspace = { id: string; name: string; rootId: string };
 
 export type LayoutDoc = {
   version: 2;
-  /** OS のウィンドウ。どの作業場を出しているかを持つ。 */
+  /** OS のウィンドウ。どのデスクトップを出しているかを持つ。 */
   windows: { bounds: Rect; workspace: string }[];
   workspaces: Workspace[];
   nodes: Record<string, LayoutNode>;
@@ -43,7 +43,6 @@ export type Place =
   | { kind: 'dock'; target: string; zone: Zone }
   | { kind: 'append'; parent: string };
 
-export type WorkspacePreset = 'free' | 'columns' | 'tabs' | 'grid';
 
 /** 木の変更は全部これを通す。保存、セッションからの操作、undo を同じ入口にするため（Wave Terminal、FlexLayout）。 */
 export type LayoutAction =
@@ -61,7 +60,7 @@ export type LayoutAction =
   | { type: 'minimize'; parent: string; child: string; on: boolean }
   | { type: 'maximize'; parent: string; child: string; on: boolean }
   | { type: 'tile'; parent: string; area: Rect; how: 'cascade' | 'columns' | 'rows' }
-  | { type: 'ws/add'; name: string; preset: WorkspacePreset }
+  | { type: 'ws/add'; name: string }
   | { type: 'ws/switch'; id: string }
   | { type: 'ws/rename'; id: string; name: string }
   | { type: 'ws/remove'; id: string }

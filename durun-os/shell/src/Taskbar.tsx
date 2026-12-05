@@ -1,9 +1,9 @@
-// タスクバー。スタート、作業場の切り替え（仮想デスクトップ）、今の作業場の枠、トレイ。
+// タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
 import { useEffect, useState } from 'preact/hooks';
 import { activeWorkspace, apps, type ContainerNode, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
 import { dispatch, iconOf, isLocked, markSwitch, setLocked, titleOf } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
-import { frameMenu, presetItems, workspaceMenu } from './menus.ts';
+import { addDesktop, frameMenu, workspaceMenu } from './menus.ts';
 
 const SERVER_LABEL: Record<ServerStatus['state'], string> = { connected: 'サーバー: 貸し出し可', 'no-token': 'サーバー: トークン無し', unsupported: 'サーバー: 貸し出しに未対応', offline: 'サーバー: 未接続' };
 const OPEN_OFFSET = 40;
@@ -12,7 +12,7 @@ const StartMenu = ({ doc, onClose }: { doc: LayoutDoc; onClose: () => void }) =>
   const ws = activeWorkspace(doc);
   const root = doc.nodes[ws.rootId] as ContainerNode;
   return (
-    <div class="menu start-menu" role="menu" onPointerDown={(e) => e.stopPropagation()}>
+    <div class="menu start-menu" data-overlay role="menu" onPointerDown={(e) => e.stopPropagation()}>
       <div class="start-head">Durun — {ws.name}</div>
       {apps().map((a) => (
         <button
@@ -80,10 +80,9 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
       <button
         type="button"
         class="ws ws-add"
-        title="作業場を足す"
-        onClick={(e) => {
-          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          openMenu(r.left, r.top, presetItems(doc));
+        title="デスクトップを足す"
+        onClick={() => {
+          addDesktop(doc);
         }}
       >
         +
@@ -92,7 +91,7 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
   );
 };
 
-/** 今の作業場の根が自由配置なら、枠ごとのボタンを出す。押すと XP と同じく、手前に出す・最小化・戻すを切り替える。 */
+/** 今のデスクトップの根が自由配置なら、枠ごとのボタンを出す。押すと XP と同じく、手前に出す・最小化・戻すを切り替える。 */
 const Tasks = ({ doc }: { doc: LayoutDoc }) => {
   const root = doc.nodes[activeWorkspace(doc).rootId];
   if (root?.kind !== 'container' || root.layout !== 'free') return <div class="tasks" />;

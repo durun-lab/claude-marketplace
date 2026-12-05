@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ContainerNode, FreeProps, GridProps, LayoutDoc, SplitProps, TabsProps } from '@durun-os/system';
 import { dispatch, iconOf, isLocked, markSwitch, shellState, titleOf } from './ctx.ts';
 import { drag, dragNode } from './drag.ts';
-import { Frame } from './Frame.tsx';
+import { Frame, type Size } from './Frame.tsx';
 import { LeafHost } from './Leaf.tsx';
 import { onContext, openMenu } from './Menu.tsx';
 import { appItems, containerMenu, desktopMenu, leafMenu } from './menus.ts';
@@ -19,8 +19,19 @@ const Free = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
   const props = node.props as FreeProps;
   const shown = props.order.filter((c) => !props.minimized?.includes(c));
   const top = shown.at(-1);
+  const ref = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState<Size | undefined>();
+  // 窓を縮めても枠の見出しが外へ出ないよう、大きさを見て枠に渡す。
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => setArea({ width: el.clientWidth, height: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
     <div
+      ref={ref}
       class="free"
       data-drop="free"
       data-node={node.id}
@@ -34,7 +45,7 @@ const Free = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
       {node.children
         .filter((c) => shown.includes(c))
         .map((c) => (
-          <Frame key={c} doc={doc} parent={node} id={c} z={shown.indexOf(c) + 1} top={c === top} />
+          <Frame key={c} doc={doc} parent={node} id={c} z={shown.indexOf(c) + 1} top={c === top} area={area} />
         ))}
     </div>
   );

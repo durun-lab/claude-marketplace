@@ -20,17 +20,37 @@ export const apps = (): AppModule[] => [...registry.values()];
 type PaneSlot = { el: HTMLElement; live: boolean; img?: HTMLImageElement; listeners: Set<(v: PaneView) => void> };
 const panes = new Map<string, PaneSlot>();
 
-/** el の 9 点が el 自身に当たれば、上に何も重なっていない。並べ方の種類によらず、メニューやダイアログも同じ判定で拾う。 */
+const ninePoints = (r: DOMRect): [number, number][] => {
+  const pts: [number, number][] = [];
+  for (const fx of [0.02, 0.5, 0.98]) for (const fy of [0.02, 0.5, 0.98]) pts.push([r.left + r.width * fx, r.top + r.height * fy]);
+  return pts;
+};
+
+const intersect = (a: DOMRect, b: DOMRect): DOMRect | undefined => {
+  const l = Math.max(a.left, b.left);
+  const t = Math.max(a.top, b.top);
+  const w = Math.min(a.right, b.right) - l;
+  const h = Math.min(a.bottom, b.bottom) - t;
+  return w >= 2 && h >= 2 ? new DOMRect(l, t, w, h) : undefined;
+};
+
+/**
+ * el の上に何も重なっていなければ真。el の 9 点に加え、重なりうる要素（data-overlay を付けた枠やメニュー）と交わる部分の 9 点も当てる。
+ * 9 点だけでは、ペインの端を少し覆う枠を見落とし、ペインが枠の上に描かれる。並べ方の種類によらず同じ判定で済む。
+ */
 const uncovered = (el: HTMLElement): boolean => {
   const r = el.getBoundingClientRect();
   if (r.width < 2 || r.height < 2) return false;
-  for (const fx of [0.02, 0.5, 0.98]) {
-    for (const fy of [0.02, 0.5, 0.98]) {
-      const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
-      if (!hit || !el.contains(hit)) return false;
-    }
+  const pts = ninePoints(r);
+  for (const o of document.querySelectorAll<HTMLElement>('[data-overlay]')) {
+    if (o.contains(el) || el.contains(o)) continue;
+    const i = intersect(r, o.getBoundingClientRect());
+    if (i) pts.push(...ninePoints(i));
   }
-  return true;
+  return pts.every(([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && el.contains(hit);
+  });
 };
 
 const rectOf = (el: HTMLElement): Rect => {

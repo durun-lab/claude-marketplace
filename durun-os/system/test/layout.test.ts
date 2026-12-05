@@ -32,11 +32,23 @@ test('崩れた木を見つける', () => {
   assert.equal(validate({ version: 3 }), '形が違う');
 });
 
-test('版 1 の木を作業場 1 つの版 2 に上げる', () => {
+test('版 1 の木をデスクトップ 1 つの版 2 に上げる', () => {
   const v1 = { version: 1, windows: [{ rootId: 'desk', bounds: { x: 0, y: 0, width: 800, height: 600 } }], nodes: { desk: { id: 'desk', kind: 'container', layout: 'free', props: { rects: {}, order: [] }, children: [] } } };
   const up = migrate(v1) as LayoutDoc;
   assert.equal(validate(up), undefined);
   assert.equal(up.workspaces[0]?.rootId, 'desk');
+});
+
+test('根がタイルのデスクトップは、最大化した枠 1 つに包む。根の並べ方は替えられない', () => {
+  const d = structuredClone(defaultDoc());
+  d.workspaces[1] = { id: 'ws2', name: 'デスクトップ 2', rootId: 'tile' };
+  delete d.nodes.desk2;
+  const up = migrate(d) as LayoutDoc;
+  assert.equal(validate(up), undefined);
+  const root = box(up, up.workspaces[1]?.rootId ?? '');
+  assert.equal((root.props as FreeProps).maximized, 'tile');
+  const same = defaultDoc();
+  assert.equal(reduce(same, { type: 'relayout', node: 'desk', layout: 'tabs' }, newId), same);
 });
 
 test('開いて閉じると、葉と矩形と重なり順が揃って増減する', () => {
@@ -86,26 +98,28 @@ test('並べ方を替えて戻すと、前の比率が戻る', () => {
   assert.ok((box(free, 'work').props as FreeProps).rects.chat);
 });
 
-test('枠を浮かせて別の作業場へ送り、作業場を複製・削除する', () => {
+test('枠を浮かせて別のデスクトップへ送り、デスクトップを複製・削除する', () => {
   const floated = run(defaultDoc(), { type: 'relocate', node: 'chat', to: { kind: 'float', parent: 'desk', rect: { x: 0, y: 0, width: 300, height: 300 } } });
   assert.equal(parentOf(floated, 'chat')?.id, 'desk');
   const sent = run(floated, { type: 'ws/send', node: 'chat', id: 'ws2' });
-  assert.equal(parentOf(sent, 'chat')?.id, 'tile');
+  assert.equal(parentOf(sent, 'chat')?.id, 'desk2');
   const dup = run(sent, { type: 'ws/duplicate', id: 'ws2' });
   assert.equal(dup.workspaces.length, 3);
   assert.equal(dup.windows[0]?.workspace, dup.workspaces[2]?.id);
   const removed = run(dup, { type: 'ws/remove', id: 'ws2' });
-  assert.equal(removed.nodes.tile, undefined);
+  assert.equal(removed.nodes.desk2, undefined);
   assert.equal(removed.workspaces.length, 2);
 });
 
-test('最後の作業場は消せない。作業場を足すと、その作業場に替わる', () => {
+test('最後のデスクトップは消せない。足すと空の自由配置のデスクトップに替わる', () => {
   const one = run(defaultDoc(), { type: 'ws/remove', id: 'ws2' });
   assert.equal(reduce(one, { type: 'ws/remove', id: 'ws1' }, newId), one);
-  const added = run(one, { type: 'ws/add', name: '新しい', preset: 'grid' });
+  const added = run(one, { type: 'ws/add', name: '新しい' });
   const ws = added.workspaces.at(-1);
   assert.equal(added.windows[0]?.workspace, ws?.id);
-  assert.equal(box(added, ws?.rootId ?? '').children.length, 4);
+  const root = box(added, ws?.rootId ?? '');
+  assert.equal(root.layout, 'free');
+  assert.equal(root.children.length, 0);
 });
 
 test('undo で戻すとき、ペインの URL は今のものを使う', () => {

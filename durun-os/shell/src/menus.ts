@@ -1,6 +1,6 @@
 // 右クリックのメニューの中身。どの項目も木のアクションを 1 つ送るだけにする。
 import type { Intent, Rect } from '@durun-os/sdk';
-import { activeWorkspace, apps, type ContainerLayout, type ContainerNode, type FreeProps, type GridProps, type LayoutDoc, MAX_COLS, parentOf, type SplitProps, workspaceOf, type WorkspacePreset, type Zone } from '@durun-os/system';
+import { activeWorkspace, apps, type ContainerLayout, type ContainerNode, type FreeProps, type GridProps, type LayoutDoc, MAX_COLS, parentOf, type SplitProps, workspaceOf, type Zone } from '@durun-os/system';
 import { dispatch, leafTitle, markSwitch } from './ctx.ts';
 import type { MenuItem } from './Menu.tsx';
 
@@ -43,18 +43,18 @@ const sendItems = (doc: LayoutDoc, node: string): MenuItem[] => {
   return [
     ...doc.workspaces.map((w) => ({ label: w.name, disabled: w.id === here, onSelect: () => dispatch({ type: 'ws/send', node, id: w.id }) })),
     'sep' as const,
-    { label: '新しい作業場', onSelect: () => sendToNew(doc, node) },
+    { label: '新しいデスクトップ', onSelect: () => sendToNew(doc, node) },
   ];
 };
 
-/** 新しい空の作業場を作ってから、そこへ送る。作業場の id はメインが決めるので、届いた木から拾う。 */
+/** 新しい空のデスクトップを作ってから、そこへ送る。デスクトップの id はメインが決めるので、届いた木から拾う。 */
 const sendToNew = (doc: LayoutDoc, node: string): void => {
   const before = new Set(doc.workspaces.map((w) => w.id));
   pendingSend = { node, before };
-  dispatch({ type: 'ws/add', name: `作業場 ${doc.workspaces.length + 1}`, preset: 'free' });
+  dispatch({ type: 'ws/add', name: nextDesktopName(doc) });
 };
 let pendingSend: { node: string; before: Set<string> } | undefined;
-/** 木が届いたら呼ぶ。新しい作業場へ送る途中なら続きを送る。 */
+/** 木が届いたら呼ぶ。新しいデスクトップへ送る途中なら続きを送る。 */
 export const onDocArrived = (doc: LayoutDoc): void => {
   if (!pendingSend) return;
   const ws = doc.workspaces.find((w) => !pendingSend?.before.has(w.id));
@@ -82,7 +82,7 @@ export const leafMenu = (doc: LayoutDoc, leaf: string): MenuItem[] => {
     'sep',
   ];
   if (p && p.layout !== 'free' && free) items.push({ label: '浮かせる', icon: '❐', onSelect: () => dispatch({ type: 'relocate', node: leaf, to: { kind: 'append', parent: free.id } }) });
-  items.push({ label: '別の作業場へ', icon: '⇄', items: sendItems(doc, leaf) });
+  items.push({ label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, leaf) });
   if (p && p.layout !== 'free') items.push({ label: 'まとまりの並べ方', icon: '▦', items: layoutItems(p) });
   items.push('sep', { label: '閉じる', icon: '✕', onSelect: () => dispatch({ type: 'close', node: leaf }) });
   return items;
@@ -99,7 +99,7 @@ export const frameMenu = (doc: LayoutDoc, parent: ContainerNode, child: string):
   ];
   if (n?.kind === 'container') items.push({ label: '並べ方', icon: '▦', items: layoutItems(n) });
   else if (n?.kind === 'leaf') items.push({ label: 'アプリを替える', icon: leafTitle(n.app).icon, items: appItems((app) => dispatch({ type: 'setApp', leaf: child, app, intent: intentFor(app) })) });
-  items.push(...splitItems(child), 'sep', { label: '別の作業場へ', icon: '⇄', items: sendItems(doc, child) }, 'sep', { label: '閉じる', icon: '✕', onSelect: () => dispatch({ type: 'close', node: child }) });
+  items.push(...splitItems(child), 'sep', { label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, child) }, 'sep', { label: '閉じる', icon: '✕', onSelect: () => dispatch({ type: 'close', node: child }) });
   return items;
 };
 
@@ -108,12 +108,11 @@ export const containerMenu = (doc: LayoutDoc, n: ContainerNode): MenuItem[] => [
   { label: '並べ方', icon: '▦', items: layoutItems(n) },
   { label: '加える', icon: '+', items: appItems((app) => dispatch({ type: 'open', app, intent: intentFor(app), to: n.layout === 'tabs' || n.layout === 'grid' ? { kind: 'dock', target: n.id, zone: 'center' } : { kind: 'append', parent: n.id } })) },
   'sep',
-  { label: '別の作業場へ', icon: '⇄', items: sendItems(doc, n.id), disabled: !parentOf(doc, n.id) },
+  { label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, n.id), disabled: !parentOf(doc, n.id) },
   { label: 'まとめて閉じる', icon: '✕', disabled: !parentOf(doc, n.id), onSelect: () => dispatch({ type: 'close', node: n.id }) },
 ];
 
 export const desktopMenu = (doc: LayoutDoc, free: ContainerNode, area: DOMRect, at: { x: number; y: number }): MenuItem[] => {
-  const ws = activeWorkspace(doc);
   const items: MenuItem[] = [
     {
       label: 'ここに開く',
@@ -127,7 +126,8 @@ export const desktopMenu = (doc: LayoutDoc, free: ContainerNode, area: DOMRect, 
     'sep',
     ...tileItems(free.id, area),
   ];
-  if (ws.rootId === free.id) items.push('sep', { label: 'デスクトップの並べ方', icon: '▦', items: layoutItems(free) });
+  // 中の自由配置（枠の中のデスクトップ）は、並べ方を替えられる。デスクトップの根は自由配置のまま。
+  if (activeWorkspace(doc).rootId !== free.id) items.push('sep', { label: 'このまとまりの並べ方', icon: '▦', items: layoutItems(free) });
   return items;
 };
 
@@ -140,33 +140,26 @@ export const tileItems = (parent: string, area: DOMRect): MenuItem[] => {
   ];
 };
 
-const PRESETS: { label: string; icon: string; preset: WorkspacePreset }[] = [
-  { label: '空のデスクトップ', icon: '❐', preset: 'free' },
-  { label: '左右 2 つ', icon: '▥', preset: 'columns' },
-  { label: 'タブ', icon: '▭', preset: 'tabs' },
-  { label: 'グリッド 2×2', icon: '▦', preset: 'grid' },
-];
-
-export const presetItems = (doc: LayoutDoc): MenuItem[] => [
-  ...PRESETS.map((p) => ({
-    label: p.label,
-    icon: p.icon,
-    onSelect: () => {
-      markSwitch();
-      dispatch({ type: 'ws/add', name: `作業場 ${doc.workspaces.length + 1}`, preset: p.preset });
-    },
-  })),
-  'sep',
-  { label: '今の作業場を複製', icon: '⧉', onSelect: () => dispatch({ type: 'ws/duplicate', id: activeWorkspace(doc).id }) },
-];
+/** 新しいデスクトップは空の自由配置。名前は空いている番号で付ける。 */
+export const addDesktop = (doc: LayoutDoc): void => {
+  markSwitch();
+  dispatch({ type: 'ws/add', name: nextDesktopName(doc) });
+};
+const nextDesktopName = (doc: LayoutDoc): string => {
+  const used = new Set(doc.workspaces.map((w) => w.name));
+  let i = doc.workspaces.length + 1;
+  while (used.has(`デスクトップ ${i}`)) i++;
+  return `デスクトップ ${i}`;
+};
 
 export const workspaceMenu = (doc: LayoutDoc, id: string, rename: () => void): MenuItem[] => {
   const ws = doc.workspaces.find((w) => w.id === id);
   const root = ws && doc.nodes[ws.rootId];
+  const area = document.querySelector('.area')?.getBoundingClientRect();
   return [
     { label: '名前を変える', icon: '✎', onSelect: rename },
     { label: '複製', icon: '⧉', onSelect: () => dispatch({ type: 'ws/duplicate', id }) },
-    ...(root?.kind === 'container' ? [{ label: '並べ方', icon: '▦', items: layoutItems(root) }] : []),
+    ...(root && area ? ['sep' as const, ...tileItems(root.id, area)] : []),
     'sep',
     { label: '削除', icon: '✕', disabled: doc.workspaces.length === 1, onSelect: () => dispatch({ type: 'ws/remove', id }) },
   ];

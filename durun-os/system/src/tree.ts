@@ -20,7 +20,7 @@ export const within = (doc: LayoutDoc, id: string, anc: string): boolean => {
   return false;
 };
 
-/** id を根に持つ作業場。 */
+/** id を根に持つデスクトップ。 */
 export const workspaceOf = (doc: LayoutDoc, id: string): string | undefined => {
   let cur = id;
   for (let p = parentOf(doc, cur); p; p = parentOf(doc, cur)) cur = p.id;
@@ -44,7 +44,7 @@ export const dropSubtree = (doc: LayoutDoc, id: string): LayoutDoc => {
   return { ...doc, nodes };
 };
 
-/** from を指している親か作業場の根を、to に付け替える。 */
+/** from を指している親かデスクトップの根を、to に付け替える。 */
 const replaceRef = (doc: LayoutDoc, from: string, to: string): LayoutDoc => {
   const p = parentOf(doc, from);
   if (!p) return { ...doc, workspaces: doc.workspaces.map((w) => (w.rootId === from ? { ...w, rootId: to } : w)) };
@@ -53,7 +53,7 @@ const replaceRef = (doc: LayoutDoc, from: string, to: string): LayoutDoc => {
 
 /**
  * 子が減った枝を整える。split・tabs・grid は子が 1 つになったら、その子で置き換える（i3 と同じ）。
- * 子が 0 になった枝は消す。作業場の根は空でも残す。
+ * 子が 0 になった枝は消す。デスクトップの根は空でも残す。
  */
 const tidy = (doc: LayoutDoc, id: string): LayoutDoc => {
   const n = containerOf(doc, id);
@@ -141,7 +141,7 @@ export const relocate = (doc: LayoutDoc, node: string, to: Place, newId: NewId):
   return place(detached, node, { ...to, target: survivor }, newId);
 };
 
-/** 部分木を新しい id で写す。作業場の複製に使う。 */
+/** 部分木を新しい id で写す。デスクトップの複製に使う。 */
 export const cloneSubtree = (doc: LayoutDoc, id: string, newId: NewId): { doc: LayoutDoc; id: string } => {
   const map = new Map(subtreeIds(doc, id).map((k) => [k, newId()]));
   const swap = (k: string): string => map.get(k) ?? k;

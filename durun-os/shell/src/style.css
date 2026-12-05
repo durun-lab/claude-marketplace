@@ -7,7 +7,7 @@ button, input, select { font: inherit; }
 .area { position: relative; min-height: 0; display: flex; }
 .area > * { flex: 1; }
 
-/* 置き場。木に出ていない葉（休んでいるタブ、ほかの作業場）を生かしたまま持つ。 */
+/* 置き場。木に出ていない葉（休んでいるタブ、ほかのデスクトップ）を生かしたまま持つ。 */
 .leaf-parking { position: fixed; left: -30000px; top: 0; width: 800px; height: 600px; overflow: hidden; pointer-events: none; }
 
 /* ─── 自由配置と枠 ─── */
@@ -70,11 +70,13 @@ button, input, select { font: inherit; }
 .leaf-slot { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
 .leaf-slot > .leaf { flex: 1; }
 .leaf { position: relative; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid #7f9db9; background: #fff; }
-.leaf-caption { display: flex; align-items: center; gap: 2px; height: 20px; padding: 0 2px 0 2px; background: linear-gradient(#f7f6f1, #e3e1d6); border: 1px solid #b5b2a4; border-bottom: 0; user-select: none; cursor: grab; touch-action: none; }
-.cap-app { height: 16px; padding: 0 6px; border: 1px solid transparent; border-radius: 2px; background: transparent; font-size: 11px; white-space: nowrap; }
-.cap-app:hover, .cap-btn:hover { border-color: #316ac5; background: #c1d2ee; }
+/* 葉の見出しは枠の見出しと同じ青。手前の枠（とタイルの中）は濃い青、奥の枠は薄い青。 */
+.leaf-caption { display: flex; align-items: center; gap: 3px; height: 22px; padding: 0 2px 0 3px; border-radius: 3px 3px 0 0; background: linear-gradient(#0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #003dd7); color: #fff; font: 700 12px "Trebuchet MS", sans-serif; user-select: none; cursor: default; touch-action: none; }
+.frame:not(.top) .leaf-caption { background: linear-gradient(#a8bcf0, #7a96df); }
+.cap-app { height: 18px; padding: 0 6px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: inherit; font: inherit; white-space: nowrap; }
+.cap-app:hover { border-color: rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.18); }
 .cap-fill { flex: 1; }
-.cap-btn { width: 18px; height: 16px; padding: 0; border: 1px solid transparent; border-radius: 2px; background: transparent; line-height: 1; }
+.tbtn.small { width: 17px; height: 17px; font-size: 10px; }
 body[data-locked="1"] .leaf-caption, body[data-locked="1"] .edge, body[data-locked="1"] .tab-close, body[data-locked="1"] .tab-add { display: none; }
 body[data-locked="1"] .divider { pointer-events: none; }
 

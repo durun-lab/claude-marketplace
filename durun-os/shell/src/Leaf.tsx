@@ -42,7 +42,7 @@ const Caption = ({ node }: { node: LeafNode }) => {
       <span class="cap-fill" />
       <button
         type="button"
-        class="cap-btn"
+        class="tbtn small"
         title="メニュー"
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
@@ -52,7 +52,7 @@ const Caption = ({ node }: { node: LeafNode }) => {
       >
         ⋯
       </button>
-      <button type="button" class="cap-btn" title="閉じる" onPointerDown={(e) => e.stopPropagation()} onClick={() => dispatch({ type: 'close', node: node.id })}>
+      <button type="button" class="tbtn small close" title="閉じる" onPointerDown={(e) => e.stopPropagation()} onClick={() => dispatch({ type: 'close', node: node.id })}>
         ×
       </button>
     </div>
