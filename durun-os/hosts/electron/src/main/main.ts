@@ -6,7 +6,8 @@ import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
 import type { AppManifest, Rect, SettingValue } from '@durun-os/sdk';
 import { TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
-import type { Boot, LayoutAction, LayoutDoc, LayoutNode, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import { linkBus } from './busLink.ts';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
@@ -137,7 +138,12 @@ const link = linkServer({
   },
 });
 
+const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => broadcast('bus', m) });
+
 const registerIpc = (): void => {
+  ipcMain.on('bus:declare', (_e, apps: BusDecl[]) => busLink.declare(apps));
+  ipcMain.handle('bus:emit', (_e, app: string, name: string, resource?: string) => busLink.emit(app, name, resource));
+  ipcMain.handle('bus:read', (_e, resource: string) => busLink.read(resource));
   ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender), settings: settings.doc() }));
   // 値が変わったら、外へ出した窓を含む全部の画面へ配る。書いた画面にも返し、どの画面も同じ値から描く。
   ipcMain.on('settings:declare', (_e, apps: Pick<AppManifest, 'id' | 'settings'>[]) => settings.declare(apps));

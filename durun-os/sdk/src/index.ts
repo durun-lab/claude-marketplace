@@ -21,7 +21,21 @@ export type PaneView = {
   agentDoing?: string;
 };
 
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'settings';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'resources' | 'settings';
+
+/** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
+export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
+
+/** 届いたイベント。「資源が変わった」という通知だけで、中身は resources.read で読み直す。 */
+export type AppEvent = { name: string; source: string; resource?: string; rev?: number };
+
+export type ResourceSnapshot<V = unknown> = { rev: number; value: V };
+
+/** 差分の受け手。差分は版が 1 つずつ続くときだけ届き、飛んだら全量が snapshot で届く。 */
+export type ResourceWatcher<V, P> = {
+  snapshot: (value: V, rev: number) => void;
+  delta: (patch: P, rev: number) => void;
+};
 
 // ─── 設定 ───────────────────────────────────────────────────────────────
 // 項目はスキーマで宣言し、画面はスキーマから作る（VS Code の contributes.configuration、GNOME の gsettings と同じ考え）。
@@ -68,6 +82,7 @@ export type AppManifest = {
   title: string;
   icon: string;
   capabilities: readonly Capability[];
+  events?: EventDecl;
   stateVersion: number;
   defaultSize: readonly [number, number];
   /** このアプリが足す設定の項目。キーは「アプリの id.」で始める。 */
@@ -89,8 +104,25 @@ export type PaneHost = {
   onView: (fn: (v: PaneView) => void) => void;
 };
 
+type Declared<M extends AppManifest, K extends keyof EventDecl> = M['events'] extends EventDecl ? M['events'][K][number] : never;
+
+/** 宣言したイベントだけを型で受ける。宣言していないイベントは、実行時にも弾かれる。 */
+export type EventsFor<M extends AppManifest> = {
+  /** resource を添えると、受けた側がその版と照らして読み直すかを決められる。出した本人には届かない。 */
+  emit: (name: Declared<M, 'emits'>, resource?: string) => void;
+  on: (name: Declared<M, 'subscribes'>, fn: (e: AppEvent) => void) => void;
+};
+
+export type ResourcesApi = {
+  /** 全量を読み直す。 */
+  read: <V = unknown>(resource: string) => Promise<ResourceSnapshot<V> | undefined>;
+  /** 全量を 1 回受け、以後は差分を受ける。解除は dispose のときにシステムがまとめてする。 */
+  watch: <V = unknown, P = unknown>(resource: string, watcher: ResourceWatcher<V, P>) => void;
+};
+
 /** 宣言した capability だけが値を持つ。宣言していないものは undefined（Fuchsia と同じ）。 */
 export type HostFor<M extends AppManifest> = {
+  resources: 'resources' extends M['capabilities'][number] ? ResourcesApi : undefined;
   storage: 'storage' extends M['capabilities'][number] ? { save: (value: unknown) => void } : undefined;
   browserPane: 'browserPane' extends M['capabilities'][number] ? PaneHost : undefined;
   sessions: 'sessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
@@ -102,6 +134,7 @@ export type AppContext<M extends AppManifest, S> = {
   intent: Intent;
   state: S | undefined;
   host: HostFor<M>;
+  events: EventsFor<M>;
   /** この葉を開き直すための Intent を書き換える。 */
   setIntent: (intent: Intent) => void;
   /** 解除は dispose のときにシステムがまとめてする（Obsidian のプラグインと同じ）。 */

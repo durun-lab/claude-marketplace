@@ -11,6 +11,12 @@ const api: ShellApi = {
   onLayout: (fn) => on<{ doc: LayoutDoc; history: History }>('layout', (v) => fn(v.doc, v.history)),
   saveState: (leafId, version, value) => ipcRenderer.send('state', leafId, version, value),
   sessions: () => ipcRenderer.invoke('sessions'),
+  bus: {
+    declare: (apps) => ipcRenderer.send('bus:declare', apps),
+    emit: (app, name, resource) => ipcRenderer.invoke('bus:emit', app, name, resource),
+    read: (resource) => ipcRenderer.invoke('bus:read', resource),
+    onMessage: (fn) => on('bus', fn),
+  },
   ready: () => ipcRenderer.send('ready'),
   reportSwitch: (ms) => ipcRenderer.send('switch', ms),
   onMetrics: (fn) => on('metrics', fn),
