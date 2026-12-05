@@ -13,6 +13,7 @@
     "@durun-os/shell": "workspace:*",
     "@durun-os/server": "workspace:*",
     "@durun-os/app-browser": "workspace:*",
+    "@durun-os/app-control-panel": "workspace:*",
     "@durun-os/app-notes": "workspace:*",
     "@durun-os/app-session-chat": "workspace:*",
     "@durun-os/app-ui-gallery": "workspace:*"

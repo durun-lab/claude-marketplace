@@ -2,9 +2,18 @@
 import { render } from 'preact';
 import './style.css';
 import { useEffect, useState } from 'preact/hooks';
-import { type AppModule, Button, defineApp, TextInput } from '@durun-os/sdk';
+import { type AppModule, Button, defineApp, type SettingsHost, TextInput } from '@durun-os/sdk';
 
-const manifest = defineApp({ id: 'notes', title: 'メモ', icon: '📝', capabilities: ['storage'], stateVersion: 2, defaultSize: [320, 360] });
+const manifest = defineApp({
+  id: 'notes',
+  title: 'メモ',
+  icon: '📝',
+  capabilities: ['storage', 'settings'],
+  stateVersion: 2,
+  defaultSize: [320, 360],
+  // アプリも設定の項目を足せる。カテゴリを省いたので、コントロールパネルでは「メモ」の分野に入る。
+  settings: [{ key: 'notes.newestFirst', type: 'boolean', title: '新しいメモを上に並べる', default: false }],
+});
 
 /** 版 1 は下書きの文字列だけだった。版 2 で、確定したメモの一覧を足した。 */
 type NotesState = { items: string[]; draft: string };
@@ -27,13 +36,17 @@ const createModel = (initial: NotesState, save: (s: NotesState) => void) => {
 };
 type Model = ReturnType<typeof createModel>;
 
-const View = ({ model }: { model: Model }) => {
+const View = ({ model, settings }: { model: Model; settings: SettingsHost }) => {
   const [s, setS] = useState(model.get());
+  const [newestFirst, setNewestFirst] = useState(settings.get('notes.newestFirst') === true);
   useEffect(() => model.subscribe(() => setS(model.get())), [model]);
+  useEffect(() => settings.onChange(() => setNewestFirst(settings.get('notes.newestFirst') === true)), [settings]);
+  const rows = s.items.map((t, i) => ({ t, i }));
+  if (newestFirst) rows.reverse();
   return (
     <div class="notes">
       <ul>
-        {s.items.map((t, i) => (
+        {rows.map(({ t, i }) => (
           <li key={i}>
             <span>{t}</span>
             <Button onClick={() => model.remove(i)}>
@@ -55,7 +68,7 @@ export const notesApp: AppModule<typeof manifest, NotesState> = {
   migrate: (old, from) => (from === 1 && typeof old === 'string' ? { items: [], draft: old } : undefined),
   mount: (el, ctx) => {
     const model = createModel(ctx.state ?? { items: [], draft: '' }, ctx.host.storage.save);
-    render(<View model={model} />, el);
+    render(<View model={model} settings={ctx.host.settings} />, el);
     return { suspend: () => model.get(), dispose: () => render(null, el) };
   },
 };

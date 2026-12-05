@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./layout": "./src/layout.ts",
+    "./settings": "./src/settings.ts",
     "./types": "./src/types.ts"
   },
   "dependencies": {

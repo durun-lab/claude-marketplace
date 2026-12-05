@@ -9,7 +9,7 @@
     "sandbox": "node hosts/electron/build.mjs && node scripts/dev.mjs --sandbox",
     "agent": "node scripts/agent.mjs",
     "check": "tsc --noEmit && node scripts/check-deps.mjs",
-    "test": "node --test system/test/*.test.ts server/test/*.test.ts"
+    "test": "node --test system/test/*.test.ts server/test/*.test.ts hosts/electron/test/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

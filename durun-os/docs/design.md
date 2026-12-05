@@ -118,6 +118,7 @@ flowchart TB
 | コマンドの受付、イベントの配信、セッションへの送信の順番、認証の仲介、秘密 | サーバー | 結果を購読する |
 | レイアウトの木、OS のウィンドウ、ブラウザペイン（WebContentsView）、CDP | Electron のメイン | 木の写しを購読して描く。変更はアクションとしてメインへ送る |
 | アプリの状態、保存値 | アプリ（画面側）。保存はメインに頼む | — |
+| 設定（スキン、窓の動き、アプリの項目） | Electron のメイン | 値の写しを購読して読む。書くときはメインに頼む（「設定とコントロールパネル」の節） |
 
 経路は 2 つに絞る。画面とメインの間は Electron の IPC、メインと画面からサーバーへは HTTP（と SSE）。サーバーは Electron の `utilityProcess` に載せず、別のプロセスにする（2 つ目のモックで決めた）。アプリを閉じてもセッションを生かすなら、サーバーの寿命はトレイに持たせる。
 
@@ -226,6 +227,7 @@ type AppContext<S> = {
 | `window.detach` | 無し | BrowserWindow |
 | `shortcut.global` / `tray` | 無し | globalShortcut / Tray |
 | `server`（型の付いた API と SSE の購読） | fetch + EventSource | 同じ |
+| `settings`（設定の読み書きと購読。「設定とコントロールパネル」の節） | — | メインのファイルと IPC |
 
 ### いまのダッシュボードのコードとの差
 
@@ -365,6 +367,38 @@ type UiApi = {
 ## アプリをまたぐ仕組み
 
 どれも、アプリ同士が直接つながらず、システム層が仲立ちする形にそろえる。アプリはマニフェストで宣言し、システムが結ぶ。
+
+### 設定とコントロールパネル
+
+設定の項目はスキーマで宣言し、コントロールパネルはスキーマから画面を作る。項目を 1 つ足すのに、画面のコードは書かない。
+
+```mermaid
+flowchart LR
+  sys["システムの項目<br>system/src/settings.ts"] --> col["collectSchemas<br>検証して集める"]
+  man["アプリのマニフェストの settings"] --> col
+  col --> main["メイン: settings.json<br>書く値を検証"]
+  main -- "broadcast('settings')" --> r1["ホストの窓の画面"]
+  main -- "broadcast('settings')" --> r2["外へ出した<br>窓の画面"]
+  r1 --> cp["コントロール パネル<br>スキーマから部品"]
+  r1 --> sh["シェル<br>data-skin<br>整列の追従、切り離し"]
+  cp -- "set / reset" --> main
+```
+
+| 先行事例 | 採ったもの | 置き場所 |
+|---|---|---|
+| VS Code の設定（`contributes.configuration`） | 項目をマニフェストで宣言する（キー、型、既定値、名前、説明、選択肢）。設定の画面は宣言から作る。保存は JSON で、既定から変えた値だけを書く。宣言に無いキーはファイルに残し、読めないだけにする（アプリを外している間に値を失わない） | `sdk` の `SettingSchema`、`AppManifest.settings`、`hosts/electron/src/main/settings.ts` |
+| GNOME の gsettings | スキーマに無いキーは読めない。型か範囲の合わない値は既定値として読む。書くときもスキーマで検証し、合わない値は捨てる | `system/src/settings.ts` の `valueOf`・`writeSetting` |
+| Windows XP のコントロールパネル | カテゴリの表示（「作業する分野を選びます」→ 分野の中の項目）と、左の青い作業の欄。クラシック表示は全部の項目を 1 枚に並べる | `apps/control-panel/` |
+| macOS のシステム設定 | 項目はシステムだけでなくアプリも足せ、アプリの項目はアプリの名前とアイコンの分野に入る | `categoriesOf` |
+
+新しく設計したもの:
+
+- キーは「範囲.名前」にし、アプリが足す項目は「アプリの id.」で始める。重なったキーと誤ったスキーマは、起動のときに落として理由をコンソールに出す。アプリがシステムの項目を横取りできない。
+- 値の権威はメインに置き、木と同じく全部の窓の画面へ配る。スキーマを知っているのは画面なので、画面が起動のときにアプリの項目をメインへ知らせ（`settings:declare`）、メインはシステムの項目と合わせて書く値を検証する。知らされるまではシステムの項目だけを書ける。
+- アプリは capability `settings` で読み書きと購読をする。購読の解除は葉を閉じるときにシステムがする。
+- 保存の形は `{ version: 1, values }`。形を変えたら版を上げ、`migrateSettings` で読み替える。
+
+最初の項目は `appearance.skin`（`xp` / `98`、`<html data-skin>` に当てる）、`windows.fitOnResize`（整列した窓の追従）、`windows.tearOffRatio`（切り離すはみ出しの割合）。アプリの項目の例は `notes.newestFirst`。
 
 ### 周辺機器とネットワークからの操作（MIDI・OSC）
 
