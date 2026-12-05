@@ -3,7 +3,7 @@ import type { Intent, Rect } from '@durun-os/sdk';
 import { alignRects, fitRects } from './arrange.ts';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
 import { cloneSubtree, closeNode, containerOf, detach, dropSubtree, isRoot, type NewId, parentOf, place, relocate, subtreeIds, workspaceOf } from './tree.ts';
-import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type SplitProps, type Workspace } from './types.ts';
+import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type SplitProps, type TabsProps, type Workspace } from './types.ts';
 
 export { outerOf, parentOf, workspaceOf, within } from './tree.ts';
 export { PANE_EDGE, paneZoneAt } from './arrange.ts';
@@ -312,3 +312,25 @@ export const restore = (past: LayoutDoc, now: LayoutDoc): LayoutDoc => {
 export const leavesOf = (doc: LayoutDoc, app?: string): string[] => Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && (!app || n.app === app) ? [n.id] : []));
 
 export const activeWorkspace = (doc: LayoutDoc): Workspace => doc.workspaces.find((w) => w.id === doc.windows[0]?.workspace) ?? (doc.workspaces[0] as Workspace);
+
+/**
+ * 画面に出ている葉を、手前にあるものから並べる（VS Code の「フォーカスのあるエディタ」に当たる葉を先頭に置く）。
+ * free は重なり順の手前から（最大化があればそれだけ、最小化は除く）、tabs は選んでいるタブだけ、split と grid は並びの順。
+ * いまのデスクトップを先に、続けて外へ出した窓。OS がどの窓にフォーカスを置いているかは木から分からないので、外の窓は後ろに回す。
+ */
+export const frontLeaves = (doc: LayoutDoc): string[] => {
+  const walk = (id: string): string[] => {
+    const n = doc.nodes[id];
+    if (!n) return [];
+    if (n.kind === 'leaf') return [id];
+    if (n.layout === 'tabs') return walk((n.props as TabsProps).active);
+    if (n.layout !== 'free') return n.children.flatMap(walk);
+    const p = n.props as FreeProps;
+    if (p.maximized && n.children.includes(p.maximized)) return walk(p.maximized);
+    return [...p.order]
+      .reverse()
+      .filter((c) => n.children.includes(c) && !p.minimized?.includes(c))
+      .flatMap(walk);
+  };
+  return [activeWorkspace(doc).rootId, ...(doc.outer ?? []).map((o) => o.rootId)].flatMap(walk);
+};
