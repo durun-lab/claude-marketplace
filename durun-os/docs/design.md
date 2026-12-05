@@ -416,6 +416,19 @@ flowchart LR
 - 機器へ返す出力（LED、表示）は、コマンドの状態としてアプリが返し、システムが機器へ送る。
 - 割り当ての画面は、Ableton の MIDI learn に倣う。
 
+#### 実装で決めたこと（`system/src/commands.ts`、`systemCommands.ts`）
+
+書いていなかった細部は、VS Code に倣って次のように決めた。
+
+- **コマンド**: `id`、`title`、`args`（`name`、`type`、`range`、`enum`、`optional`）、`confirm`。システムのコマンドは `edit.undo`、`desktop.next`、`window.close` のように `領域.動詞` で、アプリのコマンドはマニフェストの `commands` から `<アプリの id>.<id>` で登録する。メニューのコマンドは、引数をスカラー値だけにして、割り当て表からも呼べるようにする。Place のような木の入れ子の引数を持つ操作（開く、アプリを替える、浮かせる）は、いまは木のアクションを直接送る。
+- **割り当て**: `{ input, command, args?, when?, valueArg? }`。`input` は `key`（`ctrl+alt+right` の書き方、修飾キーの順と大文字小文字は問わない）、`global`、`midi`（`cc` か `note`、番号、チャンネル）、`osc`（アドレス）。MIDI と OSC の受信とグローバルショートカットの登録は含めない。
+- **解決**: 表の後ろから探し、後から足した割り当てが勝つ。`when` が偽の割り当ては飛ばして前を見る。コマンド名の前に `-` を付けた割り当ては、同じ入力の前の割り当てを外す（VS Code の keybindings と同じ）。未登録のコマンドは飛ばす。
+- **`when`**: `!`、`&&`、`||`、括弧、`==`、`!=`、`<`、`<=`、`>`、`>=`。キーは `inputFocus`（入力欄にいる）、`outerWindow`（外へ出した窓）、`desktopCount`、`desktopIndex`。読めない式と未知のキーは偽にする。
+- **range**: `valueArg` で指した引数の `range` へ、入力の値を線形に写し、範囲の外は端に寄せる（`scaleToRange`）。入力の範囲は MIDI が 0〜127、OSC が 0〜1。
+- **既定の表と上書き**: `DEFAULT_BINDINGS`（いまのキーと同じ）を持ち、`setBindingOverrides` で上書きの表を渡すと、既定の後ろに足される。保存と編集画面は持たない。
+- **呼び手**: `run` が `false` を返すか引数が合わないとき、キーは効かなかったものとして OS やページへ返す。`confirm` と呼び手の種類による確認は、MIDI と OSC の受信を足すときに入れる。
+- **アプリのコマンドの配送**: マニフェストの宣言と登録まで。mount 済みのアプリの `commands` を呼ぶ配送は、アプリの契約の `mount` が返す形と合わせて後で足す。
+
 ### 認証情報
 
 | 先行事例 | 採るもの |
