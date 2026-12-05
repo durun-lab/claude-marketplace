@@ -1,6 +1,6 @@
 // 自由配置の枠（XP のウィンドウ）。見出しで動かし、8 方向の縁で大きさを変える。
 // 見出しを掴んで別の葉の上へ持っていくと、その葉の隣やタブに入る。画面の端へ寄せるとスナップする。
-import type { Rect } from '@durun-os/sdk';
+import { type Rect, TitleBar, TitleButton } from '@durun-os/sdk';
 import type { ContainerNode, Edge, FreeProps, LayoutDoc } from '@durun-os/system';
 import { dispatch, iconOf, markSwitch, outerWin, rootOf, titleOf } from './ctx.ts';
 import { dragLive, dragOuter, dragResize, keepGrabbable, type Size } from './drag.ts';
@@ -40,7 +40,7 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
     <section
       data-overlay
       data-frame={id}
-      class={`frame${top ? ' top' : ''}${max ? ' max' : ''}`}
+      class={`ui-window frame${top ? ' top' : ' is-inactive'}${max ? ' max is-max' : ''}`}
       style={style}
       onPointerDownCapture={() => {
         if (top) return;
@@ -48,25 +48,19 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
         set({ type: 'raise', parent: parent.id, child: id });
       }}
     >
-      <header
-        class="title"
+      <TitleBar
+        icon={iconOf(doc, id)}
+        title={titleOf(doc, id)}
         onPointerDown={moveTitle}
         onDblClick={toggleMax}
         onContextMenu={onContext(() => frameMenu(doc, parent, id))}
-      >
-        <span class="title-icon">{iconOf(doc, id)}</span>
-        <span class="title-text">{titleOf(doc, id)}</span>
-        <button type="button" class="tbtn" title="最小化" onClick={minimize}>
-          _
-        </button>
-        <button type="button" class="tbtn" title={max && !win ? '元に戻す' : '最大化'} onClick={toggleMax}>
-          {max && !win ? '❐' : '□'}
-        </button>
-        <button type="button" class="tbtn close" title="閉じる" onClick={() => set({ type: 'close', node: id })}>
-          ×
-        </button>
-      </header>
-      <div class="frame-body">
+        buttons={[
+          <TitleButton key="min" kind="min" onClick={minimize} />,
+          <TitleButton key="max" kind={max && !win ? 'restore' : 'max'} onClick={toggleMax} />,
+          <TitleButton key="close" kind="close" onClick={() => set({ type: 'close', node: id })} />,
+        ]}
+      />
+      <div class="ui-window-body frame-body">
         <Node doc={doc} id={id} />
       </div>
       {!max && EDGES.map((edge) => <div key={edge} class={`edge edge-${edge}`} onPointerDown={(e) => resize(e, edge)} />)}

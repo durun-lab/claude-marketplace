@@ -1,9 +1,11 @@
 // durun-os のサーバー。資源の持ち主として、MCP の入口とホストとの道を持つ。
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { createBus } from './bus.ts';
+import { emitFromBody, parseDeclarations, parseSince, resourceName, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
 import { handleMcp } from './mcp.ts';
 import { answerCall, setLeases, streamHost } from './panes.ts';
-import { PATHS } from './protocol.ts';
+import { BUS_PATHS, PATHS } from './protocol.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
 import { issueToken } from './token.ts';
 
@@ -19,6 +21,8 @@ class HttpError extends Error {
 }
 
 const hasToken = issueToken(DATA_DIR);
+const bus = createBus();
+watchSessions(bus, () => liveSessions(CLAUDE_DIR));
 
 /** 127.0.0.1 でだけ listen するが、DNS リバインディングとほかのサイトからの書き込みを防ぐため、Host と Origin も確かめる。 */
 const allowed = (req: IncomingMessage): boolean => {
@@ -57,10 +61,20 @@ const sessionOf = (req: IncomingMessage): string | undefined => {
 const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string): Promise<void> => {
   if (!hasToken(req)) throw new HttpError(401, 'unauthorized');
   if (req.method === 'GET' && path === PATHS.events) return streamHost(res);
+  if (req.method === 'GET' && path === BUS_PATHS.stream) return streamBus(bus, req, res, parseSince(new URL(req.url ?? '/', 'http://localhost').searchParams.get('since')));
+  if (req.method === 'GET' && path.startsWith(BUS_PATHS.resource)) {
+    const snap = bus.snapshot(resourceName(path));
+    return snap ? json(res, snap) : json(res, { error: 'not found' }, 404);
+  }
   if (req.method === 'GET' && path === PATHS.sessions) return json(res, liveSessions(CLAUDE_DIR));
   if (req.method !== 'POST') throw new HttpError(404, 'not found');
   const body = await readBody(req);
-  if (path === PATHS.leases) return void (setLeases(body), res.writeHead(204).end());
+  if (path === BUS_PATHS.apps) return void (bus.declare(parseDeclarations(body)), res.writeHead(204).end());
+  if (path === BUS_PATHS.emit) {
+    const r = emitFromBody(bus, body);
+    return r.error ? json(res, { error: r.error }, r.status) : void res.writeHead(r.status).end();
+  }
+  if (path === PATHS.leases)return void (setLeases(body), res.writeHead(204).end());
   if (path.startsWith(PATHS.reply)) return void res.writeHead(answerCall(path.slice(PATHS.reply.length), body) ? 204 : 404).end();
   throw new HttpError(404, 'not found');
 };

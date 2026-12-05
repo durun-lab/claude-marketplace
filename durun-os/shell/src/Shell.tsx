@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, type History, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
+import { activeWorkspace, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setting, startBus, startPaneWatch, startSettings } from '@durun-os/system';
 import { handleKey } from './commands.ts';
 import { keptRoots, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
 
@@ -84,8 +84,16 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   shellState.boot = await window.shell.boot();
   shellState.doc = shellState.boot.doc;
   shellState.view = shellState.doc;
+  startSettings(shellState.boot.settings, list.map((a) => a.manifest));
+  // スキンの見た目は data-skin を見る CSS が持つ。ここでは全部の窓の画面で属性を当てるだけにする。
+  const applySkin = (): void => {
+    document.documentElement.dataset.skin = String(setting('appearance.skin'));
+  };
+  applySkin();
+  onSettings(applySkin);
   setDragging(false);
   restoreLock();
   startPaneWatch();
+  startBus();
   render(<Shell />, root);
 };

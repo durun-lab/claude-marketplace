@@ -1,6 +1,8 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
-import type { AppManifest, AppModule, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
+import { settingsHost } from './settingsClient.ts';
 import type { Boot, LayoutAction, ShellApi } from './types.ts';
 
 declare global {
@@ -16,6 +18,17 @@ export const registerApp = <M extends AppManifest, S>(m: AppModule<M, S>): void 
 };
 export const appOf = (id: string): AppModule | undefined => registry.get(id);
 export const apps = (): AppModule[] => [...registry.values()];
+
+// ─── イベントと資源 ───────────────────────────────────────────────────────
+
+let bus: BusClient | undefined;
+const busClient = (): BusClient => (bus ??= createBusClient(window.shell.bus));
+
+/** 登録したアプリの宣言をサーバーへ送り、サーバーからの流れをアプリへ振り分ける。 */
+export const startBus = (): void => {
+  window.shell.bus.onMessage(busClient().handle);
+  window.shell.bus.declare(apps().map((a) => ({ id: a.manifest.id, emits: [...(a.manifest.events?.emits ?? [])], subscribes: [...(a.manifest.events?.subscribes ?? [])] })));
+};
 
 // ─── ブラウザペイン ───────────────────────────────────────────────────────
 
@@ -148,16 +161,20 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     boot.states[leafId] = { version: mod.manifest.stateVersion, value };
     window.shell.saveState(leafId, mod.manifest.stateVersion, value);
   };
+  const bus = appBusApi(appId, mod.manifest.events, busClient(), window.shell.bus, register);
   const host = {
     storage: caps.has('storage') ? { save } : undefined,
     browserPane: caps.has('browserPane') ? paneHost(leafId, register) : undefined,
     sessions: caps.has('sessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
+    resources: caps.has('resources') ? bus.resources : undefined,
+    settings: caps.has('settings') ? settingsHost(register) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {
     leafId,
     intent,
     state: stateFor(mod, boot.states[leafId]),
     host,
+    events: bus.events as EventsFor<AppManifest>,
     setIntent: (next) => dispatch({ type: 'intent', leaf: leafId, intent: next }),
     register,
   });

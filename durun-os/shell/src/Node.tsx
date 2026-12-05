@@ -1,7 +1,7 @@
 // 木のノードを並べ方ごとに描く。葉の中身は置き場から移してくるので、並べ替えてもアプリは作り直されない。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ContainerNode, FreeProps, GridProps, LayoutDoc, SplitProps, TabsProps } from '@durun-os/system';
-import { dispatch, iconOf, isLocked, markSwitch, shellState, titleOf } from './ctx.ts';
+import { dispatch, iconOf, isLocked, markSwitch, shellState, titleOf, useSetting } from './ctx.ts';
 import { drag, dragLive, type Size } from './drag.ts';
 import { Frame } from './Frame.tsx';
 
@@ -33,11 +33,12 @@ const Free = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
   // ホストの窓の大きさが変わったら、整列した枠を新しい大きさへ伸ばしてもらう。undo で前の大きさの配置に戻ったときも合わせ直す。
   const desk = doc.workspaces.some((w) => w.rootId === node.id);
   const known = (shellState.doc.nodes[node.id] as ContainerNode | undefined)?.props as FreeProps | undefined;
+  const follow = useSetting('windows.fitOnResize') !== false;
   useEffect(() => {
-    if (!desk || !area || !area.width || !area.height) return;
+    if (!follow || !desk || !area || !area.width || !area.height) return;
     if (known?.area?.width === area.width && known.area.height === area.height) return;
     dispatch({ type: 'fit', parent: node.id, area });
-  }, [desk, area, known?.area?.width, known?.area?.height]);
+  }, [follow, desk, area, known?.area?.width, known?.area?.height]);
   return (
     <div
       ref={ref}
@@ -105,14 +106,16 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
     dispatch({ type: 'activeTab', parent: node.id, child: c });
   };
   return (
-    <div class="tabs">
-      <div class="tabstrip" data-drop="tabbar" data-node={node.id} onContextMenu={onContext(() => containerMenu(doc, node))}>
+    <div class="ui-tabs tabs">
+      <div class="ui-tablist tabstrip" role="tablist" data-drop="tabbar" data-node={node.id} onContextMenu={onContext(() => containerMenu(doc, node))}>
         {node.children.map((c) => {
           const label = `${iconOf(doc, c)} ${titleOf(doc, c)}`;
           return (
             <div
               key={c}
-              class={`tab${c === active ? ' on' : ''}`}
+              class="ui-tab tab"
+              role="tab"
+              aria-selected={c === active}
               onPointerDown={(e) => dragLive(e, c, () => select(c), (e.currentTarget as HTMLElement).closest('.tabs')?.querySelector<HTMLElement>('.tab-body') ?? undefined)}
               onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', node: c })}
               onContextMenu={onContext(() => (doc.nodes[c]?.kind === 'leaf' ? leafMenu(doc, c) : containerMenu(doc, doc.nodes[c] as ContainerNode)))}
@@ -136,7 +139,7 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
           +
         </button>
       </div>
-      <div class="tab-body">{active && (doc.nodes[active]?.kind === 'leaf' ? <LeafHost node={doc.nodes[active] as never} /> : <Node doc={doc} id={active} />)}</div>
+      <div class="ui-tabpanel tab-body" role="tabpanel">{active && (doc.nodes[active]?.kind === 'leaf' ? <LeafHost node={doc.nodes[active] as never} /> : <Node doc={doc} id={active} />)}</div>
     </div>
   );
 };

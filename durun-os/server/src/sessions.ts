@@ -1,7 +1,7 @@
 // 動いている Claude Code のセッション。Claude Code が CLAUDE_CONFIG_DIR/sessions に置く記録を読む。
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { LiveSession } from './protocol.ts';
+import type { LiveSession, SessionsPatch } from './protocol.ts';
 
 type Record = { sessionId?: string; pid?: number; cwd?: string; status?: string; updatedAt?: number };
 
@@ -46,4 +46,16 @@ export const liveSessions = (claudeDir: string): LiveSession[] =>
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map(({ id, name, status }) => ({ id, name, status }));
 
-export const sessionForPid = (claudeDir: string, pid: number): string | undefined => readAll(claudeDir).find((s) => s.pid === pid)?.id;
+/** 前回との差。変わりがなければ undefined。 */
+export const diffSessions = (prev: LiveSession[], next: LiveSession[]): SessionsPatch | undefined => {
+  const before = new Map(prev.map((s) => [s.id, s]));
+  const upsert = next.filter((s) => {
+    const p = before.get(s.id);
+    return !p || p.name !== s.name || p.status !== s.status;
+  });
+  const ids = new Set(next.map((s) => s.id));
+  const remove = prev.filter((s) => !ids.has(s.id)).map((s) => s.id);
+  return upsert.length || remove.length ? { upsert, remove } : undefined;
+};
+
+export const sessionForPid =(claudeDir: string, pid: number): string | undefined => readAll(claudeDir).find((s) => s.pid === pid)?.id;

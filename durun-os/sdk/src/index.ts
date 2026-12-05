@@ -21,7 +21,61 @@ export type PaneView = {
   agentDoing?: string;
 };
 
-export type Capability = 'storage' | 'browserPane' | 'sessions';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'resources' | 'settings';
+
+/** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
+export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
+
+/** 届いたイベント。「資源が変わった」という通知だけで、中身は resources.read で読み直す。 */
+export type AppEvent = { name: string; source: string; resource?: string; rev?: number };
+
+export type ResourceSnapshot<V = unknown> = { rev: number; value: V };
+
+/** 差分の受け手。差分は版が 1 つずつ続くときだけ届き、飛んだら全量が snapshot で届く。 */
+export type ResourceWatcher<V, P> = {
+  snapshot: (value: V, rev: number) => void;
+  delta: (patch: P, rev: number) => void;
+};
+
+// ─── 設定 ───────────────────────────────────────────────────────────────
+// 項目はスキーマで宣言し、画面はスキーマから作る（VS Code の contributes.configuration、GNOME の gsettings と同じ考え）。
+
+export type SettingValue = string | number | boolean;
+
+type SettingBase = {
+  /** 「範囲.名前」の形。アプリが足す項目は「アプリの id.」で始める。 */
+  key: string;
+  title: string;
+  description?: string;
+  /** 並べるカテゴリの id。アプリの項目で省くと、そのアプリのカテゴリに入る。 */
+  category?: string;
+};
+
+export type SettingOption = { value: string; label: string; description?: string };
+
+export type SettingSchema =
+  | (SettingBase & { type: 'enum'; default: string; options: readonly SettingOption[] })
+  | (SettingBase & { type: 'boolean'; default: boolean })
+  | (SettingBase & { type: 'number'; default: number; min?: number; max?: number; step?: number })
+  | (SettingBase & { type: 'string'; default: string });
+
+/** コントロールパネルのカテゴリ（XP のカテゴリの表示に倣う）。 */
+export type SettingCategory = { id: string; title: string; icon: string; description: string };
+
+export type SettingsHost = {
+  /** 登録された全部の項目。検証を通らなかった項目は入らない。 */
+  schemas: () => SettingSchema[];
+  categories: () => SettingCategory[];
+  /** 未設定、または型の合わない値は既定値を返す。スキーマに無いキーは undefined。 */
+  get: (key: string) => SettingValue | undefined;
+  /** 既定値から変えてあれば真。 */
+  changed: (key: string) => boolean;
+  /** 保存はメインがする。型の合わない値はメインが捨てる。 */
+  set: (key: string, value: SettingValue) => void;
+  reset: (key: string) => void;
+  /** どれかの値が変わったら呼ぶ。解除は dispose のときにシステムがする。 */
+  onChange: (fn: () => void) => void;
+};
 
 /** コマンドの引数。number の range は、つまみやフェーダーの値を写す先の範囲（最小, 最大）。 */
 export type CommandArg = {
@@ -47,10 +101,13 @@ export type AppManifest = {
   title: string;
   icon: string;
   capabilities: readonly Capability[];
+  events?: EventDecl;
   stateVersion: number;
   defaultSize: readonly [number, number];
   /** 外から呼べる操作。キーや機器の割り当て表から呼ばれる。 */
   commands?: readonly CommandDecl[];
+  /** このアプリが足す設定の項目。キーは「アプリの id.」で始める。 */
+  settings?: readonly SettingSchema[];
   /** 古い作りのアプリを包んだもの。移し終えたら外す。 */
   compat?: boolean;
 };
@@ -68,11 +125,29 @@ export type PaneHost = {
   onView: (fn: (v: PaneView) => void) => void;
 };
 
+type Declared<M extends AppManifest, K extends keyof EventDecl> = M['events'] extends EventDecl ? M['events'][K][number] : never;
+
+/** 宣言したイベントだけを型で受ける。宣言していないイベントは、実行時にも弾かれる。 */
+export type EventsFor<M extends AppManifest> = {
+  /** resource を添えると、受けた側がその版と照らして読み直すかを決められる。出した本人には届かない。 */
+  emit: (name: Declared<M, 'emits'>, resource?: string) => void;
+  on: (name: Declared<M, 'subscribes'>, fn: (e: AppEvent) => void) => void;
+};
+
+export type ResourcesApi = {
+  /** 全量を読み直す。 */
+  read: <V = unknown>(resource: string) => Promise<ResourceSnapshot<V> | undefined>;
+  /** 全量を 1 回受け、以後は差分を受ける。解除は dispose のときにシステムがまとめてする。 */
+  watch: <V = unknown, P = unknown>(resource: string, watcher: ResourceWatcher<V, P>) => void;
+};
+
 /** 宣言した capability だけが値を持つ。宣言していないものは undefined（Fuchsia と同じ）。 */
 export type HostFor<M extends AppManifest> = {
+  resources: 'resources' extends M['capabilities'][number] ? ResourcesApi : undefined;
   storage: 'storage' extends M['capabilities'][number] ? { save: (value: unknown) => void } : undefined;
   browserPane: 'browserPane' extends M['capabilities'][number] ? PaneHost : undefined;
   sessions: 'sessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
+  settings: 'settings' extends M['capabilities'][number] ? SettingsHost : undefined;
 };
 
 export type AppContext<M extends AppManifest, S> = {
@@ -80,6 +155,7 @@ export type AppContext<M extends AppManifest, S> = {
   intent: Intent;
   state: S | undefined;
   host: HostFor<M>;
+  events: EventsFor<M>;
   /** この葉を開き直すための Intent を書き換える。 */
   setIntent: (intent: Intent) => void;
   /** 解除は dispose のときにシステムがまとめてする（Obsidian のプラグインと同じ）。 */
@@ -95,4 +171,5 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   migrate?: (old: unknown, fromVersion: number) => S | undefined;
 };
 
-export { Button } from '@durun-os/ui';
+// 部品とその props の型。見た目はスキン（<html data-skin>）に従う。
+export * from '@durun-os/ui';
