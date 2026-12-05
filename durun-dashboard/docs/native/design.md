@@ -77,7 +77,7 @@ OSS の部品を使えることも、Web の技術を選ぶ理由になる。タ
 flowchart TB
   subgraph apps["アプリ層"]
     direction LR
-    M[マニフェスト] --- VM[モデル: 素の TS] --- V[ビュー: Preact]
+    M[マニフェスト] --- VM[モデル: 素の TS] --- V[ビュー] --- SV[サービス: サーバー側]
   end
   subgraph shell["シェル層: XP の見た目"]
     direction LR
@@ -85,25 +85,27 @@ flowchart TB
   end
   subgraph system["システム層: 素の TS"]
     direction LR
-    SY1[アプリ登録と起動] --- SY2[Intent の解決] --- SY3[ウィンドウの状態] --- SY4[状態の保存と復元] --- SY5[capability]
+    SY1[起動と Intent] --- SY2[レイアウトと状態] --- SY3[コマンドとイベント] --- SY4[資源の貸し出し] --- SY5[認証の仲介]
   end
   subgraph host["ホスト層"]
     direction LR
     H1[web 実装] --- H2[electron 実装]
   end
-  server[Node サーバー]
+  server[Node サーバー: 資源の持ち主]
   apps -- "AppContext だけを使う" --> system
   shell -- "状態を購読して描く" --> system
   system -- "Host の interface" --> host
   host -- "HTTP と SSE" --> server
+  apps -. "サービスとして載る" .-> server
 ```
 
 | 層 | 持つもの | フレームワーク |
 |---|---|---|
-| アプリ | マニフェスト、モデル（状態と操作）、ビュー | ビューだけが Preact |
+| アプリ | マニフェスト、モデル（状態と操作）、ビュー。サーバー側で動かす部分はサービスとして分ける | ビューだけがフレームワークに依存 |
 | シェル | ウィンドウ枠、タスクバー、スタートメニュー、デスクトップ、トースト。システム層の状態を購読して描くだけ | Preact |
-| システム | アプリの登録と起動、Intent の解決、ウィンドウの位置・重なり・フォーカス、状態の保存と復元、capability の受け渡し | 素の TS |
-| ホスト | 通知、クリップボード、保存、ブラウザペイン、ショートカット、トレイ、サーバーとの通信。`web` と `electron` の 2 つの実装 | なし |
+| システム | アプリの登録と起動、Intent の解決、レイアウトの木、状態の保存と復元、コマンドと入力の割り当て、イベントの配信、資源の貸し出し、認証の仲介、capability の受け渡し | 素の TS |
+| ホスト | 通知、クリップボード、保存、ブラウザペイン、ショートカット、トレイ、入力機器（MIDI・OSC）、秘密の保管庫、ローカルの資源の配信、サーバーとの通信。`web` と `electron` の 2 つの実装 | なし |
+| サーバー | 資源の持ち主（セッション、PR、ファイル、機器）。アプリのサービスを載せ、外部のプロセスと機器をまとめて扱う | なし |
 
 フレームワークを替えるときに書き直すのは、アプリのビューとシェル層だけにする。
 
@@ -138,7 +140,23 @@ export const manifest = {
   capabilities: ["storage", "clipboard.write", "notify", "open"],
   optionalCapabilities: ["browserPane"],
   keepAlive: false,
-  entry: "apps/pr-review/dist/index.js",
+  // どこで動かすか。ui は画面、service はサーバー側（VS Code の extensionKind に倣う）
+  parts: {
+    ui: "apps/pr-review/dist/ui.js",
+    service: "apps/pr-review/dist/service.js",
+  },
+  // 外から呼べる操作。キー、MIDI、OSC、ワークフロー、セッションから同じ名前で呼ぶ
+  commands: [
+    { id: "pr-review.nextFile", title: "次のファイル", args: [] },
+    { id: "pr-review.approve", title: "承認", args: [], confirm: true },
+    { id: "pr-review.scroll", title: "スクロール", args: [{ name: "amount", type: "number", range: [-1, 1] }] },
+  ],
+  // ほかのアプリと交わすイベント
+  events: { emits: ["pr.reviewSubmitted"], subscribes: ["session.branchChanged"] },
+  // 借りる資源。セッションに書き込むアプリは、借りている間だけ書ける
+  resources: [{ type: "session", access: "send", optional: true }],
+  // 使う認証。値はアプリに渡さず、システムが要求に付けて送る
+  auth: [{ provider: "github", scopes: ["repo"] }],
 } satisfies AppManifest;
 
 // アプリの入口。Preact に縛らず、DOM の要素を受け取って描く。
@@ -188,6 +206,68 @@ type AppContext<S> = {
 - **セッションも Intent を出す**。`present` などの「人間に見せる」要求を、人間の操作と同じ Intent に通す。人間がペインをセッションに渡す操作は、一時的な capability として扱う。
 - **Intent の型の語彙**。`session` `pr` `jira` `url` `file` `text` など、このアプリの資源に合わせて決める。
 - **移行の順序**。約 20 本を一度に移せないので、古い作りのアプリを包む互換のマニフェストを用意し、1 本ずつ移す。
+
+## アプリをまたぐ仕組み
+
+どれも、アプリ同士が直接つながらず、システム層が仲立ちする形にそろえる。アプリはマニフェストで宣言し、システムが結ぶ。
+
+### 周辺機器とネットワークからの操作（MIDI・OSC）
+
+| 先行事例 | 採るもの |
+|---|---|
+| VS Code のコマンドとキー割り当て | 操作はすべて名前の付いたコマンドにし、キーの割り当ては「入力 → コマンドと引数」の表にする。`when` の条件で、どの場面で効くかを決める |
+| Ableton Live の MIDI Map | 割り当てモードで画面の操作対象を選び、つまみを動かすと割り当たる（MIDI learn） |
+| Stream Deck の SDK | 操作の種類をマニフェストで宣言する。機器のボタンにアプリの状態（点灯、表示）を返せる |
+| Bitfocus Companion、TouchOSC | OSC と MIDI を、同じ割り当ての表で扱う |
+
+新しく設計するもの:
+
+- ホスト層の「入力機器」に、キーボード、グローバルショートカット、MIDI、OSC を並べる。どれも「入力 → コマンドと引数」の同じ表で割り当てる。MIDI と OSC の受信は、いまの `server/flMidi.ts` と同じくサーバー側に置く。
+- つまみやフェーダーの値は、コマンドの引数の `range` に合わせて変換する。
+- 機器へ返す出力（LED、表示）は、コマンドの状態としてアプリが返し、システムが機器へ送る。
+- 割り当ての画面は、Ableton の MIDI learn に倣う。
+
+### 認証情報
+
+| 先行事例 | 採るもの |
+|---|---|
+| VS Code の SecretStorage と AuthenticationProvider | 秘密は OS のキーチェーンに置く。拡張は「このプロバイダのこのスコープ」を求め、人間が許すと使える |
+| Electron の `safeStorage` | OS のキーチェーンで暗号化して保存する |
+| 1Password の `op run` | 秘密を使う側に見せず、実行の直前に環境変数として渡す |
+| Chrome 拡張の `activeTab` | 人間の操作をきっかけに、一時的に権限を渡す |
+
+新しく設計するもの:
+
+- 秘密はアプリにもエージェントにも渡さない。システム層の「認証の仲介」が、要求の送り先に合わせて付ける。API キーは要求のヘッダーに、ブラウザのログインはパーティションのクッキーに入れる。
+- ブラウザの認証は、人間がブラウザペインで一度ログインし、そのパーティションを作業場で使い回す。
+- エージェントに使わせるときは、「このペインをセッションに渡す」と同じく、人間の操作で期限付きに貸す。エージェントは、認証を付けた要求やペインの操作をシステムに頼む。
+
+### アプリの横断とセッションの交通整理
+
+| 先行事例 | 採るもの |
+|---|---|
+| Android の Intent と AudioFocus | 開く要求は Intent でシステムが解決する。1 つしか使えない資源（音声の出力）は、システムが貸し出し、取り上げるときは前の持ち主に知らせる |
+| Kubernetes の Lease | 期限付きで借り、更新しなければ手放したとみなす |
+| VS Code の contribution points | 「このイベントを受ける」「このコマンドを出す」をマニフェストで宣言する |
+
+新しく設計するもの:
+
+- **イベント**: アプリは `events.emits` と `events.subscribes` を宣言し、システムが配る。セッションと PR の連携は、`session.branchChanged` を PR レビューが受ける形で書く。
+- **ワークフロー**: ワークフローも Intent とコマンドを出すだけの利用者として扱う。アプリを起動したいときは Intent を出す。
+- **セッションの交通整理**: Claude Code のセッションは資源として扱う。読むのは誰でもでき、送るにはシステムから借りる。借りている間、ほかのアプリの送信は待たせるか、持ち主に知らせる。人間の入力はいつでも割り込める。いまの `ticket_sessions` や担当セッションの仕組みを、この貸し出しに集める。
+
+### クライアントとサーバーの役割分担
+
+| 先行事例 | 採るもの |
+|---|---|
+| VS Code Remote の `extensionKind` | 拡張を、画面の側（ui）とファイルのある側（workspace）のどちらで動かすかを宣言する。同じ PC なら両方が同じ場所に来る |
+| VS Code の `asWebviewUri`、ファイルシステムプロバイダ | 資源を URI で名指しし、読み方はシステムが決める |
+| Plan 9 の名前空間 | 資源の居場所を、名前の付け方で隠す |
+
+新しく設計するもの:
+
+- アプリは資源を URI（`file:` `session:` `pr:` など）で名指しし、読み方はシステムが選ぶ。同じ PC なら、Electron のカスタムプロトコルで直接ストリームする（Range 要求に応え、動画をそのまま再生できる）。将来スマホなど別の端末から開くときは、同じ URI を HTTP で転送する。
+- アプリの部分は `parts.ui` と `parts.service` に分けて宣言する。機器、外部のプロセス、重い読み書きは service に置く。同じ PC なら、ui から service への呼び出しは IPC で直接つなぐ。
 
 ## 作業場の構成
 
@@ -275,6 +355,23 @@ sequenceDiagram
 - 見えない葉は 2 段で休ませる。hidden は DOM を残して描画と購読を止める。suspended は dispose して保存値だけを残す（VS Code の webview と同じ）。裏に回って一定時間たった葉を suspended に落とす。ターミナルのように落とせないアプリは、マニフェストで `keepAlive` を宣言する。ブラウザペインも同じ扱いで、ビューを閉じて URL から開き直す。
 - 先行事例: Slack はワークスペースごとのプロセスをやめ、1 つのプロセスの中でストアを分けた。VS Code はレンダラーをウィンドウごとに 1 つにしている。
 - OSS 部品: xterm.js の WebGL は、見えているターミナルにだけ付ける（WebGL のコンテキストには上限がある）。エディタの既定は CodeMirror 6 にする。Monaco は gzip 後 5MB あり、Replit と Sourcegraph は CodeMirror 6 に移った。
+
+## WASM の使いどころ
+
+アプリ全体を WASM にするのではなく、アプリの中の「エンジン」に使う。
+
+| 観点 | 判断 |
+|---|---|
+| 他の言語の OSS | 利点が大きい。C、C++、Rust のライブラリ（SQLite、tree-sitter、FFmpeg など）を画面の側で使える |
+| 速さ | 計算が重い部分（デコード、構文解析、差分）では速くなる。UI は DOM の操作が中心で、WASM から DOM を触るには JS を経由するので、速くならない |
+| 隔離 | 線形メモリの中に閉じるので、第三者のコードを安全に動かせる。Figma はプラグインを WASM の上の JS の VM で動かしている。Zellij のプラグインも WASM |
+| 代償 | 配布サイズとメモリが増える（モジュールごとに線形メモリを持ち、縮まない）。GC を持つ言語（Go、C#）はランタイムを抱えて重い。デバッグがしにくい |
+
+方針:
+
+- アプリの入口（`mount`）は JS のままにし、重い処理だけを Worker の中の WASM に置く。
+- 他の言語の OSS を使う道は 3 つあり、部品に合わせて選ぶ。画面の側の WASM、サーバー側のネイティブモジュール（いまの node-pty、lindera）、外部のプロセス（いまの flac、llama-server）。
+- 第三者のアプリを載せる日が来たら、そのアプリのロジックを WASM に閉じ込める。
 
 ## ブランチの進め方
 
