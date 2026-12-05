@@ -34,12 +34,31 @@ Tauri は除外した。Node サーバーは別プロセスのままでよい前
 
 React Native を外した理由: macOS で CDP が使えず、WebView の上に View を重ねられるかを確かめる資料も無い。そのうえ UI を全部書き直すことになる。
 
+OSS の部品を使えることも、Web の技術を選ぶ理由になる。ターミナル（xterm.js）、エディタ（CodeMirror 6、Monaco）など、品質の高い部品はどれも Web で書かれている。Qt や React Native を選ぶと、これらを使えない。
+
 ### サーバーとクライアントの分け方
 
 同じ PC の中なら、プロセスを分けることによる遅さはほとんど無い。動いているダッシュボードで測ると、`/api/snapshot`（130KB）の往復は 3.5ms だった。その大半は JSON への変換と読み戻しで、同じプロセスの中で渡しても残る。Electron も画面とメインが別プロセスで、IPC でデータをコピーする。
 
 - 同じプロセスにして効くのは、起動の速さと、サーバーの起動・終了の管理。
 - 画面の速さを上げるには、SSE で毎回送っている全量のスナップショットを差分にする。長い一覧は仮想化する。
+
+### メモリの内訳
+
+モックで実測した（Windows、private bytes、ブラウザのタブ 2 枚）。
+
+| プロセス | private |
+|---|---|
+| GPU（画面の合成） | 126MB |
+| メイン（Node とウィンドウ管理） | 78MB |
+| ペイン: ダッシュボード本体 | 62MB |
+| アプリの UI | 33MB |
+| ペイン: example.com | 25MB |
+| 子ウィンドウ（重なり案 C） | 25MB |
+| ネットワーク | 15MB |
+| 合計 | 約 364MB |
+
+固定でかかるのはメイン、GPU、ネットワークの約 220MB。あとはプロセス 1 つごとに 25MB 以上かかるので、規模が大きくなったときに効くのはプロセスの数になる。20 本のアプリを別々のプロセスに載せると、空に近くても 500〜660MB 増える。計測は `native-mock` の `pnpm metrics` でやり直せる。
 
 ### 先行事例
 
@@ -118,17 +137,27 @@ export const manifest = {
   ],
   capabilities: ["storage", "clipboard.write", "notify", "open"],
   optionalCapabilities: ["browserPane"],
-  load: () => import("./PrReviewApp"),
+  keepAlive: false,
+  entry: "apps/pr-review/dist/index.js",
 } satisfies AppManifest;
+
+// アプリの入口。Preact に縛らず、DOM の要素を受け取って描く。
+type AppModule<S> = {
+  mount(el: HTMLElement, ctx: AppContext<S>): { suspend(): S; dispose(): void };
+};
 
 type AppContext<S> = {
   intent: Intent;
   state: SavedState<S>;
-  window: { setTitle(t: string): void; setBadge(n: number): void; onCloseRequest(fn: () => boolean): void };
+  frame: { setTitle(t: string): void; setBadge(n: number): void; onCloseRequest(fn: () => boolean): void };
+  onResize(fn: (w: number, h: number) => void): void;
+  onVisible(fn: (visible: boolean) => void): void;
   host: Pick<Host, DeclaredCapabilities>;
   open(intent: Intent): void;
 };
 ```
+
+`mount` の形にしたので、Preact のアプリは薄い包みで載り、xterm.js や CodeMirror も同じ形でそのまま包める。購読やタイマーは `ctx` から登録させ、`dispose` のときにシステムがまとめて解除する（Obsidian のプラグインと同じ）。
 
 | capability | web 実装 | electron 実装 |
 |---|---|---|
@@ -160,6 +189,87 @@ type AppContext<S> = {
 - **Intent の型の語彙**。`session` `pr` `jira` `url` `file` `text` など、このアプリの資源に合わせて決める。
 - **移行の順序**。約 20 本を一度に移せないので、古い作りのアプリを包む互換のマニフェストを用意し、1 本ずつ移す。
 
+## 作業場の構成
+
+人間が作業場を自由に組めるよう、レイアウトを木にする。葉がアプリ、枝が並べ方で、枝の中に枝を入れられる。XP のデスクトップも、自由配置の枝として同じ木に入れる。
+
+```mermaid
+flowchart TB
+  root["free: XP のデスクトップ"]
+  root --> w1["frame: ウィンドウ枠"]
+  root --> w2["frame: ウィンドウ枠"]
+  w1 --> split["split 60 : 40"]
+  split --> tabs["tabs"]
+  split --> stack["stack"]
+  tabs --> a1(["セッションのチャット"])
+  tabs --> a2(["PR レビュー"])
+  stack --> a3(["ターミナル"])
+  stack --> a4(["ブラウザペイン"])
+  w2 --> grid["grid 2 x 1"]
+  grid --> a5(["使用量"])
+  grid --> a6(["タスク"])
+```
+
+```ts
+type LayoutNode =
+  | { id: string; kind: "leaf"; app: AppId; intent: Intent; life: "active" | "hidden" | "suspended" }
+  | { id: string; kind: string; props: unknown; children: string[] };
+type LayoutDoc = { version: 1; root: string; nodes: Record<string, LayoutNode> };
+
+// 並べ方はアプリと同じく登録して足す。
+type ContainerKind<P> = {
+  kind: string;
+  render(node: LayoutNode, slots: HTMLElement[]): void;
+  dropZones(node: LayoutNode, rects: DOMRect[]): DropZone[];
+  insert(props: P, child: string, zone: DropZone): P;
+  remove(props: P, child: string): P | "collapse";
+};
+```
+
+| 先行事例 | 採るもの |
+|---|---|
+| i3 / sway | 葉がウィンドウ、枝がコンテナの n 分木。split・tabs・stack は枝の属性で、子を保ったまま並べ方だけを切り替えられる |
+| Wave Terminal、FlexLayout | 木の変更はすべてアクション（移動、入れ替え、挿入、削除、大きさの変更）に通す。保存、undo、セッションからの操作を同じ入口にできる。ドロップ先は辺と中央 |
+| Lumino（JupyterLab）、tldraw | 並べ方（Layout、ShapeUtil）を登録して足せる。ほかの事例は種類が固定 |
+| Dockview、`moveBefore()` | 木を組み替えても葉の DOM を作り直さない。Chrome 133 の `moveBefore()` は状態を保ったまま要素を移せる |
+| Blender | 枠と中身の種類を独立させる |
+
+新しく設計するもの: 子の置き方（比率、矩形、重なり順）を親の `props` に持たせ、ノードの型を変えずに並べ方の種類を足せるようにする。
+
+## アプリ単位のビルドと差し替え
+
+- `apps/<id>/` を 1 つのパッケージにし、アプリごとに ESM へビルドする。型検査は `tsc -b` のプロジェクト参照で、アプリごとに分ける。
+- `preact` とシステムの API はビルドに含めず、import map で 1 つのコピーを指す（JupyterLab の `singleton` と同じ考え）。20 本が同じリポジトリにあるので、Module Federation は使わない。
+- 動かしながらの差し替えは、システム層が次の順で行う。状態をシステムに置いて作り直す方式（VS Code の webview、Obsidian）。
+
+```mermaid
+sequenceDiagram
+  participant B as アプリのビルド
+  participant S as システム層
+  participant O as 古い版
+  participant N as 新しい版
+  B->>S: pr-review が変わった
+  S->>O: suspend
+  O-->>S: 保存値
+  S->>O: dispose
+  S->>N: 新しい版を import して mount
+  Note over S: レイアウトの木と葉の id は変えず、保存値を ctx.state で渡す
+```
+
+## 隔離とメモリ
+
+| 段階 | 追加のメモリ | 防げるもの | 使いどころ |
+|---|---|---|---|
+| 同じ realm とエラー境界 | ほぼ無し | 描画中の例外 | 既定。自作のアプリ |
+| Worker | スレッド 1 つ分 | 重い計算で画面が止まること | 重いロジック |
+| 同一オリジンの iframe | realm 1 つ分 | グローバルの汚染 | グローバルを汚す OSS |
+| WebContentsView（別プロセス） | 25MB 以上 | クラッシュと無限ループ | 外部サイトのブラウザペインだけ |
+
+- アプリが落ちたら、エラー境界でその葉だけを「再読み込み」の表示に替える。画面全体が固まったら、メインプロセスがレンダラーを作り直し、レイアウトの木と保存値から戻す。
+- 見えない葉は 2 段で休ませる。hidden は DOM を残して描画と購読を止める。suspended は dispose して保存値だけを残す（VS Code の webview と同じ）。裏に回って一定時間たった葉を suspended に落とす。ターミナルのように落とせないアプリは、マニフェストで `keepAlive` を宣言する。ブラウザペインも同じ扱いで、ビューを閉じて URL から開き直す。
+- 先行事例: Slack はワークスペースごとのプロセスをやめ、1 つのプロセスの中でストアを分けた。VS Code はレンダラーをウィンドウごとに 1 つにしている。
+- OSS 部品: xterm.js の WebGL は、見えているターミナルにだけ付ける（WebGL のコンテキストには上限がある）。エディタの既定は CodeMirror 6 にする。Monaco は gzip 後 5MB あり、Replit と Sourcegraph は CodeMirror 6 に移った。
+
 ## ブランチの進め方
 
 - 挙動を変えないリファクタ（層の分離、capability への集約）は、小さな PR で main に入れる。
@@ -167,10 +277,19 @@ type AppContext<S> = {
 
 ## モック
 
-`native-mock/` に Electron の最小構成を置く。人間が触って OK を出してから本実装に進む。確かめること:
+`native-mock/` に Electron の最小構成を置く。人間が触って OK を出してから本実装に進む。
+
+1 つ目のモック（できている）:
 
 - セッションのチャットとブラウザペインを並べた作業場の配置
 - ブラウザペインと XP 風のメニュー・ダイアログの重なり（上の 3 案）
 - ネイティブ通知から該当のセッションへ飛ぶ流れ
 - 外のスクリプトから CDP でペインを操作する流れ
 - 起動時間とメモリ
+
+2 つ目のモック（案）:
+
+- レイアウトの木: split・tabs・grid・free を入れ子にし、葉をドラッグで組み替える
+- OSS 部品の葉: xterm.js のターミナルと CodeMirror 6 のエディタ
+- アプリ単位のビルドと、動かしながらの差し替え（状態を保つか）
+- 葉を suspended に落としたときのメモリの減り方
