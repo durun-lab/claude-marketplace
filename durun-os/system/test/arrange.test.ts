@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Rect } from '@durun-os/sdk';
-import { alignRects, resizeLinked } from '../src/arrange.ts';
+import { alignRects, holeOf, resizeLinked } from '../src/arrange.ts';
 
 const AREA = { width: 1200, height: 800 };
 const r = (x: number, y: number, width: number, height: number): Rect => ({ x, y, width, height });
@@ -30,6 +30,23 @@ test('整列した枠の仕切りを動かすと、隣の枠も一緒に動く',
   const h = resizeLinked(rects, 'b', 's', 0, -50);
   assert.deepEqual(h.c, r(600, 350, 600, 450));
   assert.deepEqual(h.a, rects.a, '横の仕切りに触れていない枠は変わらない');
+});
+
+test('横並びの枠の下辺は、その枠だけが変わる。両者の境目の近くを掴んだときは一緒に動く', () => {
+  const rects = { a: r(0, 0, 600, 800), b: r(600, 0, 600, 800) };
+  const alone = resizeLinked(rects, 'a', 's', 0, -100, { x: 300, y: 800 });
+  assert.equal(alone.a?.height, 700);
+  assert.equal(alone.b?.height, 800);
+  const seam = resizeLinked(rects, 'a', 's', 0, -100, { x: 590, y: 800 });
+  assert.equal(seam.b?.height, 700);
+});
+
+test('整列の中に空きが 1 つだけあれば、その長方形を返す', () => {
+  assert.deepEqual(holeOf([r(0, 0, 600, 800), r(600, 0, 600, 400)], AREA), r(600, 400, 600, 400));
+  assert.equal(holeOf([r(0, 0, 600, 800)], AREA)?.width, 600);
+  assert.equal(holeOf([r(0, 0, 700, 800), r(600, 0, 600, 400)], AREA), undefined, '重なっていたら整列とみなさない');
+  assert.equal(holeOf([r(0, 0, 400, 400), r(800, 400, 400, 400)], AREA), undefined, '空きが長方形でない');
+  assert.equal(holeOf([], AREA), undefined);
 });
 
 test('離れた枠はその枠だけが変わり、隣を最小より小さくはしない', () => {

@@ -91,30 +91,43 @@ type Axis = { pos: 'x' | 'y'; len: 'width' | 'height'; cross: 'y' | 'x'; crossLe
 const AXES: Record<'h' | 'v', Axis> = { v: { pos: 'x', len: 'width', cross: 'y', crossLen: 'height' }, h: { pos: 'y', len: 'height', cross: 'x', crossLen: 'width' } };
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= ALIGN_TOL;
-const touches = (a: Rect, b: Rect, ax: Axis): boolean => a[ax.cross] <= b[ax.cross] + b[ax.crossLen] + ALIGN_TOL && b[ax.cross] <= a[ax.cross] + a[ax.crossLen] + ALIGN_TOL;
+/** 仕切りに沿って重なっている（触れているだけではない）。 */
+const overlaps = (a: Rect, b: Rect, ax: Axis): boolean => a[ax.cross] < b[ax.cross] + b[ax.crossLen] - ALIGN_TOL && b[ax.cross] < a[ax.cross] + a[ax.crossLen] - ALIGN_TOL;
+/** 同じ側に並ぶ隣の枠との境目を掴んでいるとみなす距離。境目の近くなら、隣の枠の辺も一緒に動かす。 */
+const SEAM_GRAB = 24;
 
 /**
- * 1 本の仕切りを動かす。start の辺（far なら右か下、そうでなければ左か上）と同じ線にあり、つながっている枠の辺を全部 d だけ動かす。
+ * 1 本の仕切りを動かす。start の辺（far なら右か下、そうでなければ左か上）と同じ線にあり、仕切りを挟んで向かい合う枠を全部 d だけ動かす。
+ * 同じ側に並ぶ隣の枠は、掴んだ位置（grab、仕切りに沿った座標）が両者の境目の近くのときだけ一緒に動かす。
  * どの枠も最小の大きさを割らないよう d を詰める。
  */
-const moveLine = (rects: Record<string, Rect>, start: string, far: boolean, d: number, ax: Axis): Record<string, Rect> => {
+const moveLine = (rects: Record<string, Rect>, start: string, far: boolean, d: number, ax: Axis, grab?: number): Record<string, Rect> => {
   const s = rects[start] as Rect;
   const line = far ? s[ax.pos] + s[ax.len] : s[ax.pos];
-  const before = new Set<string>(far ? [start] : []);
-  const after = new Set<string>(far ? [] : [start]);
-  let grew = true;
-  while (grew) {
-    grew = false;
+  type Side = 'before' | 'after';
+  const sideOf = (r: Rect): Side | undefined => (near(r[ax.pos] + r[ax.len], line) ? 'before' : near(r[ax.pos], line) ? 'after' : undefined);
+  const startSide: Side = far ? 'before' : 'after';
+  const side = new Map<string, Side>([[start, startSide]]);
+  if (grab !== undefined) {
     for (const [id, r] of Object.entries(rects)) {
-      if (before.has(id) || after.has(id)) continue;
-      const linked = [...before, ...after].some((k) => touches(r, rects[k] as Rect, ax));
-      if (!linked) continue;
-      if (near(r[ax.pos] + r[ax.len], line)) before.add(id);
-      else if (near(r[ax.pos], line)) after.add(id);
-      else continue;
-      grew = true;
+      if (id === start || sideOf(r) !== startSide) continue;
+      const seam = near(r[ax.cross], s[ax.cross] + s[ax.crossLen]) ? r[ax.cross] : near(r[ax.cross] + r[ax.crossLen], s[ax.cross]) ? s[ax.cross] : undefined;
+      if (seam !== undefined && Math.abs(grab - seam) <= SEAM_GRAB) side.set(id, startSide);
     }
   }
+  const queue = [...side.keys()];
+  while (queue.length) {
+    const k = queue.pop() as string;
+    for (const [id, r] of Object.entries(rects)) {
+      if (side.has(id)) continue;
+      const sd = sideOf(r);
+      if (!sd || sd === side.get(k) || !overlaps(r, rects[k] as Rect, ax)) continue;
+      side.set(id, sd);
+      queue.push(id);
+    }
+  }
+  const before = [...side].filter(([, v]) => v === 'before').map(([k]) => k);
+  const after = [...side].filter(([, v]) => v === 'after').map(([k]) => k);
   let lo = Number.NEGATIVE_INFINITY;
   let hi = Number.POSITIVE_INFINITY;
   for (const id of before) lo = Math.max(lo, MIN_SIZE - (rects[id] as Rect)[ax.len]);
@@ -132,12 +145,45 @@ const moveLine = (rects: Record<string, Rect>, start: string, far: boolean, d: n
   return out;
 };
 
-/** 枠 id の辺 edge を動かした後の、見えている枠全部の矩形。辺を共有する枠がなければ、その枠だけが変わる。 */
-export const resizeLinked = (rects: Record<string, Rect>, id: string, edge: Edge, dx: number, dy: number): Record<string, Rect> => {
+/**
+ * 枠 id の辺 edge を動かした後の、見えている枠全部の矩形。辺を共有する枠がなければ、その枠だけが変わる。
+ * grab は掴んだ位置（デスクトップの座標）。同じ側に並ぶ隣の枠は、境目の近くを掴んだときだけ一緒に動く。
+ */
+export const resizeLinked = (rects: Record<string, Rect>, id: string, edge: Edge, dx: number, dy: number, grab?: { x: number; y: number }): Record<string, Rect> => {
   let out = rects;
-  if (edge.includes('e')) out = moveLine(out, id, true, dx, AXES.v);
-  if (edge.includes('w')) out = moveLine(out, id, false, dx, AXES.v);
-  if (edge.includes('s')) out = moveLine(out, id, true, dy, AXES.h);
-  if (edge.includes('n')) out = moveLine(out, id, false, dy, AXES.h);
+  if (edge.includes('e')) out = moveLine(out, id, true, dx, AXES.v, grab?.y);
+  if (edge.includes('w')) out = moveLine(out, id, false, dx, AXES.v, grab?.y);
+  if (edge.includes('s')) out = moveLine(out, id, true, dy, AXES.h, grab?.x);
+  if (edge.includes('n')) out = moveLine(out, id, false, dy, AXES.h, grab?.x);
   return out;
+};
+
+/**
+ * 整列した枠の中に、空いた長方形が 1 つだけあればそれを返す。枠どうしが重なっている、空きが長方形でない、空きが 2 つ以上あるときは undefined。
+ * 枠が 1 つも無いときも undefined（空のデスクトップ全体を空きとはみなさない）。
+ */
+export const holeOf = (rects: Rect[], area: Size): Rect | undefined => {
+  if (!rects.length) return undefined;
+  const merge = (vals: number[]): number[] => [...vals].sort((a, b) => a - b).reduce<number[]>((acc, v) => (acc.length && near(acc.at(-1) as number, v) ? acc : [...acc, v]), []);
+  const clampX = (v: number): number => Math.min(Math.max(v, 0), area.width);
+  const clampY = (v: number): number => Math.min(Math.max(v, 0), area.height);
+  const xs = merge([0, area.width, ...rects.flatMap((r) => [clampX(r.x), clampX(r.x + r.width)])]);
+  const ys = merge([0, area.height, ...rects.flatMap((r) => [clampY(r.y), clampY(r.y + r.height)])]);
+  const coveredBy = (cx: number, cy: number): number => rects.filter((r) => cx > r.x && cx < r.x + r.width && cy > r.y && cy < r.y + r.height).length;
+  const empty: [number, number][] = [];
+  for (let i = 0; i + 1 < xs.length; i++) {
+    for (let j = 0; j + 1 < ys.length; j++) {
+      const n = coveredBy(((xs[i] as number) + (xs[i + 1] as number)) / 2, ((ys[j] as number) + (ys[j + 1] as number)) / 2);
+      if (n > 1) return undefined;
+      if (n === 0) empty.push([i, j]);
+    }
+  }
+  if (!empty.length) return undefined;
+  const i0 = Math.min(...empty.map((e) => e[0]));
+  const i1 = Math.max(...empty.map((e) => e[0]));
+  const j0 = Math.min(...empty.map((e) => e[1]));
+  const j1 = Math.max(...empty.map((e) => e[1]));
+  if (empty.length !== (i1 - i0 + 1) * (j1 - j0 + 1)) return undefined;
+  const hole = { x: xs[i0] as number, y: ys[j0] as number, width: (xs[i1 + 1] as number) - (xs[i0] as number), height: (ys[j1 + 1] as number) - (ys[j0] as number) };
+  return hole.width >= MIN_SIZE && hole.height >= MIN_SIZE ? hole : undefined;
 };

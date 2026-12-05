@@ -1,7 +1,7 @@
 // ドラッグ。掴んでいる間から、離したときと同じ組み替えを画面側の木に当てて描く（印や枠は出さない）。
 // 落とす先は辺 4 つと真ん中（VS Code、Dockview、FlexLayout と同じ）。印は DOM の data-drop で付け、elementsFromPoint で拾う。
 import type { Rect } from '@durun-os/sdk';
-import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, type Zone, within } from '@durun-os/system';
+import { type Edge, type FreeProps, holeOf, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, type Zone, within } from '@durun-os/system';
 import { dispatch, isLocked, setPreview, shellState } from './ctx.ts';
 
 const EDGE = 0.28;
@@ -154,12 +154,28 @@ export const onDocArrivedAfterDrop = (): void => {
   setPreview(undefined);
 };
 
+/** 自由配置の枝 parent で、node を除いた見えている枠が整列していて空きが 1 つだけなら、その空き。 */
+const holeIn = (doc: LayoutDoc, parent: string, node: string, area: Size): Rect | undefined => {
+  const p = doc.nodes[parent];
+  if (p?.kind !== 'container' || p.layout !== 'free') return undefined;
+  const props = p.props as FreeProps;
+  const others = props.order.filter((c) => c !== node && !props.minimized?.includes(c) && props.maximized !== c);
+  return holeOf(others.map((c) => props.rects[c] as Rect), area);
+};
+
 /** 置き先に合うアクション。枠のまま同じデスクトップで動かすときは move にして、重なり順と最大化を保つ。 */
 const actionFor = (base: LayoutDoc, node: string, hit: Hit, g: Grab, x: number, y: number): LayoutAction | undefined => {
   if (hit.kind === 'dock') return { type: 'relocate', node, to: { kind: 'dock', target: hit.target, zone: hit.zone } };
   if (hit.kind !== 'free') return undefined;
   const area = { width: hit.area.width, height: hit.area.height };
   const own = parentOf(base, node)?.id === hit.parent;
+  // ほかの枠が整列していて空きが 1 つだけなら、まだ整列中とみなす。空きの上で離すと、その空きにはまる。
+  const hole = holeIn(base, hit.parent, node, area);
+  const px = x - hit.area.left;
+  const py = y - hit.area.top;
+  if (hole && px >= hole.x && px <= hole.x + hole.width && py >= hole.y && py <= hole.y + hole.height) {
+    return own ? { type: 'move', parent: hit.parent, child: node, rect: hole } : { type: 'relocate', node, to: { kind: 'float', parent: hit.parent, rect: hole } };
+  }
   if (own) {
     const snap = snapOf(hit.area, x, y);
     if (snap === 'max') return { type: 'maximize', parent: hit.parent, child: node, on: true };
@@ -186,6 +202,9 @@ export const dragResize = (e: PointerEvent, parent: string, id: string, edge: Ed
   if (isLocked()) return;
   let rects: Record<string, Rect> | undefined;
   let last: Record<string, Rect> | undefined;
+  // 掴んだ位置（デスクトップの座標）。同じ側に並ぶ隣の枠と一緒に動かすかを、境目からの距離で決める。
+  const area = document.querySelector<HTMLElement>(`[data-drop="free"][data-node="${parent}"]`)?.getBoundingClientRect();
+  const grab = area ? { x: e.clientX - area.left, y: e.clientY - area.top } : undefined;
   drag(
     e,
     (dx, dy) => {
@@ -195,7 +214,7 @@ export const dragResize = (e: PointerEvent, parent: string, id: string, edge: Ed
       const props = p.props as FreeProps;
       // 見えている枠だけで仕切りを探す。最小化した枠は動かさない。
       rects ??= Object.fromEntries(props.order.filter((c) => !props.minimized?.includes(c)).map((c) => [c, props.rects[c] as Rect]));
-      last = resizeLinked(rects, id, edge, dx, dy);
+      last = resizeLinked(rects, id, edge, dx, dy, grab);
       setPreview(reduce(base, { type: 'rects', parent, rects: last }, newPreviewId));
     },
     () => {
@@ -227,7 +246,8 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       // ドラッグの間に届いた木（手前に出したなど）にも当てるよう、毎回いちばん新しい木から組み替える。
       base = shellState.doc;
       grab ??= grabOf(base, node, from, ev.clientX, ev.clientY);
-      const hit = hitTest(ev.clientX, ev.clientY, node);      ws = hit?.kind === 'ws' ? hit.id : undefined;
+      const hit = hitTest(ev.clientX, ev.clientY, node);
+      ws = hit?.kind === 'ws' ? hit.id : undefined;
       markWs(hit?.kind === 'ws' ? hit.el : undefined);
       // 自分の上や、置けない所では今の組み替えを保つ。ただし真ん中でタブに入った後は、端へ寄ったらすぐ分け方を替える。
       if (hit?.kind === 'self') action = escapeTabs(action, ev.clientX, ev.clientY) ?? action;
