@@ -2,8 +2,9 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, type History, type LayoutAction, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
-import { dispatch, keptRoots, markSwitch, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
+import { activeWorkspace, type History, type LayoutDoc, leavesUnder, type Metrics, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, startPaneWatch } from '@durun-os/system';
+import { handleKey } from './commands.ts';
+import { keptRoots, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
 import { onDocArrivedAfterDrop, setDragging, showTileHint } from './drag.ts';
@@ -12,27 +13,6 @@ import { onDocArrived } from './menus.ts';
 import { Node } from './Node.tsx';
 import { Taskbar } from './Taskbar.tsx';
 import './style.css';
-
-const editing = (t: EventTarget | null): boolean => {
-  const el = t as HTMLElement | null;
-  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
-};
-
-/** 木の操作の近道。Windows の仮想デスクトップは Ctrl+Win+←→ だが、Win キーは OS が取るので Ctrl+Alt にする。 */
-const shortcut = (e: KeyboardEvent): LayoutAction | undefined => {
-  if (editing(e.target)) return undefined;
-  const k = e.key.toLowerCase();
-  if (e.ctrlKey && !e.altKey && k === 'z') return { type: e.shiftKey ? 'redo' : 'undo' };
-  if (e.ctrlKey && !e.altKey && k === 'y') return { type: 'redo' };
-  if (!(e.ctrlKey && e.altKey)) return undefined;
-  const doc = shellState.doc;
-  const i = doc.workspaces.findIndex((w) => w.id === activeWorkspace(doc).id);
-  const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : /^[1-9]$/.test(e.key) ? Number(e.key) - 1 : -1;
-  const ws = doc.workspaces[to];
-  if (!ws || to === i) return undefined;
-  markSwitch();
-  return { type: 'ws/switch', id: ws.id };
-};
 
 const Shell = () => {
   const [doc, setDoc] = useState<LayoutDoc>(shellState.boot.doc);
@@ -57,10 +37,7 @@ const Shell = () => {
     });
     window.shell.win.onHint(showTileHint);
     window.addEventListener('keydown', (e) => {
-      const a = shortcut(e);
-      if (!a) return;
-      e.preventDefault();
-      dispatch(a);
+      if (handleKey(e)) e.preventDefault();
     });
     requestAnimationFrame(() => requestAnimationFrame(() => window.shell.ready()));
   }, []);
@@ -102,6 +79,7 @@ const Shell = () => {
 
 /** シェルを起こす。どのアプリを載せるかは、ホストの画面の入口が決める。 */
 export const startShell = async (list: AppModule[], root: HTMLElement): Promise<void> => {
+  registerSystemCommands();
   for (const a of list) registerApp(a);
   shellState.boot = await window.shell.boot();
   shellState.doc = shellState.boot.doc;

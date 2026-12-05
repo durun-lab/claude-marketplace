@@ -23,6 +23,25 @@ export type PaneView = {
 
 export type Capability = 'storage' | 'browserPane' | 'sessions';
 
+/** コマンドの引数。number の range は、つまみやフェーダーの値を写す先の範囲（最小, 最大）。 */
+export type CommandArg = {
+  name: string;
+  type: 'number' | 'string' | 'boolean';
+  range?: readonly [number, number];
+  /** string の取りうる値。 */
+  enum?: readonly string[];
+  optional?: boolean;
+};
+
+/** アプリがマニフェストで宣言する外から呼べる操作。id はアプリ内で一意で、システムでは `<アプリの id>.<id>` になる。 */
+export type CommandDecl = {
+  id: string;
+  title: string;
+  args: readonly CommandArg[];
+  /** 真なら、人間以外の呼び手は人間の確認を通す。 */
+  confirm?: boolean;
+};
+
 export type AppManifest = {
   id: string;
   title: string;
@@ -30,6 +49,8 @@ export type AppManifest = {
   capabilities: readonly Capability[];
   stateVersion: number;
   defaultSize: readonly [number, number];
+  /** 外から呼べる操作。キーや機器の割り当て表から呼ばれる。 */
+  commands?: readonly CommandDecl[];
   /** 古い作りのアプリを包んだもの。移し終えたら外す。 */
   compat?: boolean;
 };

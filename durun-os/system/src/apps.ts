@@ -1,5 +1,6 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
 import type { AppManifest, AppModule, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import { registerAppCommands } from './commands.ts';
 import type { Boot, LayoutAction, ShellApi } from './types.ts';
 
 declare global {
@@ -11,6 +12,7 @@ declare global {
 const registry = new Map<string, AppModule>();
 export const registerApp = <M extends AppManifest, S>(m: AppModule<M, S>): void => {
   registry.set(m.manifest.id, m as unknown as AppModule);
+  registerAppCommands(m.manifest.id, m.manifest.commands);
 };
 export const appOf = (id: string): AppModule | undefined => registry.get(id);
 export const apps = (): AppModule[] => [...registry.values()];

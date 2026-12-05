@@ -1,7 +1,8 @@
 // 右クリックのメニューの中身。どの項目も木のアクションを 1 つ送るだけにする。
-import type { Intent, Rect } from '@durun-os/sdk';
-import { activeWorkspace, apps, type ContainerLayout, type ContainerNode, type FreeProps, type GridProps, type LayoutDoc, MAX_COLS, parentOf, type SplitProps, workspaceOf, type Zone } from '@durun-os/system';
-import { dispatch, leafTitle, markSwitch } from './ctx.ts';
+import type { Intent } from '@durun-os/sdk';
+import { activeWorkspace, apps, type ContainerLayout, type ContainerNode, type FreeProps, type GridProps, type LayoutDoc, MAX_COLS, nextDesktopName, parentOf, type SplitProps, workspaceOf, type Zone } from '@durun-os/system';
+import { run } from './commands.ts';
+import { dispatch, leafTitle } from './ctx.ts';
 import type { MenuItem } from './Menu.tsx';
 
 const intentFor = (app: string): Intent => ({ action: 'view', type: app });
@@ -23,11 +24,11 @@ export const layoutItems = (n: ContainerNode): MenuItem[] => {
     label: l.label,
     icon: l.icon,
     checked: n.layout === l.layout && (l.layout !== 'split' || (n.props as SplitProps).dir === l.dir),
-    onSelect: () => dispatch({ type: 'relayout', node: n.id, layout: l.layout, dir: l.dir }),
+    onSelect: () => run('window.relayout', { node: n.id, layout: l.layout, dir: l.dir }),
   }));
   if (n.layout === 'grid') {
     const cols = (n.props as GridProps).cols;
-    items.push('sep', { label: '列の数', items: Array.from({ length: MAX_COLS }, (_, i) => ({ label: `${i + 1} 列`, checked: cols === i + 1, onSelect: () => dispatch({ type: 'gridCols', parent: n.id, cols: i + 1 }) })) });
+    items.push('sep', { label: '列の数', items: Array.from({ length: MAX_COLS }, (_, i) => ({ label: `${i + 1} 列`, checked: cols === i + 1, onSelect: () => run('window.gridCols', { parent: n.id, cols: i + 1 }) })) });
   }
   return items;
 };
@@ -41,7 +42,7 @@ const nearestFree = (doc: LayoutDoc, id: string): ContainerNode | undefined => {
 const sendItems = (doc: LayoutDoc, node: string): MenuItem[] => {
   const here = workspaceOf(doc, node);
   return [
-    ...doc.workspaces.map((w) => ({ label: w.name, disabled: w.id === here, onSelect: () => dispatch({ type: 'ws/send', node, id: w.id }) })),
+    ...doc.workspaces.map((w) => ({ label: w.name, disabled: w.id === here, onSelect: () => run('window.sendToDesktop', { node, id: w.id }) })),
     'sep' as const,
     { label: '新しいデスクトップ', onSelect: () => sendToNew(doc, node) },
   ];
@@ -51,14 +52,14 @@ const sendItems = (doc: LayoutDoc, node: string): MenuItem[] => {
 const sendToNew = (doc: LayoutDoc, node: string): void => {
   const before = new Set(doc.workspaces.map((w) => w.id));
   pendingSend = { node, before };
-  dispatch({ type: 'ws/add', name: nextDesktopName(doc) });
+  run('desktop.add', { name: nextDesktopName(doc) });
 };
 let pendingSend: { node: string; before: Set<string> } | undefined;
 /** 木が届いたら呼ぶ。新しいデスクトップへ送る途中なら続きを送る。 */
 export const onDocArrived = (doc: LayoutDoc): void => {
   if (!pendingSend) return;
   const ws = doc.workspaces.find((w) => !pendingSend?.before.has(w.id));
-  if (ws) dispatch({ type: 'ws/send', node: pendingSend.node, id: ws.id });
+  if (ws) run('window.sendToDesktop', { node: pendingSend.node, id: ws.id });
   pendingSend = undefined;
 };
 
@@ -84,7 +85,7 @@ export const leafMenu = (doc: LayoutDoc, leaf: string): MenuItem[] => {
   if (p && p.layout !== 'free' && free) items.push({ label: '浮かせる', icon: '❐', onSelect: () => dispatch({ type: 'relocate', node: leaf, to: { kind: 'append', parent: free.id } }) });
   items.push({ label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, leaf) });
   if (p && p.layout !== 'free') items.push({ label: 'まとまりの並べ方', icon: '▦', items: layoutItems(p) });
-  items.push('sep', { label: '閉じる', icon: '✕', onSelect: () => dispatch({ type: 'close', node: leaf }) });
+  items.push('sep', { label: '閉じる', icon: '✕', onSelect: () => run('window.close', { node: leaf }) });
   return items;
 };
 
@@ -93,13 +94,13 @@ export const frameMenu = (doc: LayoutDoc, parent: ContainerNode, child: string):
   const n = doc.nodes[child];
   const max = props.maximized === child;
   const items: MenuItem[] = [
-    { label: max ? '元のサイズに戻す' : '最大化', icon: max ? '❐' : '□', onSelect: () => dispatch({ type: 'maximize', parent: parent.id, child, on: !max }) },
-    { label: '最小化', icon: '_', onSelect: () => dispatch({ type: 'minimize', parent: parent.id, child, on: true }) },
+    { label: max ? '元のサイズに戻す' : '最大化', icon: max ? '❐' : '□', onSelect: () => run('window.maximize', { parent: parent.id, child, on: !max }) },
+    { label: '最小化', icon: '_', onSelect: () => run('window.minimize', { parent: parent.id, child, on: true }) },
     'sep',
   ];
   if (n?.kind === 'container') items.push({ label: '並べ方', icon: '▦', items: layoutItems(n) });
   else if (n?.kind === 'leaf') items.push({ label: 'アプリを替える', icon: leafTitle(n.app).icon, items: appItems((app) => dispatch({ type: 'setApp', leaf: child, app, intent: intentFor(app) })) });
-  items.push(...splitItems(child), 'sep', { label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, child) }, 'sep', { label: '閉じる', icon: '✕', onSelect: () => dispatch({ type: 'close', node: child }) });
+  items.push(...splitItems(child), 'sep', { label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, child) }, 'sep', { label: '閉じる', icon: '✕', onSelect: () => run('window.close', { node: child }) });
   return items;
 };
 
@@ -109,7 +110,7 @@ export const containerMenu = (doc: LayoutDoc, n: ContainerNode): MenuItem[] => [
   { label: '加える', icon: '+', items: appItems((app) => dispatch({ type: 'open', app, intent: intentFor(app), to: n.layout === 'tabs' || n.layout === 'grid' ? { kind: 'dock', target: n.id, zone: 'center' } : { kind: 'append', parent: n.id } })) },
   'sep',
   { label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, n.id), disabled: !parentOf(doc, n.id) },
-  { label: 'まとめて閉じる', icon: '✕', disabled: !parentOf(doc, n.id), onSelect: () => dispatch({ type: 'close', node: n.id }) },
+  { label: 'まとめて閉じる', icon: '✕', disabled: !parentOf(doc, n.id), onSelect: () => run('window.close', { node: n.id }) },
 ];
 
 export const desktopMenu = (doc: LayoutDoc, free: ContainerNode, area: DOMRect, at: { x: number; y: number }): MenuItem[] => {
@@ -132,24 +133,12 @@ export const desktopMenu = (doc: LayoutDoc, free: ContainerNode, area: DOMRect, 
 };
 
 export const tileItems = (parent: string, area: DOMRect): MenuItem[] => {
-  const rect: Rect = { x: 0, y: 0, width: area.width, height: area.height };
   return [
-    { label: '重ねて表示', icon: '❐', onSelect: () => dispatch({ type: 'tile', parent, area: rect, how: 'cascade' }) },
-    { label: '整列', icon: '▦', onSelect: () => dispatch({ type: 'tile', parent, area: rect, how: 'align' }) },
+    { label: '重ねて表示', icon: '❐', onSelect: () => run('window.tile', { parent, how: 'cascade', width: area.width, height: area.height }) },
+    { label: '整列', icon: '▦', onSelect: () => run('window.tile', { parent, how: 'align', width: area.width, height: area.height }) },
   ];
 };
 
-/** 新しいデスクトップは空の自由配置。名前は空いている番号で付ける。 */
-export const addDesktop = (doc: LayoutDoc): void => {
-  markSwitch();
-  dispatch({ type: 'ws/add', name: nextDesktopName(doc) });
-};
-const nextDesktopName = (doc: LayoutDoc): string => {
-  const used = new Set(doc.workspaces.map((w) => w.name));
-  let i = doc.workspaces.length + 1;
-  while (used.has(`デスクトップ ${i}`)) i++;
-  return `デスクトップ ${i}`;
-};
 
 export const workspaceMenu = (doc: LayoutDoc, id: string, rename: () => void): MenuItem[] => {
   const ws = doc.workspaces.find((w) => w.id === id);
@@ -157,9 +146,9 @@ export const workspaceMenu = (doc: LayoutDoc, id: string, rename: () => void): M
   const area = document.querySelector('.area')?.getBoundingClientRect();
   return [
     { label: '名前を変える', icon: '✎', onSelect: rename },
-    { label: '複製', icon: '⧉', onSelect: () => dispatch({ type: 'ws/duplicate', id }) },
+    { label: '複製', icon: '⧉', onSelect: () => run('desktop.duplicate', { id }) },
     ...(root && area ? ['sep' as const, ...tileItems(root.id, area)] : []),
     'sep',
-    { label: '削除', icon: '✕', disabled: doc.workspaces.length === 1, onSelect: () => dispatch({ type: 'ws/remove', id }) },
+    { label: '削除', icon: '✕', disabled: doc.workspaces.length === 1, onSelect: () => run('desktop.remove', { id }) },
   ];
 };
