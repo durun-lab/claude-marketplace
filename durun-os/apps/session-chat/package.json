@@ -4,9 +4,10 @@
   "version": "0.0.0",
   "description": "セッションのチャット（互換）",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.tsx"
   },
   "dependencies": {
-    "@durun-os/sdk": "workspace:*"
+    "@durun-os/sdk": "workspace:*",
+    "preact": "^10.29.8"
   }
 }

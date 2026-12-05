@@ -205,4 +205,22 @@
   & .ui-startmenu-head { display: flex; align-items: center; gap: 8px; height: 54px; padding: 0 10px; border-bottom: 2px solid #e5953c; background: linear-gradient(#1868ce, #0e60cb 15%, #0e60cb 85%, #0a51b3); color: #fff; font: 700 15px 'Trebuchet MS', 'Meiryo UI', sans-serif; text-shadow: 1px 1px #0f1089; }
   & .ui-startmenu-foot { height: 36px; background: linear-gradient(#4282d6, #3b85e0 10%, #1d64d0 90%, #1855b4); }
   & .ui-startmenu-item:hover { background: var(--hilite); color: var(--hilite-text); }
+
+  /* ─── エクスプローラー型: 左は青い作業ウィンドウ、右は白い面に、アイコンを絵の右に名前と説明つきで並べる。 ─── */
+  & .ui-address { border-top: 1px solid #fff; background: var(--face); }
+  & .ui-address-field { border-color: #7f9db9; }
+  & .ui-taskpane { background: linear-gradient(#7ba2e7, #6375d6); }
+  & .ui-taskbox { border-radius: 4px 4px 0 0; background: #d6dff7; }
+  & .ui-taskbox-head { background: linear-gradient(90deg, #fff, #c6d3f7); color: #215dc6; }
+  & .ui-link { color: #215dc6; }
+  & .ui-link:hover:not(:disabled) { color: #428eff; }
+  & .ui-link:disabled { color: var(--text-disabled); }
+  & .ui-heading { color: #4d6185; font: 700 17px 'Trebuchet MS', Tahoma, 'Meiryo UI', sans-serif; }
+  & .ui-heading.is-h2 { padding-bottom: 3px; border-bottom: 1px solid #c6d3f7; font-size: 13px; }
+  & .ui-icons { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; }
+  & .ui-icon-item { gap: 10px; padding: 6px; border-radius: 4px; }
+  & .ui-icon-item:hover, & .ui-icon-item:focus-visible { border-color: #c6d3f7; background: #eef3fd; outline: none; }
+  & .ui-icon-label { color: #215dc6; font-weight: 700; }
+  & .ui-icon-item:hover .ui-icon-label { text-decoration: underline; }
+  & .ui-icon-text small { color: #666; }
 }

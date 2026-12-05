@@ -3,12 +3,17 @@ import { render } from 'preact';
 import './style.css';
 import { useState } from 'preact/hooks';
 import {
+  AddressBar,
   type AppModule,
   Button,
   Checkbox,
   defineApp,
   Dialog,
   GroupBox,
+  Heading,
+  IconGrid,
+  IconItem,
+  LinkButton,
   ListBox,
   MenuBar,
   type MenuEntry,
@@ -17,15 +22,19 @@ import {
   Radio,
   Select,
   Slider,
+  SplitView,
   StartButton,
   StartMenu,
   StatusBar,
   Tabs,
+  TaskBox,
   TaskButton,
+  Taskbar,
   TextArea,
   TextInput,
   Toolbar,
   Tooltip,
+  Tray,
   Tree,
   Window,
 } from '@durun-os/sdk';
@@ -132,12 +141,33 @@ const PartsSample = () => (
     <div class="gallery-startmenu">
       <StartMenu title="durun" items={[{ id: 'a', label: 'メモ', icon: '📝' }, { id: 'b', label: 'ブラウザ', icon: '🌐' }, { id: 'c', label: '部品の見本', icon: '🧩' }]} />
     </div>
-    <div class="ui-taskbar gallery-taskbar">
+    <Taskbar className="gallery-taskbar">
       <StartButton />
       <TaskButton icon="🖥" label="マイ コンピュータ" active />
       <TaskButton icon="📝" label="メモ" />
-      <div class="ui-tray">12:00</div>
-    </div>
+      <Tray>12:00</Tray>
+    </Taskbar>
+  </div>
+);
+
+/** エクスプローラー型の窓を組む部品。アドレス欄・作業ウィンドウ・アイコン・見出し・リンク。 */
+const ExplorerPartsSample = () => (
+  <div class="gallery-explorer-parts">
+    <AddressBar label="アドレス" value="コントロール パネル" />
+    <SplitView
+      side={
+        <TaskBox title="作業">
+          <LinkButton>リンクの見本</LinkButton>
+          <LinkButton disabled>使えないリンク</LinkButton>
+        </TaskBox>
+      }
+    >
+      <Heading icon="🗂">見出し</Heading>
+      <IconGrid>
+        <IconItem icon="🎨" label="デザイン" description="見た目を変える" />
+        <IconItem icon="📝" label="メモ" description="メモの設定" />
+      </IconGrid>
+    </SplitView>
   </div>
 );
 
@@ -148,6 +178,7 @@ const View = () => (
       <PropertiesSample />
     </div>
     <PartsSample />
+    <ExplorerPartsSample />
     <div class="gallery-row">
       <Window title="奥の窓" icon="📄" active={false} width={260} height={90}>
         <div class="gallery-pad">見出しが薄い色になる</div>

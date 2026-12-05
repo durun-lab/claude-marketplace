@@ -13,3 +13,5 @@
 .gallery-startmenu .ui-startmenu { position: static; min-width: 200px; }
 .gallery-taskbar { flex: 1 1 100%; }
 .gallery-pad { padding: 8px; }
+.gallery-explorer-parts { display: flex; flex-direction: column; height: 220px; background: var(--face); }
+.gallery-explorer-parts .ui-splitview { flex: 1; }
