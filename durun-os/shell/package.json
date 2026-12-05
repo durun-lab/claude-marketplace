@@ -1,0 +1,14 @@
+{
+  "name": "@durun-os/shell",
+  "private": true,
+  "version": "0.0.0",
+  "description": "XP の見た目の枠とタスクバー",
+  "exports": {
+    ".": "./src/Shell.tsx"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*",
+    "@durun-os/system": "workspace:*",
+    "preact": "^10.29.8"
+  }
+}

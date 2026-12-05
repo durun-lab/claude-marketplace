@@ -1,0 +1,3 @@
+.btn { min-width: 0; padding: 2px 8px; border: 1px solid #003c74; border-radius: 3px; background: linear-gradient(#fff, #ecebe5 86%, #d8d0c4); color: #000; cursor: pointer; white-space: nowrap; }
+.btn:hover { border-color: #f9a823; }
+.btn:disabled { color: #aca899; border-color: #aca899; cursor: default; }

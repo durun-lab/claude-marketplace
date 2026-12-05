@@ -1,0 +1,12 @@
+packages:
+  - sdk
+  - ui
+  - system
+  - shell
+  - server
+  - hosts/*
+  - apps/*
+
+allowBuilds:
+  electron: true
+  esbuild: true

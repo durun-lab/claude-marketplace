@@ -9,7 +9,6 @@ import { readLiveSessions } from './claude.ts';
 import { archiveSession, autoRunCommand, dropStaleRequests, sendMessage, startChildSession, unwait, waitFor } from './deliver.ts';
 import { callFlTool, FL_TOOL_NAMES } from './flconnect.ts';
 import { callMmTool, MM_TOOL_NAMES } from './movieMaker.ts';
-import { callPaneTool, PANE_TOOL_NAMES, PANE_TOOLS } from './nativePane.ts';
 import { sessionIdForPid } from './hooks.ts';
 import { badgeOf, jiraKeyOfUrl, resolveCommit, resolveRange } from './integrations.ts';
 import { createPr, readPr, writePr } from './prText.ts';
@@ -45,8 +44,7 @@ const INSTRUCTIONS = `durun-dashboard は、人間が複数の Claude Code セ�
 - Web サービスにブラウザでログインしてほしいときは、authenticate の provider に browser を、url にログイン画面の URL を渡してください。人間がブラウザでログインを終えると結果が返ります。
 - 人間がメッセージに文章校正アプリを添付したら、proofread で文章を校正し、書き手の事情を知っている指摘に comment_proofread でコメントを返してください。主要な指摘にコメントを返したら、文章は直さずにターンを終えてください。人間がアプリで校正した版（v2 など）へのコメントを頼まれたら、proofread に file と version を渡して、その版の指摘を受け取ってください。人間に修正版を頼まれたら、revise_proofread に file と version を渡して作ってください。
 - fl_ で始まるツールは、人間が FL Connect のウィンドウを開いてこのセッションにつないでいる間だけ、FL Studio を読み書きできます。最初に fl_state で読んでください。まとまった変更は fl_python の 1 回のコードでまとめて書いてください。人間も同時に FL を触っており、人間がした操作はフックで届きます。ピアノロールのスクリプトを動かすと、FL が前に出ます。
-- mm_ で始まるツールは、人間がムービーメーカーのウィンドウを開いてこのセッションにつないでいる間だけ、movie-maker のプロジェクトを読み書きできます。最初に mm_state で読み、操作は mm_tool で movie-maker のツールを呼んでください。コメントへの対応 1 回は mm_tool の transaction の 1 回にまとめ、responds_to にコメントの ID を渡してください。人間がした操作はフックで届きます。
-- pane_ で始まるツールは、人間がダッシュボードのネイティブ版でブラウザペインをこのセッションに貸している間だけ使えます。最初に pane_snapshot で読み、返った ref を pane_click と pane_type に渡してください。`;
+- mm_ で始まるツールは、人間がムービーメーカーのウィンドウを開いてこのセッションにつないでいる間だけ、movie-maker のプロジェクトを読み書きできます。最初に mm_state で読み、操作は mm_tool で movie-maker のツールを呼んでください。コメントへの対応 1 回は mm_tool の transaction の 1 回にまとめ、responds_to にコメントの ID を渡してください。人間がした操作はフックで届きます。`;
 
 const TOOLS = [
   {
@@ -477,7 +475,6 @@ const TOOLS = [
     description: 'エージェントが fl_python などで変えた値を、FL Connect の記録から書く前に戻す（FL Connect）。新しい操作から steps 回分を戻す。人間がそのあとで変えた値と、足したチャンネルのように ① の道で戻せないものは戻さず、そう返す。',
     inputSchema: { type: 'object', properties: { steps: { type: 'integer', description: '戻す操作の数。既定は 1。' } } },
   },
-  ...PANE_TOOLS,
 ];
 
 type RpcId = string | number;
@@ -1002,7 +999,6 @@ const callTool = (req: IncomingMessage, res: ServerResponse, rpcId: RpcId, param
     case 'revise_proofread':
       return void reviseProofread(res, rpcId, params, args);
     default:
-      if (PANE_TOOL_NAMES.has(String(params.name))) return void callPaneTool(String(params.name), sessionId, args).then((result) => send(res, { id: rpcId, result }));
       if (MM_TOOL_NAMES.has(String(params.name))) return void callMmTool(String(params.name), sessionId, args).then((result) => send(res, { id: rpcId, result }));
       if (FL_TOOL_NAMES.has(String(params.name))) {
         // remove_channels は人間がウィンドウで許すまで返らないので、打ち切られないよう SSE で返す。

@@ -61,8 +61,7 @@ import { fetchWikipedia } from './wikipedia.ts';
 import { fetchYahooHome, fetchYahooSearch } from './yahoo.ts';
 import { resizeTerminal, streamTerminal, writeTerminal } from './terminal.ts';
 import { abortCdItem, CdRipError, ejectCd, exportCdItem, retryCdResearch, saveCdMeta, sendCdCover, sendCdRekordbox, setCdCover, installCdTool, retryCdItem, skipCdItem, saveCdRip, saveCdRipSettings, setCdRipAccepting, setCdRipList, streamCdRip } from './cdrip.ts';
-import { answerPaneCall, hasNativeToken, issueNativeToken, setPaneLeases, streamNativeHost } from './nativePane.ts';
-import { answerFlRemoval,createFlLoopback, installFlScripts, launchFlStudio, setFlSession, setFlSettings, streamFlConnect } from './flconnect.ts';
+import { answerFlRemoval, createFlLoopback, installFlScripts, launchFlStudio, setFlSession, setFlSettings, streamFlConnect } from './flconnect.ts';
 import { installMovieMaker, launchMovieMaker, refreshMobile, setMmProject, setMmSession, streamMovieMaker } from './movieMaker.ts';
 import { dashboardsOf, putDashboard } from './dashboards.ts';
 import { WALLPAPER_TYPES, clearWallpaper, readWallpaper, saveWallpaper } from './wallpaper.ts';
@@ -1649,17 +1648,6 @@ const setWallpaperUrl = (body: unknown): void => {
   saveWallpaper(DATA_DIR, { url: url.href });
 };
 
-const nativeRoute = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
-  if (!hasNativeToken(req)) throw new HttpError(401, 'unauthorized');
-  if (req.method === 'GET' && url.pathname === '/api/native/events') return streamNativeHost(res);
-  if (req.method !== 'POST') throw new HttpError(404, 'not found');
-  const body = await readBody(req);
-  if (url.pathname === '/api/native/leases') return void (setPaneLeases(body), res.writeHead(204).end());
-  const reply = /^\/api\/native\/reply\/([\w-]+)$/.exec(url.pathname);
-  if (reply) return void res.writeHead(answerPaneCall(reply[1] ?? '', body) ? 204 : 404).end();
-  throw new HttpError(404, 'not found');
-};
-
 const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
   const routes = req.method === 'POST' ? POST_ROUTES : GET_ROUTES;
@@ -1668,8 +1656,6 @@ const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> =
     await fillCallerPid(req);
     return handleMcp(req, res, await readBody(req));
   }
-  // ネイティブ版のメインだけが、起動ごとのトークンを読んで呼べる。
-  if (url.pathname.startsWith('/api/native/')) return nativeRoute(req, res, url);
   if (req.method === 'GET' && url.pathname === '/api/events') return openEvents(req, res, url);
   if (req.method === 'GET' && url.pathname === '/wallpaper') return sendWallpaper(req, res);
   // JSON ではなく画像そのものを受けるので、ほかの POST より先に本文を読む。
@@ -1864,5 +1850,4 @@ server.on('error', (e: NodeJS.ErrnoException) => {
   process.stderr.write(e.code === 'EADDRINUSE' ? `ポート ${PORT} は使用中です。DURUN_DASHBOARD_PORT で変更できます。\n` : `${e.message}\n`);
   process.exit(1);
 });
-issueNativeToken();
 server.listen(PORT, '127.0.0.1', () => process.stdout.write(`durun-dashboard: http://localhost:${PORT}\n`));
