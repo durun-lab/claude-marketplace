@@ -167,7 +167,8 @@ type AppModule<S> = {
 type AppContext<S> = {
   intent: Intent;
   state: SavedState<S>;
-  frame: { setTitle(t: string): void; setBadge(n: number): void; onCloseRequest(fn: () => boolean): void };
+  frame: FrameApi;   // 枠と、システムが描く UI に渡す値（「アプリの UI」の節）
+  ui: UiApi;         // ダイアログ、通知、コンテキストメニュー
   onResize(fn: (w: number, h: number) => void): void;
   onVisible(fn: (visible: boolean) => void): void;
   host: Pick<Host, DeclaredCapabilities>;
@@ -206,6 +207,100 @@ type AppContext<S> = {
 - **セッションも Intent を出す**。`present` などの「人間に見せる」要求を、人間の操作と同じ Intent に通す。人間がペインをセッションに渡す操作は、一時的な capability として扱う。
 - **Intent の型の語彙**。`session` `pr` `jira` `url` `file` `text` など、このアプリの資源に合わせて決める。
 - **移行の順序**。約 20 本を一度に移せないので、古い作りのアプリを包む互換のマニフェストを用意し、1 本ずつ移す。
+
+## アプリの UI
+
+アプリは AI が実装するので、品質にばらつきが出る。デザイン全体の一貫性を保つため、UI を 3 段に分け、アプリが自由に描く範囲を狭める。
+
+| 段 | 誰が描くか | アプリが書くもの | 例 |
+|---|---|---|---|
+| 1. 枠まわり | シェル | データだけ（マニフェストと `ctx.frame`） | タイトルバー、メニューバー、ツールバー、コンテキストメニュー、ステータスバー（フッター）、最小化したときの表示、タスクトレイ、ダイアログ、通知 |
+| 2. 部品 | UI キット | 部品を組み合わせる | ボタン、入力、一覧、木、表、タブ、分割、空の状態、読み込み中、エラー |
+| 3. 独自の描画 | アプリ | 中身を自由に描く。色や余白はデザイントークンだけを使う | 差分の表示、グラフ、ゲーム、ターミナルやエディタの OSS |
+
+### 先行事例
+
+| 事例 | 採るもの |
+|---|---|
+| Win32、macOS の NSMenu | メニューはデータで、描くのは OS。タイトルバーもウィンドウマネージャーが描く（Wayland のサーバー側の枠） |
+| SwiftUI の `.toolbar` `.commands` `.contextMenu` | アプリは置きたい操作を宣言し、置き場所と見た目はシステムが決める |
+| VS Code の `menus` と StatusBarItem | メニューの項目はコマンドの id を並べ、`when` で出す場面を決める。ステータスバーは決まった形の項目だけを足せる。webview の中では `data-vscode-context` 属性で、右クリックのメニューの対象を宣言する |
+| Raycast の拡張 | List、Detail、Form、ActionPanel など決まった部品だけで画面を組むので、誰が書いても同じ見た目になる |
+| Windows のタスクバー | 最小化したウィンドウは、ボタンのバッジ、進捗、サムネイルで状態を伝える |
+| Fluent UI、Primer | デザイントークン（色、余白、文字、角丸）と部品のライブラリを分けて持つ |
+
+### 1. 枠まわり: データを渡すだけ
+
+メニューとツールバーの項目は、`commands` に宣言したコマンドの id を並べる。キー、MIDI、OSC と同じコマンドなので、メニューから選んでも、機器から呼んでも同じ動きになる。
+
+```ts
+// マニフェストに足すもの
+menus: {
+  menubar: [
+    { label: "ファイル", items: ["pr-review.refresh", "-", "pr-review.openInBrowser"] },
+    { label: "表示", items: ["pr-review.toggleViewed"] },
+  ],
+  toolbar: ["pr-review.prevFile", "pr-review.nextFile", "-", "pr-review.approve"],
+  // 右クリックした対象の種類ごとの項目。when で出す場面を絞る
+  context: [
+    { target: "file", items: ["pr-review.openInEditor", "pr-review.copyPath"] },
+    { target: "comment", items: ["pr-review.reply", "pr-review.resolve"], when: "comment.unresolved" },
+  ],
+},
+status: ["pr-review.ci", "pr-review.unresolvedCount"],  // ステータスバーの欄
+minimized: { badge: true, progress: true, summary: true },
+tray: { optional: true },
+
+// 実行中にアプリが渡すもの
+type FrameApi = {
+  setTitle(t: string): void;
+  setSubtitle(t: string): void;
+  setBadge(n: number | null): void;
+  setProgress(p: number | null): void;          // タスクバーとトレイにも出す
+  setSummary(text: string): void;               // 最小化したときの 1 行
+  setStatus(id: string, v: { text: string; tone?: Tone; command?: string }): void;
+  setCommandState(id: string, s: { enabled?: boolean; checked?: boolean; label?: string }): void;
+  setContext(key: string, value: unknown): void;  // when の条件に使う値
+  onCloseRequest(fn: () => boolean): void;
+};
+
+type UiApi = {
+  confirm(o: { title: string; body: string; danger?: boolean }): Promise<boolean>;
+  prompt(o: { title: string; label: string; initial?: string }): Promise<string | null>;
+  form<T>(o: { title: string; fields: FieldSpec[] }): Promise<T | null>;  // 決まった種類の入力欄だけ
+  pick<T>(o: { title: string; items: PickItem<T>[] }): Promise<T | null>;
+  notify(o: { title: string; body?: string; intent?: Intent }): void;
+};
+```
+
+右クリックの対象は、DOM に属性で書く（VS Code の webview に倣う）。システムが右クリックを受け、`menus.context` から項目を選んで出す。
+
+```html
+<div data-context="file" data-context-args='{"path":"src/main.ts"}'>…</div>
+```
+
+### 2. 部品: UI キット
+
+- フレームワークに縛られないよう、Web Components で作る（`<xp-button>` `<xp-list>` `<xp-tree>` `<xp-table>` `<xp-tabs>` など）。Preact からも、素の DOM からも同じに使える。
+- 一覧、木、表は仮想化を組み込み、長いデータでも速さを保つ。
+- データの並びを見せるだけのアプリは、Raycast に倣った「決まった画面」（List、Detail、Form）にデータを渡すだけで作れるようにする。この形なら、将来のスマホアプリでも同じデータで描ける。
+
+### 3. 独自の描画とトークン
+
+- 色、余白、文字、角丸、枠線はデザイントークン（CSS 変数）だけを使う。スキン（XP、ライト、ダーク）はトークンの値を替えて切り替える。
+- アプリの CSS は Shadow DOM か名前空間で閉じ、ほかのアプリやシェルに漏らさない。
+
+### AI が書いても崩れないようにする仕組み
+
+- **lint で縛る**: アプリのコードでは、生の `<button>` `<input>` `<dialog>`、色や影の直書き（`#fff`、`box-shadow`）、`window.confirm`、`contextmenu` イベントの自前処理を禁じる。lint の抑制は使わず、要る部品が無ければキットに足す。
+- **雛形とスキル**: アプリの雛形と、キットの使い方を Claude Code のスキルにして、アプリを書くセッションに読ませる。
+- **見た目のテスト**: アプリごとに決まった状態のスクリーンショットを撮り、前と比べる。キットの全部品を並べた見本のアプリも用意する。
+
+### 新しく設計するもの
+
+- マニフェストの `menus` `status` `minimized` `tray` と、`FrameApi` `UiApi` の形。
+- 最小化したときの表示。XP のタスクバーのボタンに、バッジ、進捗、1 行の要約を出す。
+- UI キットの部品の一覧と、どこまでをキットで受け持つかの線引き。
 
 ## アプリをまたぐ仕組み
 
