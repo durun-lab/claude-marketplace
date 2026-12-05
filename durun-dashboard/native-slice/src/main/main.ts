@@ -55,7 +55,8 @@ const syncPanes = (): void => {
 
 const apply = (action: LayoutAction): void => {
   const next = reduce(doc, action, newId);
-  if (next === doc) return;
+  // 当てられなかったときも送り返す。画面はドラッグ中の仮の値を、木が届いたときに捨てる。
+  if (next === doc) return send('layout', doc);
   doc = next;
   store.saveDoc(doc);
   if (action.type === 'close') store.prune(doc);
@@ -139,6 +140,7 @@ const autoLend = (): void => {
   if (process.env.SLICE_HIDE === 'minimize') win?.minimize();
   if (process.env.SLICE_HIDE === 'freeze' && first) void panes.freeze(first);
   // 画面の操作を試す。人間のクリックの代わりに、シェルの中でスクリプトを動かす。
+  if (process.env.SLICE_EVAL && win) console.log(`content ${JSON.stringify(screen.dipToScreenRect(win, win.getContentBounds()))} scale ${screen.getDisplayMatching(win.getBounds()).scaleFactor}`);
   if (process.env.SLICE_EVAL) void win?.webContents.executeJavaScript(process.env.SLICE_EVAL).catch((e: Error) => console.error(e.message));
 };
 
@@ -181,7 +183,7 @@ const createWindow = (): void => {
     webPreferences: { preload: join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true },
   });
   win.setMenuBarVisibility(false);
-  if (process.env.SLICE_SHOT) win.setAlwaysOnTop(true);
+  if (process.env.SLICE_SHOT || process.env.SLICE_EVAL) win.setAlwaysOnTop(true);
   win.webContents.on('console-message', (e) => console.log('[shell]', e.message));
   // シェル自身は app:// の外へ移らない。
   win.webContents.on('will-navigate', (e, url) => {

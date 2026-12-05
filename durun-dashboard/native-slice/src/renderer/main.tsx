@@ -23,21 +23,42 @@ const setDragging = (on: boolean): void => {
   document.body.dataset.dragging = on ? '1' : '0';
 };
 
-/** ポインタを押してから離すまで、動いた量を渡し続ける。 */
+/**
+ * ポインタを押してから離すまで、動いた量を渡し続ける。
+ * ブラウザペインの上で離すと、離したことがシェルに届かないので、押した要素にポインタを捕まえさせる。
+ * 捕まえ損ねても、ボタンが離れた状態の移動か、捕まえが外れたことで終える。
+ */
 const drag = (e: PointerEvent, move: (dx: number, dy: number) => void, done: (dx: number, dy: number) => void): void => {
   e.preventDefault();
+  const el = e.currentTarget as HTMLElement;
   const x0 = e.clientX;
   const y0 = e.clientY;
+  let last = { dx: 0, dy: 0 };
+  try {
+    el.setPointerCapture(e.pointerId);
+  } catch {
+    // 押されていないポインタ（合成のイベント）は捕まえられない。下の buttons の確かめで終える。
+  }
   setDragging(true);
-  const onMove = (ev: PointerEvent): void => move(ev.clientX - x0, ev.clientY - y0);
-  const onUp = (ev: PointerEvent): void => {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
+  let ended = false;
+  const finish = (): void => {
+    if (ended) return;
+    ended = true;
+    el.removeEventListener('pointermove', onMove);
+    el.removeEventListener('pointerup', finish);
+    el.removeEventListener('lostpointercapture', finish);
+    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
     setDragging(false);
-    done(ev.clientX - x0, ev.clientY - y0);
+    done(last.dx, last.dy);
   };
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
+  const onMove = (ev: PointerEvent): void => {
+    if (ev.buttons === 0) return finish();
+    last = { dx: ev.clientX - x0, dy: ev.clientY - y0 };
+    move(last.dx, last.dy);
+  };
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('pointerup', finish);
+  el.addEventListener('lostpointercapture', finish);
 };
 
 const titleOf = (doc: LayoutDoc, id: string): string => {
@@ -62,10 +83,14 @@ const Frame = ({ doc, parent, id, rect, z, top }: { doc: LayoutDoc; parent: stri
   const move = (e: PointerEvent, resize: boolean): void => {
     const at = (dx: number, dy: number): Rect => (resize ? { ...rect, width: rect.width + dx, height: rect.height + dy } : { ...rect, x: rect.x + dx, y: rect.y + dy });
     drag(e, (dx, dy) => setLive(at(dx, dy)), (dx, dy) => {
-      setLive(undefined);
       if (dx || dy) dispatch({ type: 'move', parent, child: id, rect: at(dx, dy) });
+      else setLive(undefined);
     });
   };
+  // 離したときに戻すと、メインから新しい木が届くまでの 1 コマ、元の位置に跳ねる。届いてから戻す。ドラッグ中に届いた木（手前に出したなど）では戻さない。
+  useEffect(() => {
+    if (document.body.dataset.dragging !== '1') setLive(undefined);
+  }, [doc]);
   return (
     <section
       class={`frame${top ? ' top' : ''}`}
@@ -114,11 +139,11 @@ const Split = ({ doc, node }: { doc: LayoutDoc; node: LayoutNode & { kind: 'cont
       const d = (row ? dx : dy) / size;
       return props.ratios.map((r, j) => (j === i ? r + d : j === i + 1 ? r - d : r));
     };
-    drag(e, (dx, dy) => setLive(at(dx, dy)), (dx, dy) => {
-      setLive(undefined);
-      dispatch({ type: 'ratios', parent: node.id, ratios: at(dx, dy) });
-    });
+    drag(e, (dx, dy) => setLive(at(dx, dy)), (dx, dy) => dispatch({ type: 'ratios', parent: node.id, ratios: at(dx, dy) }));
   };
+  useEffect(() => {
+    if (document.body.dataset.dragging !== '1') setLive(undefined);
+  }, [doc]);
   return (
     <div class={`split ${props.dir}`} ref={box}>
       {node.children.flatMap((c, i) => [
