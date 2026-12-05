@@ -20,7 +20,7 @@ pnpm check && pnpm test          # 型検査、依存の向き、テスト 12 �
 DURUN_OS_AUTOLEND=sandbox-agent:5 pnpm sandbox   # 別のターミナルで pnpm agent
 ```
 
-最後のコミットは 5e22e5d1（`feature/native-app`、push 済み）。
+作業は `feature/native-app` の先頭にある（push 済み）。
 
 ## 置き場所
 
