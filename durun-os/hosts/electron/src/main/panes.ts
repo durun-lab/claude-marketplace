@@ -1,5 +1,5 @@
 // ブラウザペイン。人間が貸したペインだけを、webContents.debugger でエージェントに操作させる。CDP のポートは開けない。
-import { type BrowserWindow, WebContentsView, type WebContents } from 'electron';
+import { BrowserWindow, WebContentsView, type WebContents } from 'electron';
 import type { Lease, PaneView, Rect } from '@durun-os/sdk';
 import type { PaneReply } from '@durun-os/server/protocol';
 
@@ -9,15 +9,17 @@ const LOAD_TIMEOUT_MS = 10_000;
 const SNAPSHOT_LIMIT = 30_000;
 const MINUTE_MS = 60_000;
 const OFFSCREEN = -20_000;
+/** 最小化した窓から預かるペインの置き場の大きさ。ペインの座標が収まればよい。 */
+const PARKING_SIZE = 8_000;
 /** エージェントに使わせる CDP のメソッド。クッキー、Storage、Runtime.evaluate は入れない。 */
-const CDP_ALLOW = new Set(['Accessibility.getFullAXTree', 'DOM.getDocument', 'DOM.scrollIntoViewIfNeeded', 'DOM.getBoxModel', 'Input.dispatchMouseEvent', 'Input.insertText', 'Input.dispatchKeyEvent']);
+const CDP_ALLOW = new Set(['Accessibility.getFullAXTree', 'DOM.getDocument', 'DOM.scrollIntoViewIfNeeded', 'DOM.getBoxModel', 'Input.dispatchMouseEvent', 'Input.insertText', 'Input.dispatchKeyEvent', 'Page.captureScreenshot']);
 /** 名前が無ければ書き出さず、子を親の深さに上げる役割。 */
 const FLAT_ROLES = new Set(['generic', 'none', 'LineBreak']);
 /** 親の StaticText と同じ文字を、行ごとに割っただけのもの。 */
 const SKIP_ROLES = new Set(['InlineTextBox']);
 
 /** owner はペインを載せている OS の窓。葉が外の窓へ移ったら、その窓へ載せ替える。 */
-type Pane = { id: string; view: WebContentsView; owner: BrowserWindow; lease?: Lease; expiry?: NodeJS.Timeout; doing?: string };
+type Pane = { id: string; view: WebContentsView; owner: BrowserWindow; /** 最小化で預けている間の、元の窓。 */ home?: BrowserWindow; /** 窓の外へ出して画像に替えている間。 */ frozen?: boolean; lease?: Lease; expiry?: NodeJS.Timeout; doing?: string };
 export type LeaseRow = Lease & { paneId: string; url: string; title: string };
 type AXNode = { nodeId: string; ignored?: boolean; role?: { value: string }; name?: { value: string }; value?: { value: unknown }; childIds?: string[]; backendDOMNodeId?: number };
 
@@ -28,6 +30,8 @@ type Options = {
   publish: (v: PaneView) => void;
   onUrl: (paneId: string, url: string) => void;
   onLeases: (rows: LeaseRow[]) => void;
+  /** 画像に替えている間に、ペインの中身が変わったときの撮り直し。 */
+  onImage: (paneId: string, dataUrl: string) => void;
 };
 
 export const normalizeUrl = (input: string): string => {
@@ -100,12 +104,40 @@ export const createPanes = (opts: Options) => {
     if (!p.owner.isDestroyed()) p.owner.contentView.removeChildView(p.view);
     w.contentView.addChildView(p.view);
     p.owner = w;
+    p.home = undefined;
+  };
+
+  // 窓を最小化すると中のペインは描画をやめ、スクリーンショットが返らない。窓の外の座標に置いた窓へ預けると、描画が続く。
+  let parking: BrowserWindow | undefined;
+  const parkingWindow = (): BrowserWindow => {
+    if (parking && !parking.isDestroyed()) return parking;
+    parking = new BrowserWindow({ x: OFFSCREEN, y: OFFSCREEN, width: PARKING_SIZE, height: PARKING_SIZE, show: false, frame: false, skipTaskbar: true, focusable: false, webPreferences: { backgroundThrottling: false } });
+    parking.showInactive();
+    return parking;
+  };
+  const park = (w: BrowserWindow): void => {
+    for (const p of panes.values()) {
+      if (p.owner !== w) continue;
+      moveTo(p, parkingWindow());
+      p.home = w;
+    }
+  };
+  const unpark = (w: BrowserWindow): void => {
+    for (const p of panes.values()) if (p.home === w && !w.isDestroyed()) moveTo(p, w);
+  };
+  const watched = new WeakSet<BrowserWindow>();
+  const watchMinimize = (w: BrowserWindow): void => {
+    if (watched.has(w)) return;
+    watched.add(w);
+    w.on('minimize', () => park(w));
+    w.on('restore', () => unpark(w));
   };
 
   const ensure = (paneId: string, url: string): Pane => {
     const found = panes.get(paneId);
     if (found) return found;
     const v = new WebContentsView({ webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+    watchMinimize(opts.win);
     const p: Pane = { id: paneId, view: v, owner: opts.win };
     const wc = v.webContents;
     const guard = (e: Electron.Event, target: string): void => {
@@ -118,6 +150,7 @@ export const createPanes = (opts: Options) => {
       return { action: 'deny' };
     });
     for (const ev of ['page-title-updated', 'did-start-loading', 'did-stop-loading'] as const) wc.on(ev as 'did-stop-loading', () => publish(p));
+    wc.on('did-stop-loading', () => void refreshImage(p));
     wc.on('did-navigate', () => {
       opts.onUrl(paneId, wc.getURL());
       publish(p);
@@ -171,6 +204,28 @@ export const createPanes = (opts: Options) => {
     await cdp(p, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
   };
 
+  // 窓の外のペインは capturePage で撮れないので CDP で撮る。貸していないペインは、撮る間だけ debugger を付ける。
+  const grab = async (p: Pane): Promise<string> => {
+    const dbg = p.view.webContents.debugger;
+    const own = !dbg.isAttached();
+    try {
+      if (own) dbg.attach(CDP_VERSION);
+      const r = (await cdp(p, 'Page.captureScreenshot', { format: 'png' })) as { data: string };
+      return `data:image/png;base64,${r.data}`;
+    } catch {
+      return '';
+    } finally {
+      if (own && dbg.isAttached()) dbg.detach();
+    }
+  };
+
+  /** 画像に替えている間に読み込みや操作で中身が変わったら、画像も替える。 */
+  const refreshImage = async (p: Pane): Promise<void> => {
+    if (!p.frozen) return;
+    const url = await grab(p);
+    if (url && p.frozen) opts.onImage(p.id, url);
+  };
+
   const header = (p: Pane): string => `URL: ${p.view.webContents.getURL()}\nタイトル: ${p.view.webContents.getTitle()}`;
 
   const methods: Record<string, (p: Pane, a: Record<string, unknown>) => Promise<PaneReply>> = {
@@ -218,8 +273,8 @@ export const createPanes = (opts: Options) => {
     },
     // 画像に替えて隠している間も撮れるよう、隠したまま撮る。
     screenshot: async (p) => {
-      const img = await p.view.webContents.capturePage(undefined, { stayHidden: true });
-      return img.isEmpty() ? { error: 'ペインが描かれていないので撮れません。pane_snapshot で読んでください。' } : { image: img.toPNG().toString('base64') };
+      const r = (await cdp(p, 'Page.captureScreenshot', { format: 'png' })) as { data: string };
+      return { image: r.data };
     },
   };
 
@@ -238,6 +293,7 @@ export const createPanes = (opts: Options) => {
     } finally {
       p.doing = undefined;
       publish(p);
+      void refreshImage(p);
     }
   };
 
@@ -250,9 +306,11 @@ export const createPanes = (opts: Options) => {
     place: (paneId: string, rect: Rect, from?: BrowserWindow | null): void => {
       const p = panes.get(paneId);
       if (!p) return;
-      if (from && from !== p.owner && !from.isDestroyed()) moveTo(p, from);
+      if (from) watchMinimize(from);
+      if (from && from !== p.owner && !from.isDestroyed() && !from.isMinimized()) moveTo(p, from);
       p.view.setBounds({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.max(1, Math.round(rect.width)), height: Math.max(1, Math.round(rect.height)) });
       p.view.setVisible(true);
+      p.frozen = false;
       publish(p);
     },
     /** 葉を手放した画面からの頼みは聞かない。葉が別の窓へ移った後に、前の窓がペインを隠さないため。 */
@@ -266,6 +324,7 @@ export const createPanes = (opts: Options) => {
       const url = image && !image.isEmpty() ? image.toDataURL() : '';
       // 隠すと描画と入力の処理が止まり、貸したペインをエージェントが操作できない。見えたまま窓の外へ出す。
       p.view.setBounds({ ...b, x: OFFSCREEN, y: OFFSCREEN });
+      p.frozen = true;
       return url;
     },
     navigate: (paneId: string, url: string): void => {
@@ -291,7 +350,7 @@ export const createPanes = (opts: Options) => {
     /** 閉じる窓に載っているペインを、ホストの窓の外れへ移しておく。窓を閉じてもペインの中身は消さない。 */
     release: (w: BrowserWindow): void => {
       for (const p of panes.values()) {
-        if (p.owner !== w) continue;
+        if (p.owner !== w && p.home !== w) continue;
         moveTo(p, opts.win);
         p.view.setBounds({ ...p.view.getBounds(), x: OFFSCREEN, y: OFFSCREEN });
       }

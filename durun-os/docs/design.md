@@ -470,6 +470,7 @@ type ContainerKind<P> = {
 - 自由配置（XP のデスクトップ）も木の中の枝にする。「枠の中にグリッド、その中にタブ」も「タブの中に自由配置」も、同じ仕組みで表す。
 - 並べ方そのものも、アプリと同じく後から足したり拡張したりできるようにする。口（`ContainerKind` の interface）は初めから決めておく。最初は free・split・tabs・grid を内蔵で作り、マニフェストで登録してビルドし直す仕組みは、5 つ目の並べ方が欲しくなったときに作る。
 - ブラウザペインは DOM の上に描かれるので、`free` の枝でウィンドウが重なると隠れる。覆われている間だけスクリーンショットに替える（VS Code の方式）。覆われているかは、ペインの置き場所の 9 点を `elementFromPoint` で当てて決めるので、並べ方の種類やメニュー、ダイアログによらず同じ判定で済む。替えている間のビューは隠さず窓の外へ出す。隠すと描画と入力の処理が止まり、貸したペインをエージェントが操作できない（2 つ目のモックで確かめた）。
+- ペインの画像の撮り方（先例: Playwright は `Page.captureScreenshot` で、画面に出ていない描画面から撮る）。Electron の `webContents.capturePage` は窓の描画面を読むので、窓の外へ出したペインや最小化した窓では「Current display surface not available」で失敗する。そこで、エージェントの screenshot も、画像に替えている間の画像の撮り直しも、CDP の `Page.captureScreenshot` で撮る（許可リストに足したのはこの 1 つ）。窓の外へ出したペインでは scroll は効いていて、撮れなかっただけだった（`pnpm sandbox` と同じ流れで、ページの scrollY が 400 になることで確かめた）。最小化した窓の中のペインは Chromium が描画を止めるので、`CDP` でも返らない。最小化している間は、窓の外の座標に置いた、中身の無い窓（タスクバーにも出ない）へペインを預け、戻したら載せ替える。画像に替えている間は、読み込みが終わったとき・エージェントの操作が終わったときに撮り直して画面へ送る。
 - 埋め込むエディタの既定は CodeMirror 6 にする。
 
 ### 組み替えの手触り（3 つ目のモック、人間が触って決める）
@@ -661,7 +662,7 @@ durun-os <範囲> <操作>           操作を呼ぶ。引数は args に渡す
 | システム層の置き場所 | 木の権威はメイン。木は素の TS（`system/src/layout.ts`）で、アクションを `reduce` に通す。画面側（`system/src/apps.ts`）は、アプリの登録と mount、保存値の版の照合、ペインの生かし方を持つ | VS Code（メインがウィンドウを持つ）、Wave Terminal（アクション） |
 | サーバー | `durun-dashboard/server` を使わず、`durun-os/server` に新しく書く。ポートは 7340、データは `~/.durun-os` | — |
 | サーバーの守り | 起動ごとのトークンを `DURUN_OS_DATA_DIR/native-token` に置き、`/api/host/*` は `x-durun-token` で照合する。MCP は `x-claude-pid` で呼び手を決める（`headersHelper` でトークンを付けるのは未着手） | Jupyter のトークン |
-| ペインの守り | エージェントは CDP を直に触らず、`durun-os browser` の 6 つの操作（snapshot・navigate・click・type・scroll・screenshot）だけを使う。中で使う CDP のメソッドは許可リスト（Runtime、クッキー、Storage は入れない）。貸し出しの権威はメインで、サーバーとメインの両方で照らす。貸し出しは保存せず、再起動で消える。ペインは `persist:agent-pane` のパーティションで開き、サーバーとダッシュボードのオリジン、`app://` へは移らせない | Chrome 拡張の `activeTab`、Playwright MCP のアクセシビリティツリーと ref |
+| ペインの守り | エージェントは CDP を直に触らず、`durun-os browser` の 6 つの操作（snapshot・navigate・click・type・scroll・screenshot）だけを使う。中で使う CDP のメソッドは許可リスト（Runtime、クッキー、Storage は入れない。`Page` は `captureScreenshot` だけ）。貸し出しの権威はメインで、サーバーとメインの両方で照らす。貸し出しは保存せず、再起動で消える。ペインは `persist:agent-pane` のパーティションで開き、サーバーとダッシュボードのオリジン、`app://` へは移らせない | Chrome 拡張の `activeTab`、Playwright MCP のアクセシビリティツリーと ref |
 | 重なりの方式 | A（スクリーンショット差し替え）。判定と、替えている間に窓の外へ出すことは「作業場の構成」の節 | VS Code |
 | 木と保存値の形 | 木は「作業場の構成」の節の `LayoutDoc` に、`free` は矩形と重なり順、`split` は向きと比率を `props` に持つ。開き直す値（URL、セッションの id）は葉の Intent に書く。アプリの保存値は葉の id ごとに `{ version, value }` で持ち、版が違えば `migrate` に通す | iOS の scene、Android の保存値 |
 | サーバーを `utilityProcess` に載せるか | 載せない。別のプロセスのままにする | — |
@@ -672,7 +673,6 @@ durun-os <範囲> <操作>           操作を呼ぶ。引数は args に渡す
 
 - 互換のチャットは、iframe にダッシュボードの画面全体が入る。セッション 1 つだけを出す道が要る。
 - 本物のセッションから `durun-os` を呼ぶには、プラグインの `.mcp.json` に durun-os のサーバーを足す必要がある。Windows では headersHelper の `$PPID` が claude の PID にならないので、呼び手の決め方も要る。
-- 窓を最小化している間は `durun-os browser screenshot` が撮れない（ほかの操作は通る）。窓の外へ出したペインで scroll が効いていない疑いがある。
 - 隠れた窓でも操作できるよう、Chromium の `CalculateNativeWinOcclusion` を切った。その分、裏でも描画し続ける。
 - ペインの上でドラッグを離したときの直しは、本物のマウスでは確かめていない。
 

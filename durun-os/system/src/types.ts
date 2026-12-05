@@ -134,6 +134,8 @@ export type ShellApi = {
     lend: (paneId: string, sessionId: string, sessionName: string, minutes: number) => void;
     revoke: (paneId: string) => void;
     onView: (fn: (v: PaneView) => void) => void;
+    /** 画像に替えている間に、ペインの中身が変わって撮り直した画像が届く。 */
+    onImage: (fn: (paneId: string, dataUrl: string) => void) => void;
     /** 今の状態を onView に流し直してもらう。葉を開き直したときに使う。 */
     hello: (paneId: string) => void;
   };

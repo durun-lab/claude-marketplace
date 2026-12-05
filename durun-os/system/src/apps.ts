@@ -93,6 +93,10 @@ export const startPaneWatch = (): void => {
   new MutationObserver(schedulePanes).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'data-dragging', 'open'] });
   window.addEventListener('resize', schedulePanes);
   window.shell.pane.onView((v) => panes.get(v.paneId)?.listeners.forEach((fn) => fn(v)));
+  window.shell.pane.onImage((id, url) => {
+    const slot = panes.get(id);
+    if (slot && !slot.live) showImage(slot, url);
+  });
 };
 
 const paneHost = (id: string, register: (d: () => void) => void): PaneHost => {

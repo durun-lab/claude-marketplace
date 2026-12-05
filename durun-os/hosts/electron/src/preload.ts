@@ -32,6 +32,9 @@ const api: ShellApi = {
     lend: (id, sessionId, name, minutes) => ipcRenderer.send('pane:lend', id, sessionId, name, minutes),
     revoke: (id) => ipcRenderer.send('pane:revoke', id),
     onView: (fn) => on('pane:view', fn),
+    onImage: (fn) => {
+      ipcRenderer.on('pane:image', (_e, id: string, url: string) => fn(id, url));
+    },
     hello: (id) => ipcRenderer.send('pane:hello', id),
   },
 };
