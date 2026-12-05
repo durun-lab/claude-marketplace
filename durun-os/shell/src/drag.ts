@@ -154,6 +154,17 @@ export const onDocArrivedAfterDrop = (): void => {
   setPreview(undefined);
 };
 
+/** 矩形を辺の側で半分にしたもの。真ん中ならそのまま。 */
+const halfOf = (r: Rect, zone: Zone): Rect => {
+  const w = Math.round(r.width / 2);
+  const h = Math.round(r.height / 2);
+  if (zone === 'left') return { ...r, width: w };
+  if (zone === 'right') return { ...r, x: r.x + r.width - w, width: w };
+  if (zone === 'top') return { ...r, height: h };
+  if (zone === 'bottom') return { ...r, y: r.y + r.height - h, height: h };
+  return r;
+};
+
 /** 自由配置の枝 parent で、node を除いた見えている枠が整列していて空きが 1 つだけなら、その空き。 */
 const holeIn = (doc: LayoutDoc, parent: string, node: string, area: Size): Rect | undefined => {
   const p = doc.nodes[parent];
@@ -174,7 +185,10 @@ const actionFor = (base: LayoutDoc, node: string, hit: Hit, g: Grab, x: number, 
   const px = x - hit.area.left;
   const py = y - hit.area.top;
   if (hole && px >= hole.x && px <= hole.x + hole.width && py >= hole.y && py <= hole.y + hole.height) {
-    return own ? { type: 'move', parent: hit.parent, child: node, rect: hole } : { type: 'relocate', node, to: { kind: 'float', parent: hit.parent, rect: hole } };
+    // 空きは「空き」の葉があるタイルと同じに扱う。真ん中ならはまり、辺へ寄せたらその側の半分に寄る（残りは空きのまま）。
+    const zone = zoneOf(new DOMRect(hit.area.left + hole.x, hit.area.top + hole.y, hole.width, hole.height), x, y);
+    const rect = halfOf(hole, zone);
+    return own ? { type: 'move', parent: hit.parent, child: node, rect } : { type: 'relocate', node, to: { kind: 'float', parent: hit.parent, rect } };
   }
   if (own) {
     const snap = snapOf(hit.area, x, y);
