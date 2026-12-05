@@ -1,0 +1,24 @@
+{
+  "name": "durun-native-slice",
+  "private": true,
+  "version": "0.0.0",
+  "description": "ダッシュボードのネイティブ版の縦切り。人間がペインをセッションに貸し、エージェントが操作し、再起動しても戻る",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "sandbox": "node build.mjs && node scripts/sandbox.mjs",
+    "agent": "node scripts/agent.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "preact": "^10.29.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "electron": "^39.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}
