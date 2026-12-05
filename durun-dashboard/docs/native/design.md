@@ -64,7 +64,7 @@ OSS の部品を使えることも、Web の技術を選ぶ理由になる。タ
 
 | 事例 | 学ぶこと |
 |---|---|
-| VS Code の統合ブラウザ（2026 年 7 月 GA） | 中身は WebContentsView。メニューやダイアログが重なるときはビューを隠し、スクリーンショットに差し替える。CDP は生で出さず、プロキシが複数のビューを 1 つのブラウザに見せる。チャットセッションごとに Playwright を 1 本つなぐ。人間が共有したページだけをエージェントに見せる。今回の要件に最も近い |
+| VS Code の統合ブラウザ（一般提供の時期は未確認） | 中身は WebContentsView。メニューやダイアログが重なるときはビューを隠し、スクリーンショットに差し替える。CDP は生で出さず、プロキシが複数のビューを 1 つのブラウザに見せる。チャットセッションごとに Playwright を 1 本つなぐ。人間が共有したページだけをエージェントに見せる。今回の要件に最も近い |
 | OpenCode Desktop | Tauri から Electron へ移った。理由は WebKit の描画差、Windows でサーバーの別プロセスの起動が遅く失敗すること、サーバーを Electron の Node で動かしたかったこと |
 | Claude デスクトップの browser pane | WebContentsView と言われている。裏に回ったペインの描画が止まる問題がある（`backgroundThrottling`） |
 | Cursor の内蔵ブラウザ | エージェントに MCP ツールとして操作させる |
@@ -107,7 +107,32 @@ flowchart TB
 | ホスト | 通知、クリップボード、保存、ブラウザペイン、ショートカット、トレイ、入力機器（MIDI・OSC）、秘密の保管庫、ローカルの資源の配信、サーバーとの通信。`web` と `electron` の 2 つの実装 | なし |
 | サーバー | 資源の持ち主（セッション、PR、ファイル、機器）。アプリのサービスを載せ、外部のプロセスと機器をまとめて扱う | なし |
 
-フレームワークを替えるときに書き直すのは、アプリのビューとシェル層だけにする。
+フレームワークを替えるときに書き直すのは、アプリのビューとシェル層だけにする。ホストの `web` 実装は、移行の足場とテストのために持つ（リモートのためではない）。
+
+### どのプロセスで動くか
+
+システム層の中身は、決める権限を持つ場所（権威）と、画面側の写しに分ける。セッションの MCP ツール、ワークフロー、機器からの操作はサーバーに届くので、決めるのはサーバーかメインに置く。画面（レンダラー）は購読して描くだけにし、秘密も置かない。
+
+| もの | 権威を持つ場所 | 画面側 |
+|---|---|---|
+| コマンドの受付、イベントの配信、セッションへの送信の順番、認証の仲介、秘密 | サーバー | 結果を購読する |
+| レイアウトの木、OS のウィンドウ、ブラウザペイン（WebContentsView）、CDP | Electron のメイン | 木の写しを購読して描く。変更はアクションとしてメインへ送る |
+| アプリの状態、保存値 | アプリ（画面側）。保存はメインに頼む | — |
+
+経路は 2 つに絞る。画面とメインの間は Electron の IPC、メインと画面からサーバーへは HTTP（と SSE）。サーバーを Electron の `utilityProcess` に載せるかは縦切りで決める。載せるなら node-pty と lindera を Electron 向けにビルドし直す工数が要る。アプリを閉じてもセッションを生かすなら、サーバーの寿命はトレイに持たせる。
+
+### ローカルの守り
+
+既成の仕組みを組み合わせ、暗号や認証の方式は作らない。
+
+| 守るもの | 仕組み | 先例 |
+|---|---|---|
+| 画面とメインの間 | Electron の IPC。ポートを開かない | VS Code |
+| サーバーの入口（MCP、フック） | 起動ごとのトークンを、本人だけが読めるファイルに置き、ヘッダーで照合する。MCP は `.mcp.json` の `headersHelper` でトークンを付ける | Jupyter のトークン、VS Code Server の `--connection-token` |
+| 埋め込みブラウザの操作 | CDP のポートを開かない。メインが `webContents.debugger` で、貸したペインだけを MCP ツール越しに操作させる。使える CDP のメソッドは許可リストにし、クッキーや Storage を読むものは落とす | VS Code の統合ブラウザ |
+| ペインから本体への侵入 | `will-navigate` で、ペインがダッシュボード自身のアドレスへ移るのを止める。シェルはダッシュボードのサーバーとは別のオリジン（`app://`）で配る | Electron のセキュリティの手引き |
+
+HTTPS は使わない。HTTPS が防ぐのは通信の盗み見となりすましで、同じ PC のプロセスがポートに届くことは防げない。
 
 ### 先行事例から採るもの
 
@@ -127,7 +152,9 @@ flowchart TB
 ### アプリの契約
 
 ```ts
-export const manifest = {
+// defineApp は const 型引数で宣言を受け、capabilities を文字列の配列に広げずに型へ写す。
+// ビルドでマニフェストを JSON に抜き、起動時にスキーマで検証する（遅延読み込みとサーバー側での参照のため）。
+export const manifest = defineApp({
   id: "pr-review",
   title: "PR レビュー",
   icon: "pr.png",
@@ -157,21 +184,32 @@ export const manifest = {
   resources: [{ type: "session", access: "send", optional: true }],
   // 使う認証。値はアプリに渡さず、システムが要求に付けて送る
   auth: [{ provider: "github", scopes: ["repo"] }],
-} satisfies AppManifest;
+  // 保存値の版。形を変えたら上げ、migrate で古い版を読み替える
+  stateVersion: 2,
+});
 
 // アプリの入口。Preact に縛らず、DOM の要素を受け取って描く。
 type AppModule<S> = {
-  mount(el: HTMLElement, ctx: AppContext<S>): { suspend(): S; dispose(): void };
+  mount(el: HTMLElement, ctx: AppContext<S>): {
+    suspend(): S;
+    dispose(): void;
+    // マニフェストの commands の実装。起動していないアプリへのコマンドは、システムが起動してから渡す
+    commands: Record<CommandId, (args: unknown, caller: Caller) => void | Promise<void>>;
+  };
+  migrate?(old: unknown, fromVersion: number): S;  // 合わなければ保存値を捨てて初期状態で開く
 };
+
+// 呼び手の種別。エージェントと機器からの confirm: true のコマンドは、必ず人間の確認を通す
+type Caller = { kind: "human" | "device" | "agent" | "workflow"; id?: string };
 
 type AppContext<S> = {
   intent: Intent;
-  state: SavedState<S>;
+  state: SavedState<S>;   // 版つき。読み込み時に stateVersion と照らす
   frame: FrameApi;   // 枠と、システムが描く UI に渡す値（「アプリの UI」の節）
   ui: UiApi;         // ダイアログ、通知、コンテキストメニュー
   onResize(fn: (w: number, h: number) => void): void;
   onVisible(fn: (visible: boolean) => void): void;
-  host: Pick<Host, DeclaredCapabilities>;
+  host: HostFor<typeof manifest>;  // 必須の capability はそのまま、任意のものは | undefined で渡す
   open(intent: Intent): void;
 };
 ```
@@ -261,7 +299,7 @@ type FrameApi = {
   setStatus(id: string, v: { text: string; tone?: Tone; command?: string }): void;
   setCommandState(id: string, s: { enabled?: boolean; checked?: boolean; label?: string }): void;
   setContext(key: string, value: unknown): void;  // when の条件に使う値
-  onCloseRequest(fn: () => boolean): void;
+  onCloseRequest(fn: () => Promise<boolean>): void;  // 未保存の確認ダイアログを出せるよう Promise
 };
 
 type UiApi = {
@@ -281,7 +319,7 @@ type UiApi = {
 
 ### 2. 部品: UI キット
 
-- フレームワークに縛られないよう、Web Components で作る（`<xp-button>` `<xp-list>` `<xp-tree>` `<xp-table>` `<xp-tabs>` など）。Preact からも、素の DOM からも同じに使える。
+- まず Preact のコンポーネントとデザイントークンで作る。一覧・木・表の仮想化は既存の OSS を使う。部品の props は素のデータだけにし、Preact の型を表に出さない。こうしておけば、素の DOM のアプリで要る部品から順に Web Components へ包み直せる。初めから全部を Web Components と Shadow DOM で作ると、a11y・フォーカス・xterm.js などとの相性の手間が大きい（レビューの指摘）。
 - 一覧、木、表は仮想化を組み込み、長いデータでも速さを保つ。
 - 手早く作りたいアプリのために、Raycast に倣った「決まった画面」（List、Detail、Form）も用意する。データを渡すだけで作れ、将来のスマホアプリでも同じデータで描ける。使うかどうかはアプリが選ぶ。
 
@@ -334,9 +372,13 @@ type UiApi = {
 
 新しく設計するもの:
 
-- 秘密はアプリにもエージェントにも渡さない。システム層の「認証の仲介」が、要求の送り先に合わせて付ける。API キーは要求のヘッダーに、ブラウザのログインはパーティションのクッキーに入れる。
+- API キーなどの秘密は、アプリにもエージェントにも渡さない。サーバーにある「認証の仲介」が、要求の送り先に合わせてヘッダーに付ける。
 - ブラウザの認証は、人間がブラウザペインで一度ログインし、そのパーティションを作業場で使い回す。
-- エージェントに使わせるときは、「このペインをセッションに渡す」と同じく、人間の操作で期限付きに貸す。エージェントは、認証を付けた要求やペインの操作をシステムに頼む。
+- ブラウザのペインを貸すことは、そのサイトでの身元を貸すことになる。CDP で操作できれば、ページの中で人間と同じことができるからである。そのため次のようにする。
+  - エージェントに貸すペインは、人間が普段使うパーティションと分けた、エージェント用のパーティションで開く。
+  - 貸すのは人間の操作がきっかけで、期限と、操作してよいオリジンの範囲を持つ。範囲の外へ移ったら貸し出しを打ち切る。
+  - CDP のメソッドは許可リストで絞る（「ローカルの守り」）。
+  - 貸している間は、そのペインを休ませない（`keepAlive`、`backgroundThrottling: false`）。
 
 ### アプリの横断とセッションの交通整理
 
@@ -348,9 +390,10 @@ type UiApi = {
 
 新しく設計するもの:
 
-- **イベント**: アプリは `events.emits` と `events.subscribes` を宣言し、システムが配る。セッションと PR の連携は、`session.branchChanged` を PR レビューが受ける形で書く。
+- **イベント**: アプリは `events.emits` と `events.subscribes` を宣言し、サーバーが配る。イベントは「資源が変わった」という通知に限り、中身は受けたアプリが読み直す。出来事を保存して配り直す仕組みは作らない。休んでいる（suspended の）アプリには配らず、戻ったときに読み直させる。セッションと PR の連携は、`session.branchChanged` を PR レビューが受ける形で書く。
+- **差分の配信**: 資源ごとに増え続ける版番号（`rev`）を持たせる。差分は「どの資源の、どの版からどの版へ」の形で送り、版が飛んだら全量を取り直す。再接続したときも、手元の版を送って続きを受け取る。
 - **ワークフロー**: ワークフローも Intent とコマンドを出すだけの利用者として扱う。アプリを起動したいときは Intent を出す。
-- **セッションの交通整理**: Claude Code のセッションは資源として扱う。読むのは誰でもでき、送るにはシステムから借りる。借りている間、ほかのアプリの送信は待たせるか、持ち主に知らせる。人間の入力はいつでも割り込める。いまの `ticket_sessions` や担当セッションの仕組みを、この貸し出しに集める。
+- **セッションの交通整理**: まずは、セッションごとの送信の順番待ち（FIFO）と、送り手の印、人間の入力の優先だけで作る。いまのセッションごとの送信・受信の許可の延長で足りる見込みがある。足りなくなったら、サーバーが期限付きで貸し出す仕組み（Lease）に進める。そのときは、古い持ち主の書き込みを弾く番号（フェンシングトークン）を付け、更新はサーバー側で持つ（裏に回った画面はタイマーが間引かれるため）。
 
 ### クライアントとサーバーの役割分担
 
@@ -362,8 +405,8 @@ type UiApi = {
 
 新しく設計するもの:
 
-- アプリは資源を URI（`file:` `session:` `pr:` など）で名指しし、読み方はシステムが選ぶ。同じ PC なら、Electron のカスタムプロトコルで直接ストリームする（Range 要求に応え、動画をそのまま再生できる）。将来スマホなど別の端末から開くときは、同じ URI を HTTP で転送する。
-- アプリの部分は `parts.ui` と `parts.service` に分けて宣言する。機器、外部のプロセス、重い読み書きは service に置く。同じ PC なら、ui から service への呼び出しは IPC で直接つなぐ。
+- アプリの部分は `parts.ui` と `parts.service` に分けて宣言する。機器、外部のプロセス、重い読み書きは service に置く。ui から service への呼び出しは、ほかと同じく HTTP にする（経路を増やさない）。
+- 大きなファイル（動画など）は、サーバーが HTTP の Range 要求に応えて配れば、画面がそのままストリームで再生できる。資源を URI で名指しする仕組みは、スマホのアプリを作るときに決める。
 
 ## 作業場の構成
 
@@ -387,10 +430,16 @@ flowchart TB
 ```
 
 ```ts
+// 保存する木。葉の active / hidden / suspended は実行時の状態なので、ここには入れない。
 type LayoutNode =
-  | { id: string; kind: "leaf"; app: AppId; intent: Intent; life: "active" | "hidden" | "suspended" }
-  | { id: string; kind: string; props: unknown; children: string[] };
-type LayoutDoc = { version: 1; root: string; nodes: Record<string, LayoutNode> };
+  | { id: string; kind: "leaf"; app: AppId; intent: Intent }
+  | { id: string; kind: "container"; layout: string; props: unknown; children: string[] };
+// OS のウィンドウごとに根を持つ。読み込み時に、親が 1 つ、循環なし、宙に浮いた id なしを検証する。
+type LayoutDoc = {
+  version: 1;
+  windows: { rootId: string; bounds: Rect; display?: string }[];
+  nodes: Record<string, LayoutNode>;
+};
 
 // 並べ方はアプリと同じく登録して足す。
 type ContainerKind<P> = {
@@ -415,14 +464,16 @@ type ContainerKind<P> = {
 決めたこと:
 
 - 自由配置（XP のデスクトップ）も木の中の枝にする。「枠の中にグリッド、その中にタブ」も「タブの中に自由配置」も、同じ仕組みで表す。
-- 並べ方そのものも、アプリと同じく後から足したり拡張したりできるようにする。`ContainerKind` をマニフェストで登録し、アプリと同じ単位でビルドして差し替える。
+- 並べ方そのものも、アプリと同じく後から足したり拡張したりできるようにする。口（`ContainerKind` の interface）は初めから決めておく。最初は free・split・tabs・grid を内蔵で作り、マニフェストで登録してビルドし直す仕組みは、5 つ目の並べ方が欲しくなったときに作る。
+- ブラウザペインは DOM の上に描かれるので、`free` の枝でウィンドウが重なると隠れる。最前面の枠にあるペインだけを生かしてほかをスクリーンショットにするか、`<webview>` タグ（DOM の重なり順に従うが、Electron は非推奨としている）を使うかを、2 つ目のモックで決める。
 - 埋め込むエディタの既定は CodeMirror 6 にする。
 
 ## アプリ単位のビルドと差し替え
 
 - `apps/<id>/` を 1 つのパッケージにし、アプリごとに ESM へビルドする。型検査は `tsc -b` のプロジェクト参照で、アプリごとに分ける。
 - `preact` とシステムの API はビルドに含めず、import map で 1 つのコピーを指す（JupyterLab の `singleton` と同じ考え）。20 本が同じリポジトリにあるので、Module Federation は使わない。
-- 動かしながらの差し替えは、システム層が次の順で行う。状態をシステムに置いて作り直す方式（VS Code の webview、Obsidian）。
+- 動かしながらの差し替えは、開発のときだけの機能にする。ESM は一度読み込んだモジュールを捨てられないので、差し替えるたびに古い版がメモリに残る。開発中はこれを許し、溜まったら画面のプロセスを作り直す。普段使いの更新は、再起動してレイアウトの木と保存値から戻す。
+- 差し替えは、システム層が次の順で行う。状態をシステムに置いて作り直す方式（VS Code の webview、Obsidian）。import map には `preact` のほか、`preact/hooks` と `preact/jsx-runtime` も入れる。
 
 ```mermaid
 sequenceDiagram
@@ -448,7 +499,7 @@ sequenceDiagram
 | WebContentsView（別プロセス） | 25MB 以上 | クラッシュと無限ループ | 外部サイトのブラウザペインだけ |
 
 - アプリが落ちたら、エラー境界でその葉だけを「再読み込み」の表示に替える。画面全体が固まったら、メインプロセスがレンダラーを作り直し、レイアウトの木と保存値から戻す。
-- 見えない葉は 2 段で休ませる。hidden は DOM を残して描画と購読を止める。suspended は dispose して保存値だけを残す（VS Code の webview と同じ）。裏に回って一定時間たった葉を suspended に落とす。ターミナルのように落とせないアプリは、マニフェストで `keepAlive` を宣言する。ブラウザペインも同じ扱いで、ビューを閉じて URL から開き直す。
+- 見えない葉は 2 段で休ませる。hidden は DOM を残して描画と購読を止める。suspended は dispose して保存値だけを残す（VS Code の webview と同じ）。裏に回って一定時間たった葉を suspended に落とす。ターミナルのように落とせないアプリは、マニフェストで `keepAlive` を宣言する。ブラウザペインも同じ扱いで、ビューを閉じて URL から開き直す。ただし、セッションに貸しているペインは休ませない。
 - 先行事例: Slack はワークスペースごとのプロセスをやめ、1 つのプロセスの中でストアを分けた。VS Code はレンダラーをウィンドウごとに 1 つにしている。
 - OSS 部品: xterm.js の WebGL は、見えているターミナルにだけ付ける（WebGL のコンテキストには上限がある）。エディタの既定は CodeMirror 6 にする。Monaco は gzip 後 5MB あり、Replit と Sourcegraph は CodeMirror 6 に移った。
 
@@ -486,9 +537,14 @@ sequenceDiagram
 - 外のスクリプトから CDP でペインを操作する流れ
 - 起動時間とメモリ
 
-2 つ目のモック（案）:
+2 つ目のモック（縦切り）: 「人間がペインをセッションに貸し、エージェントが操作し、再起動しても戻る」を 1 本通す。
 
-- レイアウトの木: split・tabs・grid・free を入れ子にし、葉をドラッグで組み替える
-- OSS 部品の葉: xterm.js のターミナルと CodeMirror 6 のエディタ
-- アプリ単位のビルドと、動かしながらの差し替え（状態を保つか）
-- 葉を suspended に落としたときのメモリの減り方
+- 構成: Electron のホスト、トークンを足したいまのサーバー、`free` と `split` だけのシェル。
+- 葉: 互換のマニフェストで包んだセッションのチャット、エージェント用のパーティションで開くブラウザペイン、新しい契約（`defineApp`、`storage`、`stateVersion`）で書き直した小さなアプリ 1 本。
+- 流れ: 人間がペインを期限付きで貸す → メインが `webContents.debugger` で、貸したペインだけを MCP ツールに見せる → セッションが操作する → 返却か失効 → レイアウトの木を保存して再起動し、戻す。
+- ここで決めること: システム層の置き場所、サーバーとペインの守り、`free` とブラウザペインの重なりの方式、木と保存値の形。
+- 入れないもの: Web Components の UI キット、MIDI、WASM、並べ方の登録、セッションの Lease、URI。
+
+その次のモック: レイアウトの木の組み替え、xterm.js と CodeMirror 6 の葉、アプリの差し替え、葉を休ませたときのメモリ。
+
+目標の値（縦切りで測る）: 起動してから操作できるまで 1 秒以内、葉の切り替え 100ms 以内、アプリ 1 本を開くごとのメモリの増分を記録する。
