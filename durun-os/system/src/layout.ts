@@ -2,7 +2,7 @@
 import type { Intent, Rect } from '@durun-os/sdk';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
 import { cloneSubtree, closeNode, containerOf, dropSubtree, isRoot, type NewId, parentOf, place, relocate, workspaceOf } from './tree.ts';
-import { type ContainerNode, EMPTY_APP, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type SplitProps, type Workspace } from './types.ts';
+import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type SplitProps, type Workspace } from './types.ts';
 
 export { parentOf, workspaceOf, within } from './tree.ts';
 
@@ -25,21 +25,13 @@ export const defaultDoc = (): LayoutDoc => ({
     chat: leaf('chat', 'session-chat', { action: 'view', type: 'session' }),
     pane1: leaf('pane1', 'browser', { action: 'view', type: 'url', target: 'https://example.com/' }),
     notes: leaf('notes', 'notes', { action: 'view', type: 'notes' }),
-    // タイル型は、枠を 1 つ最大化して中を分けたものとして表す。
-    desk2: box('desk2', 'free', ['tile'], { rects: { tile: { x: 40, y: 40, width: 900, height: 600 } }, order: ['tile'], maximized: 'tile' } satisfies FreeProps),
-    tile: box('tile', 'split', ['tileTabs', 'tileRight'], { dir: 'row', ratios: [0.5, 0.5] } satisfies SplitProps),
-    tileTabs: box('tileTabs', 'tabs', ['notes2', 'empty1'], { active: 'notes2' }),
-    notes2: leaf('notes2', 'notes', { action: 'view', type: 'notes' }),
-    empty1: leaf('empty1', EMPTY_APP),
-    tileRight: box('tileRight', 'split', ['empty2', 'empty3'], { dir: 'column', ratios: [0.5, 0.5] } satisfies SplitProps),
-    empty2: leaf('empty2', EMPTY_APP),
-    empty3: leaf('empty3', EMPTY_APP),
+    desk2: box('desk2', 'free', []),
   },
 });
 
 type DocV1 = { version: 1; windows: { rootId: string; bounds: Rect }[]; nodes: Record<string, LayoutNode> };
 
-/** 根が自由配置でないデスクトップは、元の根を最大化した枠 1 つに包む。タイル型は、枠を最大化したものと同じに扱う。 */
+/** 根が自由配置でないデスクトップは、元の根を最大化した枠 1 つに包む */
 const freeRoots = (d: LayoutDoc): LayoutDoc => {
   if (!d.workspaces?.every((w) => d.nodes?.[w.rootId])) return d;
   let next = d;
@@ -188,7 +180,7 @@ const reduceWorkspace = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutD
   const showing = (d: LayoutDoc, id: string): LayoutDoc => ({ ...d, windows: d.windows.map((w, i) => (i === 0 ? { ...w, workspace: id } : w)) });
   switch (a.type) {
     case 'ws/add': {
-      // 新しいデスクトップは空の自由配置。タイル型は、枠を最大化すれば同じになる。
+      // 新しいデスクトップは空の自由配置。
       const root = box(newId(), 'free', []);
       const ws: Workspace = { id: newId(), name: a.name, rootId: root.id };
       return showing({ ...doc, nodes: { ...doc.nodes, [root.id]: root }, workspaces: [...doc.workspaces, ws] }, ws.id);

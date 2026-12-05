@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { apps, EMPTY_APP, hideLeaf, type LeafNode, showLeaf } from '@durun-os/system';
 import { dispatch, leafTitle, shellState } from './ctx.ts';
-import { dragNode } from './drag.ts';
+import { dragLive } from './drag.ts';
 import { onContext, openMenu } from './Menu.tsx';
 import { appItems, leafMenu } from './menus.ts';
 
@@ -26,7 +26,7 @@ const EmptyLeaf = ({ node }: { node: LeafNode }) => (
 const Caption = ({ node }: { node: LeafNode }) => {
   const t = leafTitle(node.app);
   return (
-    <div class="leaf-caption" onPointerDown={(e) => dragNode(e, node.id, `${t.icon} ${t.title}`, undefined, (e.currentTarget as HTMLElement).closest<HTMLElement>('.leaf-box') ?? undefined)} onContextMenu={onContext(() => leafMenu(shellState.doc, node.id))}>
+    <div class="leaf-caption" onPointerDown={(e) => dragLive(e, node.id, undefined, (e.currentTarget as HTMLElement).closest<HTMLElement>('.leaf-box') ?? undefined)} onContextMenu={onContext(() => leafMenu(shellState.doc, node.id))}>
       <button
         type="button"
         class="cap-app"

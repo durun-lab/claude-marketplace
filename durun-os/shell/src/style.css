@@ -19,7 +19,6 @@ button, input, select { font: inherit; }
 .frame { position: absolute; display: grid; grid-template-rows: 28px minmax(0, 1fr); border: 3px solid #7a96df; border-top: 0; border-radius: 7px 7px 0 0; background: #ece9d8; }
 .frame.top { border-color: #0831d9; }
 .frame.max { inset: 0; border-radius: 0; }
-.frame.moving { opacity: 0.72; }
 .title { display: flex; align-items: center; gap: 4px; padding: 0 3px 0 6px; border-radius: 6px 6px 0 0; background: linear-gradient(#a8bcf0, #7a96df); color: #fff; font: 700 13px "Trebuchet MS", sans-serif; user-select: none; cursor: default; touch-action: none; }
 .frame.max .title { border-radius: 0; }
 .frame.top .title { background: linear-gradient(#0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #003dd7); }
@@ -70,7 +69,7 @@ button, input, select { font: inherit; }
 .leaf-slot { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
 .leaf-slot > .leaf { flex: 1; }
 .leaf { position: relative; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid #7f9db9; background: #fff; }
-/* 葉の見出しは枠の見出しと同じ青。手前の枠（とタイルの中）は濃い青、奥の枠は薄い青。 */
+/* 葉の見出しは枠の見出しと同じ青。手前の枠は濃い青、奥の枠は薄い青。 */
 .leaf-caption { display: flex; align-items: center; gap: 3px; height: 22px; padding: 0 2px 0 3px; border-radius: 3px 3px 0 0; background: linear-gradient(#0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #003dd7); color: #fff; font: 700 12px "Trebuchet MS", sans-serif; user-select: none; cursor: default; touch-action: none; }
 .frame:not(.top) .leaf-caption { background: linear-gradient(#a8bcf0, #7a96df); }
 .cap-app { height: 18px; padding: 0 6px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: inherit; font: inherit; white-space: nowrap; }
@@ -90,17 +89,7 @@ body[data-locked="1"] .divider { pointer-events: none; }
 
 .pane-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; filter: saturate(0.6); }
 
-/* ─── ドラッグの印 ─── */
-.dock-preview { position: fixed; z-index: 3000; border: 2px solid #316ac5; border-radius: 3px; background: rgba(49, 106, 197, 0.25); pointer-events: none; transition: left 60ms, top 60ms, width 60ms, height 60ms; }
-.dock-preview[data-kind="ws"] { background: rgba(255, 200, 60, 0.45); border-color: #ffc83c; }
-.dock-preview[data-kind="float"] { border-style: dashed; transition: none; }
-/* ドラッグ中の葉。中身そのものを青い見出し付きで持ち運ぶ。落とす先を見られるよう少し透かし、ポインタの当たりは通す。 */
-.carry-window { position: fixed; z-index: 2999; display: flex; flex-direction: column; border: 2px solid #0831d9; border-radius: 4px 4px 0 0; background: #ece9d8; opacity: 0.85; pointer-events: none; }
-.carry-title { flex: 0 0 22px; display: flex; align-items: center; padding: 0 6px; background: linear-gradient(#0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #003dd7); color: #fff; font: 700 12px "Trebuchet MS", sans-serif; white-space: nowrap; overflow: hidden; }
-.carry-body { position: relative; flex: 1; display: flex; min-height: 0; }
-.carry-body > .leaf { flex: 1; }
-.carry-note { margin: auto; color: #555; }
-.carry-window[hidden] { display: none; }
+/* ─── ドラッグ ─── */
 body[data-dragging="1"] * { user-select: none; }
 
 /* ─── メニュー ─── */
@@ -121,6 +110,7 @@ body[data-dragging="1"] * { user-select: none; }
 .pager { display: flex; align-items: center; gap: 2px; padding: 0 6px; border-right: 1px solid #0f3fa8; }
 .ws, .ws-edit { height: 22px; min-width: 22px; padding: 0 8px; border: 1px solid #1a3d9c; border-radius: 3px; background: linear-gradient(#5c8ff0, #3c6fdc); color: #fff; font-size: 11px; white-space: nowrap; }
 .ws.on { background: linear-gradient(#1e4ab0, #2a5bcc); border-color: #0b2a78; font-weight: 700; }
+.ws.drop-on { background: linear-gradient(#ffd96b, #ffc83c); border-color: #c08a00; color: #000; }
 .ws:hover:not(.on) { filter: brightness(1.12); }
 .ws-edit { width: 110px; background: #fff; color: #000; }
 .tasks { flex: 1; display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; }

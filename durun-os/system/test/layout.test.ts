@@ -41,12 +41,12 @@ test('版 1 の木をデスクトップ 1 つの版 2 に上げる', () => {
 
 test('根がタイルのデスクトップは、最大化した枠 1 つに包む。根の並べ方は替えられない', () => {
   const d = structuredClone(defaultDoc());
-  d.workspaces[1] = { id: 'ws2', name: 'デスクトップ 2', rootId: 'tile' };
-  delete d.nodes.desk2;
+  // 前の版で作られた、根がタイル（split）のデスクトップ
+  d.nodes.desk2 = { id: 'desk2', kind: 'container', layout: 'split', props: { dir: 'row', ratios: [] }, children: [] };
   const up = migrate(d) as LayoutDoc;
   assert.equal(validate(up), undefined);
   const root = box(up, up.workspaces[1]?.rootId ?? '');
-  assert.equal((root.props as FreeProps).maximized, 'tile');
+  assert.equal((root.props as FreeProps).maximized, 'desk2');
   const same = defaultDoc();
   assert.equal(reduce(same, { type: 'relayout', node: 'desk', layout: 'tabs' }, newId), same);
 });

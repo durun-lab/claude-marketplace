@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ContainerNode, FreeProps, GridProps, LayoutDoc, SplitProps, TabsProps } from '@durun-os/system';
 import { dispatch, iconOf, isLocked, markSwitch, shellState, titleOf } from './ctx.ts';
-import { drag, dragNode } from './drag.ts';
-import { Frame, type Size } from './Frame.tsx';
+import { drag, dragLive, type Size } from './drag.ts';
+import { Frame } from './Frame.tsx';
+
 import { LeafHost } from './Leaf.tsx';
 import { onContext, openMenu } from './Menu.tsx';
 import { appItems, containerMenu, desktopMenu, leafMenu } from './menus.ts';
@@ -104,7 +105,7 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
             <div
               key={c}
               class={`tab${c === active ? ' on' : ''}`}
-              onPointerDown={(e) => dragNode(e, c, label, () => select(c), (e.currentTarget as HTMLElement).closest('.tabs')?.querySelector<HTMLElement>('.tab-body') ?? undefined)}
+              onPointerDown={(e) => dragLive(e, c, () => select(c), (e.currentTarget as HTMLElement).closest('.tabs')?.querySelector<HTMLElement>('.tab-body') ?? undefined)}
               onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', node: c })}
               onContextMenu={onContext(() => (doc.nodes[c]?.kind === 'leaf' ? leafMenu(doc, c) : containerMenu(doc, doc.nodes[c] as ContainerNode)))}
             >

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Rect } from '@durun-os/sdk';
 import type { ContainerNode, FreeProps, LayoutDoc } from '@durun-os/system';
 import { dispatch, iconOf, isLocked, markSwitch, titleOf } from './ctx.ts';
-import { actionFor, type Drop, drag, hitTest, showPreview, snapOf } from './drag.ts';
+import { drag, dragLive, keepGrabbable, type Size } from './drag.ts';
 import { onContext } from './Menu.tsx';
 import { frameMenu } from './menus.ts';
 import { Node } from './Node.tsx';
@@ -27,16 +27,6 @@ const resized = (r: Rect, edge: Edge, dx: number, dy: number): Rect => {
   return { x, y, width, height };
 };
 
-const TITLE_H = 28;
-const GRAB_W = 120;
-
-/** 見出しがデスクトップの中に残るように寄せる。下や右へ出しすぎると、掴めなくなるため。 */
-const keepGrabbable = (r: Rect, area: Size | undefined): Rect => {
-  if (!area) return r;
-  return { ...r, x: Math.min(Math.max(0, r.x), Math.max(0, area.width - GRAB_W)), y: Math.min(Math.max(0, r.y), Math.max(0, area.height - TITLE_H)) };
-};
-
-export type Size = { width: number; height: number };
 type Props = { doc: LayoutDoc; parent: ContainerNode; id: string; z: number; top: boolean; area?: Size };
 
 export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
@@ -47,31 +37,10 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
   const r = live ?? rect;
   const set = (a: Parameters<typeof dispatch>[0]): void => dispatch(a);
 
+  /** 見出しを掴むと、掴んでいる間から枠そのものが動き、ほかの葉の上では組み込まれた配置を描く。 */
   const moveTitle = (e: PointerEvent): void => {
-    if (isLocked() || (e.target as HTMLElement).closest('button')) return;
-    const self = (e.currentTarget as HTMLElement).closest<HTMLElement>('.frame') ?? undefined;
-    const area = (self?.parentElement ?? document.body).getBoundingClientRect();
-    let target: Drop | undefined;
-    const base = max ? { ...rect, x: e.clientX - area.left - rect.width / 2, y: 0 } : rect;
-    const at = (dx: number, dy: number): Rect => keepGrabbable({ ...base, x: base.x + dx, y: base.y + dy }, area);
-    drag(
-      e,
-      (dx, dy, ev) => {
-        setLive(at(dx, dy));
-        target = hitTest(ev.clientX, ev.clientY, { node: id, exclude: self, ownFree: parent.id }) ?? snapOf(area, ev.clientX, ev.clientY);
-        showPreview(target);
-      },
-      (dx, dy) => {
-        showPreview(undefined);
-        if (!dx && !dy) return setLive(undefined);
-        if (target?.kind === 'snap') {
-          if (target.rect === 'max') return set({ type: 'maximize', parent: parent.id, child: id, on: true });
-          return set({ type: 'move', parent: parent.id, child: id, rect: target.rect });
-        }
-        const a = target && actionFor(id, target);
-        set(a ?? { type: 'move', parent: parent.id, child: id, rect: at(dx, dy) });
-      },
-    );
+    if ((e.target as HTMLElement).closest('button')) return;
+    dragLive(e, id);
   };
 
   const resize = (e: PointerEvent, edge: Edge): void => {
@@ -94,7 +63,8 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
   return (
     <section
       data-overlay
-      class={`frame${top ? ' top' : ''}${max && !live ? ' max' : ''}${live ? ' moving' : ''}`}
+      data-frame={id}
+      class={`frame${top ? ' top' : ''}${max && !live ? ' max' : ''}`}
       style={style}
       onPointerDownCapture={() => {
         if (top) return;

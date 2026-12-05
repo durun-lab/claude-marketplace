@@ -1,7 +1,18 @@
 // シェルの中で共有する値。木の写しはメインから届くたびに差し替わる。
 import { appOf, type Boot, EMPTY_APP, type LayoutAction, type LayoutDoc } from '@durun-os/system';
 
-export const shellState: { boot: Boot; doc: LayoutDoc } = { boot: undefined as unknown as Boot, doc: undefined as unknown as LayoutDoc };
+/** doc はメインから届いた木。view は画面に描いている木で、ドラッグの間だけ組み替えた後の木になる。 */
+export const shellState: { boot: Boot; doc: LayoutDoc; view: LayoutDoc } = { boot: undefined as unknown as Boot, doc: undefined as unknown as LayoutDoc, view: undefined as unknown as LayoutDoc };
+
+let previewListener: ((d: LayoutDoc | undefined) => void) | undefined;
+export const onPreview = (fn: (d: LayoutDoc | undefined) => void): void => {
+  previewListener = fn;
+};
+/** ドラッグの間、組み替えた後の木を描かせる。undefined で、メインから届いた木に戻す。 */
+export const setPreview = (d: LayoutDoc | undefined): void => {
+  shellState.view = d ?? shellState.doc;
+  previewListener?.(d);
+};
 
 export const dispatch = (a: LayoutAction): void => window.shell.dispatch(a);
 
