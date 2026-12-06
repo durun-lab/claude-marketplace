@@ -12,12 +12,12 @@ import type { BusMessage } from '../src/protocol.ts';
 
 /** 起動の数と、流した発言を数える偽の driver。emit で好きな事実を返させる。 */
 const fakeDriver = () => {
-  const launches: { opts: LaunchOptions; sent: OutgoingMessage[]; answers: { id: string; a: unknown }[]; emit: (e: DriverEvent) => void }[] = [];
+  const launches: { opts: LaunchOptions; sent: OutgoingMessage[]; answers: { id: string; a: unknown }[]; interrupts: number; emit: (e: DriverEvent) => void }[] = [];
   const driver: Driver = {
     launch: (opts, on) => {
-      const l = { opts, sent: [] as OutgoingMessage[], answers: [] as { id: string; a: unknown }[], emit: on };
+      const l = { opts, sent: [] as OutgoingMessage[], answers: [] as { id: string; a: unknown }[], interrupts: 0, emit: on };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: (id, a) => (l.answers.push({ id, a }), true), close: () => on({ kind: 'exit' }) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => void l.interrupts++, answer: (id, a) => (l.answers.push({ id, a }), true), close: () => on({ kind: 'exit' }) };
     },
   };
   return { driver, launches };
@@ -170,4 +170,22 @@ test('読む経路のファイルは、claude-link の driver を import しな�
   assert.ok(specs.includes('@durun-os/claude-link/transcript'));
   assert.deepEqual(specs.filter((s) => s.startsWith('@durun-os/claude-link/') && !/\/(transcript|platform)$/.test(s)), []);
   assert.ok(!specs.some((s) => s.includes('conversationsControl')));
+});
+
+test('割り込みは動いているときだけ通り、can.interrupt もそれに合わせる', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir, model: 'haiku', permissionMode: 'default' })).body as Conversation;
+  const get = async () => ((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0];
+  assert.notEqual((await get()).can.interrupt, true);
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/interrupt`)).status, 409);
+  await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k', text: 'x' });
+  assert.equal(s.launches[0].opts.model, 'haiku');
+  assert.equal(s.launches[0].opts.permissionMode, 'default');
+  assert.equal((await get()).can.interrupt, true);
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/interrupt`)).status, 200);
+  assert.equal(s.launches[0].interrupts, 1);
+  s.launches[0].emit({ kind: 'result', ok: true });
+  assert.notEqual((await get()).can.interrupt, true);
+  assert.equal((await s.call('POST', '/api/host/conversations/nope/interrupt')).status, 409);
+  s.service.close();
 });

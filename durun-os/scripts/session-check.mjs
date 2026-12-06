@@ -1,8 +1,9 @@
-// 本物の claude で縦の 1 本を通しで確かめる。人間が走らせる（認証は利用者のいつものログインを使う）。
-// サーバーを別のポートとデータで起こし、持つセッションを始めて発言を 1 つ送り、書き途中が流れるのを見て、
-// サーバーを起こし直しても履歴が出ることを確かめる。会話ログは CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に残る。
+// 本物の claude で、会話の縦の 1 本を項目ごとに確かめる。人間が走らせる（認証は利用者のいつものログインを使う）。
+// サーバーを別のポートとデータで起こし、claude を haiku で何度か起動する（本物のトークンを少し使う）。
+// 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（4 件ほど）残る。要らなければ後で消す。
+// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 3〜6 分（各項目に上限がある）。
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,9 +13,19 @@ const PORT = process.env.DURUN_OS_PORT ?? '7362';
 const BASE = `http://127.0.0.1:${PORT}`;
 const WORK = mkdtempSync(join(tmpdir(), 'durun-os-session-check-'));
 const DATA = join(WORK, 'data');
-const PROMPT = process.argv[2] ?? '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。';
-const TURN_TIMEOUT_MS = 180_000;
+const INDEX_DIR = join(DATA, 'transcript-index');
+const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
 const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
+
+const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000 };
+const PROMPTS = {
+  plain: '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。',
+  bash: 'Bash で `echo durun-os-check` を実行してください。',
+  held: '「了解」とだけ答えてください。ツールは使わないでください。',
+  long: '1 から 300 までの数を、1 行に 1 つずつ省略せずに書いてください。ツールは使わないでください。',
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const startServer = () =>
   new Promise((resolve, reject) => {
@@ -25,7 +36,7 @@ const startServer = () =>
 
 const api = (token) => async (method, path, body) => {
   const res = await fetch(`${BASE}${path}`, { method, headers: { 'x-durun-token': token, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  const value = await res.json();
+  const value = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${path}: ${value.error ?? res.status}`);
   return value;
 };
@@ -45,73 +56,210 @@ const listen = async (token, on, signal) => {
   }
 };
 
-const textOf = (item) => item.parts.map((p) => p.text ?? `[${p.name ?? p.label ?? p.type}]`).join('');
-
-const firstRun = async () => {
+/** 動いているサーバーと、バスから集めた記録。waitFor は記録が変わるたびに条件を確かめる。 */
+const connect = async () => {
   const server = await startServer();
   const token = readFileSync(join(DATA, 'native-token'), 'utf8').trim();
   const call = api(token);
-  const c = await call('POST', '/api/host/conversations', { cwd: WORK });
-  console.log(`会話 ${c.id}（claude の id ${c.claudeSessionId}）を ${WORK} で始めた`);
-  // 先に履歴の資源を開いておく。開いていない会話の差分は流れない。
-  await call('GET', `/api/host/resources/${encodeURIComponent(`conversation/${c.id}`)}`);
+  const states = new Map(); // 会話 id -> 状態の遷移
+  const latest = new Map(); // 会話 id -> 最新の Conversation
+  const deliveries = new Map(); // 会話 id -> clientId ごとの状態の遷移
+  const drafts = new Map(); // 会話 id -> 書き途中の数
+  const waiters = new Set();
   const abort = new AbortController();
-  let drafts = 0;
-  const done = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('ターンが終わりませんでした')), TURN_TIMEOUT_MS);
-    let worked = false;
-    void listen(token, (m) => {
-      if (m.kind !== 'delta') return;
-      if (m.resource === `conversation/${c.id}`) {
-        for (const i of [...(m.patch.append ?? []), ...(m.patch.update ?? [])]) {
-          if (i.draft) drafts++;
-          process.stdout.write(`  ${i.draft ? '書き途中' : '確定　　'} ${i.kind}: ${textOf(i).replace(/\n/g, ' / ').slice(0, 80)}\n`);
-        }
+  const wake = () => waiters.forEach((w) => w());
+  const onMessage = (m) => {
+    if (m.kind !== 'delta') return;
+    if (m.resource === 'conversations') {
+      for (const c of m.patch.upsert) {
+        latest.set(c.id, c);
+        const seq = states.get(c.id) ?? [];
+        if (seq.at(-1) !== c.state) states.set(c.id, [...seq, c.state]);
       }
-      const now = m.resource === 'conversations' && m.patch.upsert.find((x) => x.id === c.id);
-      if (!now) return;
-      console.log(`  状態: ${now.state}${now.reason ? `（${now.reason}）` : ''}`);
-      if (now.state === 'working') worked = true;
-      if (now.state === 'failed') {
+    }
+    if (m.resource.startsWith('deliveries/')) {
+      const id = m.resource.slice('deliveries/'.length);
+      const byClient = deliveries.get(id) ?? new Map();
+      for (const d of m.patch.upsert) byClient.set(d.clientId, [...(byClient.get(d.clientId) ?? []), d.state]);
+      deliveries.set(id, byClient);
+    }
+    if (m.resource.startsWith('conversation/')) {
+      const id = m.resource.slice('conversation/'.length);
+      const n = [...(m.patch.append ?? []), ...(m.patch.update ?? [])].filter((i) => i.draft).length;
+      drafts.set(id, (drafts.get(id) ?? 0) + n);
+    }
+    wake();
+  };
+  void listen(token, onMessage, abort.signal).catch(() => undefined);
+  const waitFor = (what, pred, ms) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => (waiters.delete(check), reject(new Error(`${what} が ${ms / 1000} 秒以内に起きませんでした`))), ms);
+      const check = () => {
+        if (!pred()) return;
         clearTimeout(timer);
-        reject(new Error(now.reason));
-      }
-      if (worked && now.state === 'idle') {
-        clearTimeout(timer);
+        waiters.delete(check);
         resolve();
+      };
+      waiters.add(check);
+      check();
+    });
+  return { server, call, states, latest, deliveries, drafts, waitFor, stop: () => (abort.abort(), server.kill()) };
+};
+
+/** 会話を始め、履歴と送信の資源を開いておく（開いていない会話の差分は流れない）。 */
+const startConversation = async (s, permissionMode) => {
+  const c = await s.call('POST', '/api/host/conversations', { cwd: WORK, model: MODEL, ...(permissionMode ? { permissionMode } : {}) });
+  await s.call('GET', `/api/host/resources/${encodeURIComponent(`conversation/${c.id}`)}`);
+  await s.call('GET', `/api/host/resources/${encodeURIComponent(`deliveries/${c.id}`)}`);
+  return c;
+};
+
+const send = (s, id, text) => {
+  const clientId = `check-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  return s.call('POST', `/api/host/conversations/${id}/send`, { clientId, text }).then((d) => ({ clientId, delivery: d }));
+};
+
+/** mark の後に working を経て idle になった。 */
+const turnDone = (s, id, mark) => () => {
+  const after = (s.states.get(id) ?? []).slice(mark);
+  const w = after.indexOf('working');
+  return w >= 0 && after.slice(w).includes('idle');
+};
+const mark = (s, id) => (s.states.get(id) ?? []).length;
+const failedReason = (s, id) => (s.latest.get(id)?.state === 'failed' ? s.latest.get(id).reason : undefined);
+
+const results = [];
+const check = async (name, limitMs, fn) => {
+  const started = Date.now();
+  let timer;
+  try {
+    const detail = await Promise.race([fn(), new Promise((_, rej) => (timer = setTimeout(() => rej(new Error(`上限 ${limitMs / 1000} 秒を超えました`)), limitMs)))]);
+    results.push({ name, ok: true, detail });
+  } catch (e) {
+    results.push({ name, ok: false, detail: e.message });
+  } finally {
+    clearTimeout(timer);
+  }
+  const r = results.at(-1);
+  console.log(`${r.ok ? '通った　' : '通らなかった'} ${name}（${((Date.now() - started) / 1000).toFixed(1)} 秒）${r.detail ? ` ${r.detail}` : ''}`);
+};
+
+const ORDER = ['queued', 'writing', 'accepted', 'recorded'];
+const inOrder = (seen) => {
+  let at = -1;
+  for (const state of ORDER) {
+    const i = seen.indexOf(state, at + 1);
+    if (i < 0) return false;
+    at = i;
+  }
+  return true;
+};
+
+const firstServer = async () => {
+  const s = await connect();
+  const ctx = { s };
+  try {
+    await check('基本: 会話を始めて発言を送ると、書き途中が流れてターンが終わる', LIMIT.turn, async () => {
+      ctx.c = await startConversation(s, 'default');
+      const m = mark(s, ctx.c.id);
+      ctx.plain = await send(s, ctx.c.id, PROMPTS.plain);
+      await s.waitFor('ターンの終わり', () => failedReason(s, ctx.c.id) !== undefined || turnDone(s, ctx.c.id, m)(), LIMIT.turn);
+      const reason = failedReason(s, ctx.c.id);
+      if (reason) throw new Error(`会話が failed（${reason}）`);
+      const n = s.drafts.get(ctx.c.id) ?? 0;
+      if (n === 0) throw new Error('書き途中が 1 回も流れませんでした');
+      return `書き途中 ${n} 回`;
+    });
+    await check('送信の状態: queued → writing → accepted → recorded', LIMIT.delivery, async () => {
+      const seen = () => s.deliveries.get(ctx.c?.id)?.get(ctx.plain?.clientId) ?? [];
+      await s.waitFor('recorded', () => seen().includes('recorded') || seen().includes('failed'), LIMIT.delivery).catch(() => undefined);
+      if (!inOrder(seen())) throw new Error(`届いた状態: ${seen().join(' → ') || '無し'}`);
+      return seen().join(' → ');
+    });
+    await check('フック: hooks が off でも silent でもない', LIMIT.hooks, async () => {
+      const until = Date.now() + LIMIT.hooks - 2_000;
+      for (;;) {
+        const now = (await s.call('GET', '/api/host/conversations')).find((x) => x.id === ctx.c?.id);
+        if (now && now.hooks.state !== 'off' && now.hooks.state !== 'silent') return `hooks ${now.hooks.state}`;
+        if (Date.now() > until) throw new Error(`hooks ${now?.hooks.state ?? '（会話が無い）'}`);
+        await sleep(1_000);
       }
-    }, abort.signal);
-  });
-  const d = await call('POST', `/api/host/conversations/${c.id}/send`, { clientId: `check-${Date.now()}`, text: PROMPT });
-  console.log(`送った: ${d.state}（uuid ${d.item}）`);
-  try {
-    await done;
+    });
+    await check('確認待ちと答え: waiting → 許可 → ツールが動く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
+    await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
+    ctx.items = (await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`)).items;
   } finally {
-    abort.abort();
-    server.kill();
+    s.stop();
   }
-  return { c, drafts };
+  return ctx;
 };
 
-const secondRun = async (id) => {
-  const server = await startServer();
+const permissionFlow = async (s) => {
+  const c = await startConversation(s, 'default');
+  const m = mark(s, c.id);
+  await send(s, c.id, PROMPTS.bash);
+  await s
+    .waitFor('確認待ち', () => (s.latest.get(c.id)?.pending?.length ?? 0) > 0 || failedReason(s, c.id) !== undefined, LIMIT.permission)
+    .catch((e) => {
+      throw new Error(`${e.message}（設定が許可済みで確認が出ない可能性）`);
+    });
+  if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  const pending = s.latest.get(c.id).pending[0];
+  if (s.latest.get(c.id).state !== 'waiting') throw new Error(`状態が waiting ではなく ${s.latest.get(c.id).state}`);
+  const held = await send(s, c.id, PROMPTS.held);
+  await s.waitFor('held', () => (s.deliveries.get(c.id)?.get(held.clientId) ?? []).includes('held'), 15_000);
+  await s.call('POST', `/api/host/conversations/${c.id}/answer`, { pendingId: pending.id, answer: { kind: 'permission', allow: true } });
+  await s.waitFor('held の送信が流れる', () => ['writing', 'accepted', 'recorded'].some((x) => (s.deliveries.get(c.id)?.get(held.clientId) ?? []).includes(x)), 30_000);
+  await s.waitFor('ターンの終わり', turnDone(s, c.id, m), LIMIT.permission);
+  const items = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).items;
+  if (!items.some((i) => i.kind === 'tool')) throw new Error('履歴にツールの項目がありません');
+  return `pending ${pending.kind}、held の送信は ${(s.deliveries.get(c.id).get(held.clientId)).join(' → ')}`;
+};
+
+const interruptFlow = async (s) => {
+  const c = await startConversation(s, 'default');
+  await send(s, c.id, PROMPTS.long);
+  await s.waitFor('書き途中の最初', () => (s.drafts.get(c.id) ?? 0) > 0 || failedReason(s, c.id) !== undefined, LIMIT.interrupt);
+  if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  if (s.latest.get(c.id)?.can.interrupt !== true) throw new Error(`can.interrupt が真ではありません: ${JSON.stringify(s.latest.get(c.id)?.can.interrupt)}`);
+  const m = mark(s, c.id);
+  await s.call('POST', `/api/host/conversations/${c.id}/interrupt`);
+  await s.waitFor('idle', () => (s.states.get(c.id) ?? []).slice(m).includes('idle'), 30_000);
+  return `止まるまでに書き途中 ${s.drafts.get(c.id)} 回`;
+};
+
+const secondServer = async (ctx) => {
+  const files = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);
+  const before = files();
+  const s = await connect();
   try {
-    const call = api(readFileSync(join(DATA, 'native-token'), 'utf8').trim());
-    const page = await call('GET', `/api/host/conversations/${id}/history`);
-    return page.items;
+    await check('履歴: サーバーを起こし直しても履歴が出る', LIMIT.restart, async () => {
+      const page = await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`);
+      const kinds = page.items.map((i) => i.kind);
+      if (!kinds.includes('user') || !kinds.includes('assistant')) throw new Error(`履歴 ${kinds.join(', ') || '空'}`);
+      return `${kinds.length} 件`;
+    });
+    await check('索引: 索引のファイルがあり、2 回目の起動でも使われる', LIMIT.restart, async () => {
+      const after = files();
+      if (before.length === 0) throw new Error(`1 回目の後に ${INDEX_DIR} が空でした`);
+      if (!before.every((f) => after.includes(f))) throw new Error('2 回目の起動で索引のファイルが作り直されました');
+      return `${before.length} ファイル`;
+    });
   } finally {
-    server.kill();
+    s.stop();
   }
 };
 
+console.log(`作業場 ${WORK}（モデル ${MODEL}、ポート ${PORT}）`);
 try {
-  const { c, drafts } = await firstRun();
-  const items = await secondRun(c.id);
-  console.log(`起こし直した後の履歴: ${items.map((i) => i.kind).join(', ')}`);
-  const ok = drafts > 0 && items.some((i) => i.kind === 'user') && items.some((i) => i.kind === 'assistant');
-  console.log(ok ? `通った（書き途中 ${drafts} 回）` : `通らなかった（書き途中 ${drafts} 回、履歴 ${items.length} 件）`);
-  process.exitCode = ok ? 0 : 1;
+  const ctx = await firstServer();
+  await secondServer(ctx);
 } catch (e) {
-  console.log(`通らなかった: ${e.message}`);
-  process.exitCode = 1;
+  results.push({ name: '準備', ok: false, detail: e.message });
+  console.log(`通らなかった 準備: ${e.message}`);
 }
+const failed = results.filter((r) => !r.ok);
+console.log(`\nまとめ: ${results.length - failed.length} / ${results.length} 項目が通った`);
+for (const r of failed) console.log(`  通らなかった: ${r.name} ${r.detail}`);
+process.exitCode = failed.length ? 1 : 0;
+process.exit();

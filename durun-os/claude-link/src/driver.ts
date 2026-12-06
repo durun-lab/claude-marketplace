@@ -2,7 +2,7 @@
 // 約束は Driver と DriverEvent だけにする。プロセスの持ち主をサーバーの中から別プロセスの番人へ替えても、利用者は変わらない。
 import { type CanUseTool, type Options, type PermissionResult, query as sdkQuery, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
-import { currentPlatform, type PlatformEnv, resolveClaudeExecutable } from './platform.ts';
+import { currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv, withAccountEnv } from './platform.ts';
 import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
 import { createStreamAssembler, type StreamEvent } from './stream.ts';
 
@@ -147,7 +147,7 @@ export const createDriver = (deps: { query?: QueryFn; platform?: PlatformEnv; ex
     }
     const input = createInput();
     const asks = createAsks(on);
-    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, platform.env, asks.canUseTool, callbackHooks(on)) });
+    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, withAccountEnv(stripParentSessionEnv(platform.env)), asks.canUseTool, callbackHooks(on)) });
     void pump(q, (e) => {
       // 待ちを先に片付けてから exit を流す。受け手が exit の後に askEnd を見ないため。
       if (e.kind === 'exit') asks.abortAll(e.error ?? 'プロセスが止まりました');

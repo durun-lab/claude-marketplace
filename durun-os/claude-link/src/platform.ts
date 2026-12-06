@@ -95,7 +95,7 @@ export const runCommand: RunCommand = (file, args) =>
 
 export type ProcessIdentity = { pid: number; startedAtMs: number };
 
-// PID の再利用と区別するための許容。OS ごとに開始時刻の丸めが違う（ps は秒単位）。
+// PID の再利用と区別するための許容。OS ごとに開始時刻の丸めが違う（ps の経過秒は秒単位）。
 const START_TOLERANCE_MS = 2_000;
 
 const parseTime = (out: string): number | undefined => {
@@ -103,22 +103,28 @@ const parseTime = (out: string): number | undefined => {
   return Number.isNaN(ms) ? undefined : ms;
 };
 
-/** プロセスの開始時刻（epoch ms）。生きていなければ undefined。 */
-export const processStartTime = async (p: PlatformEnv, pid: number, run: RunCommand = runCommand): Promise<number | undefined> => {
+const parseElapsed = (out: string, nowMs: number): number | undefined => {
+  const sec = Number(out.trim());
+  return out.trim() !== '' && Number.isFinite(sec) ? nowMs - sec * 1000 : undefined;
+};
+
+/** プロセスの開始時刻（epoch ms）。生きていなければ undefined。now はテストが差し替える。 */
+export const processStartTime = async (p: PlatformEnv, pid: number, run: RunCommand = runCommand, now: () => number = Date.now): Promise<number | undefined> => {
   try {
     if (p.os === 'win32') {
       const script = `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`;
       return parseTime(await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]));
     }
-    return parseTime(await run('ps', ['-o', 'lstart=', '-p', String(pid)]));
+    // lstart はロケールで書式が変わるので、起動からの経過秒（etimes）から引く。
+    return parseElapsed(await run('ps', ['-o', 'etimes=', '-p', String(pid)]), now());
   } catch {
     return undefined;
   }
 };
 
 /** 記録した PID と開始時刻が、今動いているプロセスと同じか。PID が別のプロセスに再利用されていれば false。 */
-export const isSameProcess = async (p: PlatformEnv, identity: ProcessIdentity, run: RunCommand = runCommand): Promise<boolean> => {
-  const started = await processStartTime(p, identity.pid, run);
+export const isSameProcess = async (p: PlatformEnv, identity: ProcessIdentity, run: RunCommand = runCommand, now: () => number = Date.now): Promise<boolean> => {
+  const started = await processStartTime(p, identity.pid, run, now);
   return started !== undefined && Math.abs(started - identity.startedAtMs) <= START_TOLERANCE_MS;
 };
 

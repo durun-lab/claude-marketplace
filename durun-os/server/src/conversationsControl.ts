@@ -1,7 +1,7 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import type { Driver, DriverEvent, OwnedProcess } from '@durun-os/claude-link/driver';
+import type { Driver, DriverEvent, LaunchOptions, OwnedProcess } from '@durun-os/claude-link/driver';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, Delivery, PendingAnswer, Sender, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
@@ -39,6 +39,8 @@ const defaultTitle = async (claudeSessionId: string): Promise<string | undefined
 export class NotFound extends Error {}
 /** 答える相手の待ちが無い（もう答えた、またはプロセスが止まった）。 */
 export class NoPending extends Error {}
+/** 動いていない会話には割り込めない。 */
+export class NotRunning extends Error {}
 
 export const createConversationsControl = (deps: Deps) => {
   const now = deps.now ?? Date.now;
@@ -48,6 +50,8 @@ export const createConversationsControl = (deps: Deps) => {
   const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now });
   let closing = false;
   /** 止まった会話の理由。プロセスが無いので running には残らない。 */
+  /** 起動の口で渡された model と permissionMode。再起動（resume）でも同じ値で起こす。 */
+  const launchExtras = new Map<string, Pick<StartOptions, 'model' | 'permissionMode'>>();
   const lastExit = new Map<string, string | undefined>();
   let list: ConversationList | undefined;
 
@@ -112,6 +116,11 @@ export const createConversationsControl = (deps: Deps) => {
     list?.publish(id);
   };
 
+  const launchExtrasOf = (id: string): Pick<LaunchOptions, 'model' | 'permissionMode'> => {
+    const x = launchExtras.get(id);
+    return { ...(x?.model ? { model: x.model } : {}), ...(x?.permissionMode ? { permissionMode: x.permissionMode as LaunchOptions['permissionMode'] } : {}) };
+  };
+
   /** 止まっていれば起動する。会話ログがあれば resume、無ければ表の id で新しく始める。 */
   const ensureRunning = (id: string): OwnedProcess => {
     const r = running.get(id);
@@ -119,7 +128,7 @@ export const createConversationsControl = (deps: Deps) => {
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
     const resume = transcriptOf(deps.store, deps.platform, row) !== undefined;
-    const proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd }, (e) => onEvent(id, e));
+    const proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, ...launchExtrasOf(id) }, (e) => onEvent(id, e));
     deps.hooks?.begin(id);
     running.set(id, { state: 'starting', proc });
     lastExit.delete(id);
@@ -173,6 +182,7 @@ export const createConversationsControl = (deps: Deps) => {
     // 起動の前に id を決めて表に書く。後から id を追わないため。
     deps.store.insert(row);
     deps.store.addSegment({ conversation: id, claudeSessionId: row.claudeSessionId, startedBy: 'start', startedAt: at });
+    if (opts.model || opts.permissionMode) launchExtras.set(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
     if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt });
     return toConversation(deps.store.get(id) ?? row, liveOf(id));
@@ -197,10 +207,18 @@ export const createConversationsControl = (deps: Deps) => {
     if (!r?.pending?.some((p) => p.id === pendingId) || !r.proc.answer(pendingId, a)) throw new NoPending(pendingId);
   };
 
+  /** ターンを止める。動いている（working か waiting）ときだけ。 */
+  const interrupt = async (id: string): Promise<void> => {
+    const r = running.get(id);
+    if (!r || (r.state !== 'working' && r.state !== 'waiting')) throw new NotRunning(id);
+    await r.proc.interrupt();
+  };
+
   return {
     start,
     send,
     answer,
+    interrupt,
     isAwaitingAnswer,
     reconcile,
     /** 答え待ちが済んだときなど、止めていた送信を流し直す。 */

@@ -8,7 +8,7 @@ import type { PageOptions, PendingAnswer, SendMessage, StartOptions } from '@dur
 import type { Bus } from './bus.ts';
 import { createHooks, type Hooks } from './hooks.ts';
 import { createConversationStore } from './conversationStore.ts';
-import { createConversationsControl, NoPending, NotFound } from './conversationsControl.ts';
+import { createConversationsControl, NoPending, NotFound, NotRunning } from './conversationsControl.ts';
 import { createConversationList, createHistory, historyIdOf } from './conversationsRead.ts';
 import { deliveriesIdOf } from './deliveryQueue.ts';
 import { CONVERSATION_PATHS } from './protocol.ts';
@@ -26,7 +26,7 @@ const isDir = (path: string): boolean => {
 const parseStart = (body: unknown): StartOptions | undefined => {
   const b = body as Partial<StartOptions>;
   if (typeof b?.cwd !== 'string' || !isDir(b.cwd)) return undefined;
-  return { cwd: b.cwd, ...(typeof b.prompt === 'string' ? { prompt: b.prompt } : {}) };
+  return { cwd: b.cwd, ...(typeof b.prompt === 'string' ? { prompt: b.prompt } : {}), ...(typeof b.model === 'string' && b.model ? { model: b.model } : {}), ...(typeof b.permissionMode === 'string' && b.permissionMode ? { permissionMode: b.permissionMode } : {}) };
 };
 
 const parseSend = (body: unknown): SendMessage | undefined => {
@@ -80,11 +80,16 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
         control.answer(id, b.pendingId, b.answer);
         return { status: 200 };
       }
+      if (method === 'POST' && op === 'interrupt') {
+        await control.interrupt(id);
+        return { status: 200 };
+      }
       if (method !== 'POST' || op !== 'send') return undefined;
       const msg = parseSend(await body());
       return msg ? { status: 200, body: control.send(id, msg) } : { status: 400, body: { error: 'clientId と text が要ります' } };
     } catch (e) {
       if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
+      if (e instanceof NotRunning) return { status: 409, body: { error: '動いていません' } };
       if (e instanceof NoPending) return { status: 409, body: { error: '答えを待っているものがありません' } };
       throw e;
     }

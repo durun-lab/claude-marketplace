@@ -140,6 +140,7 @@ export type ConversationsLink = {
   start: (opts: StartOptions) => Promise<Conversation>;
   send: (id: string, msg: SendMessage) => Promise<Delivery>;
   page: (id: string, opts: PageOptions) => Promise<HistoryPage>;
+  interrupt: (id: string) => Promise<void>;
 };
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */

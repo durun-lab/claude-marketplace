@@ -79,11 +79,13 @@ test('開始時刻が同じなら同じプロセス、PID の再利用なら別'
   assert.equal(await isSameProcess(win, { pid: 42, startedAtMs: t }, winRun), true);
   assert.equal(await isSameProcess(win, { pid: 42, startedAtMs: t + 60_000 }, winRun), false);
   const macRun = async (file: string, args: string[]) => {
-    assert.deepEqual([file, ...args], ['ps', '-o', 'lstart=', '-p', '42']);
-    return 'Sun Dec  6 10:00:00 2026\n';
+    assert.deepEqual([file, ...args], ['ps', '-o', 'etimes=', '-p', '42']);
+    return '   3600\n';
   };
-  const macStart = Date.parse('Sun Dec  6 10:00:00 2026');
-  assert.equal(await isSameProcess(mac, { pid: 42, startedAtMs: macStart }, macRun), true);
+  const nowMs = Date.parse('2026-12-06T10:00:00Z');
+  const macStart = nowMs - 3_600_000;
+  assert.equal(await isSameProcess(mac, { pid: 42, startedAtMs: macStart }, macRun, () => nowMs), true);
+  assert.equal(await isSameProcess(mac, { pid: 42, startedAtMs: macStart - 60_000 }, macRun, () => nowMs), false);
   const dead = async (): Promise<string> => {
     throw new Error('no such process');
   };

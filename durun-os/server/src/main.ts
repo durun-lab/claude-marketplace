@@ -1,7 +1,9 @@
 // durun-os のサーバー。資源の持ち主として、MCP の入口とホストとの道を持つ。
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { createDriver } from '@durun-os/claude-link/driver';
 import { currentPlatform } from '@durun-os/claude-link/platform';
+import { configureTranscriptIndex } from '@durun-os/claude-link/transcript';
 import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
@@ -28,6 +30,8 @@ class HttpError extends Error {
 const hasToken = issueToken(DATA_DIR);
 const bus = createBus();
 watchSessions(bus, () => liveSessions(CLAUDE_DIR));
+// 索引をデータ置き場に置き、サーバーを起こし直しても会話ログを頭から読み直さない。
+configureTranscriptIndex({ dir: join(DATA_DIR, 'transcript-index') });
 const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform() });
 // 持つセッションの子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => conversations.close());

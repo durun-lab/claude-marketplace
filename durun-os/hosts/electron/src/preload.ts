@@ -16,6 +16,7 @@ const api: ShellApi = {
     start: (opts) => ipcRenderer.invoke('conversations:start', opts),
     send: (id, msg) => ipcRenderer.invoke('conversations:send', id, msg),
     page: (id, opts) => ipcRenderer.invoke('conversations:page', id, opts),
+    interrupt: (id) => ipcRenderer.invoke('conversations:interrupt', id),
   },
   bus: {
     declare: (apps) => ipcRenderer.send('bus:declare', apps),

@@ -180,3 +180,11 @@ test('フック: コールバックを渡し、呼ばれたら事実として流
   assert.equal(fact?.kind === 'hook' && fact.name, 'PreToolUse');
   assert.equal(fact?.kind === 'hook' && fact.payload.agentId, 'sub');
 });
+
+test('子の環境: 親のセッションの値とアカウントの値を外して渡す', async () => {
+  const { query, seen } = fakeQuery();
+  const env = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/a', HOME: '/h' };
+  createDriver({ query, platform: { ...platform, env }, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, () => undefined);
+  await settle();
+  assert.deepEqual(Object.keys(seen.options?.env ?? {}).sort(), ['DURUN_OS_CONVERSATION', 'HOME', 'PATH']);
+});

@@ -26,7 +26,7 @@ const canOf = (live: Live | undefined): Can => ({
   send: true,
   command: notYet('D'),
   answer: live?.pending?.length ? true : { no: '答えを待っているものがありません' },
-  interrupt: notYet('C'),
+  interrupt: live?.state === 'working' || live?.state === 'waiting' ? true : { no: '動いていません' },
   compact: notYet('D'),
   clear: notYet('D'),
   fork: notYet('D'),

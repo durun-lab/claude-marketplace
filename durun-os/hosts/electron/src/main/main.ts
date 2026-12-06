@@ -191,6 +191,7 @@ const registerIpc = (): void => {
   ipcMain.handle('conversations:list', () => link.conversations('GET', CONVERSATION_PATHS.root));
   ipcMain.handle('conversations:start', (_e, opts: StartOptions) => link.conversations('POST', CONVERSATION_PATHS.root, opts));
   ipcMain.handle('conversations:send', (_e, id: string, msg: SendMessage) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/send`, msg));
+  ipcMain.handle('conversations:interrupt', async (_e, id: string) => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/interrupt`, {})));
   ipcMain.handle('conversations:page', (_e, id: string, opts: PageOptions) => {
     const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);
