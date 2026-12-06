@@ -4,7 +4,7 @@ import './style.css';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, defineApp, type PaneView, type SessionLite, TextInput } from '@durun-os/sdk';
 
-const manifest = defineApp({ id: 'browser', title: 'ブラウザ', icon: '🌐', capabilities: ['browserPane', 'sessions'], stateVersion: 1, defaultSize: [720, 520] });
+const manifest = defineApp({ id: 'browser', title: 'ブラウザ', icon: '🌐', capabilities: ['browserPane', 'liveSessions'], stateVersion: 1, defaultSize: [720, 520] });
 type Ctx = AppContext<typeof manifest, undefined>;
 
 const DURATIONS = [5, 30];
@@ -18,7 +18,7 @@ const remaining = (until: number, now: number): string => {
 
 const LendMenu = ({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) => {
   const [list, setList] = useState<SessionLite[] | undefined>();
-  useEffect(() => void ctx.host.sessions.list().then(setList), [ctx]);
+  useEffect(() => void ctx.host.liveSessions.list().then(setList), [ctx]);
   const lend = (s: SessionLite, m: number): void => {
     ctx.host.browserPane.lend(s, m);
     onClose();

@@ -22,7 +22,9 @@
 - `sdk` は型と `defineApp` と部品の入口だけを持つ。
 - `system` はレイアウトの木（素の TS）と、アプリの登録・mount・ペインの生かし方を持つ。ホストとの約束は `system/src/types.ts`。
 - `shell` は `system` の状態を描くだけ。どのアプリを載せるかは `hosts/*/src/renderer/entry.ts` が決める。
-- `server` はほかのパッケージに依存しない。ホストとの約束は `server/src/protocol.ts` で、ホストは型だけを読む。
+- `server` は `claude-link` に依存し、`sdk` は型だけを読む（`import type`）。ホストとの約束は `server/src/protocol.ts` で、ホストは型だけを読む。
+- `claude-link` は Claude Code に触る実装（Agent SDK、会話ログの形式、OS の差）を閉じ込める。口は `driver`（起動と入出力）、`transcript`（会話ログの読み。起動しない）、`platform`（OS の差。ほかで `process.platform` を見ない）。外のモジュールは `@anthropic-ai/claude-agent-sdk` と `node:*`、`sdk` は型だけ。
+- 会話（セッション）の契約の型は `sdk/src/sessions.ts`。設計は `docs/session-sdk.md`。
 - `durun-dashboard/` のコードは持ち込まない。必要なものは先行事例として読み、ここで書き直す。
 
 ## コマンド
@@ -32,6 +34,7 @@ pnpm install
 pnpm start      # サーバー（7340）とホストを起動する
 pnpm sandbox    # データと CLAUDE_CONFIG_DIR を一時ディレクトリに分けて起動する（7341）
 pnpm agent      # sandbox の間に、セッションの代わりに MCP から durun-os browser の命令を呼ぶ
+pnpm session-check  # 本物の claude で会話の縦の 1 本を確かめる（人間が走らせる）
 pnpm check      # 型検査と依存の向きの検査
 pnpm test
 ```

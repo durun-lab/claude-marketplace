@@ -1,0 +1,282 @@
+// 本物の claude で、会話の縦の 1 本を項目ごとに確かめる。人間が走らせる（認証は利用者のいつものログインを使う）。
+// サーバーを別のポートとデータで起こし、claude を haiku で何度か起動する（本物のトークンを少し使う）。
+// 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（4 件ほど）残る。要らなければ後で消す。
+// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 3〜6 分（各項目に上限がある）。
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = process.env.DURUN_OS_PORT ?? '7362';
+const BASE = `http://127.0.0.1:${PORT}`;
+const WORK = mkdtempSync(join(tmpdir(), 'durun-os-session-check-'));
+const DATA = join(WORK, 'data');
+const INDEX_DIR = join(DATA, 'transcript-index');
+const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
+const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
+
+const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000 };
+const PROMPTS = {
+  plain: '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。',
+  // AskUserQuestion は利用者の許可の設定に関わらず、必ず答えを待つ。Bash などは設定で許可済みだと確認が出ない。
+  ask: 'AskUserQuestion ツールで「好きな色はどれですか」と、赤・青の 2 択で 1 回だけ質問してください。答えを受け取ったら、その色の名前だけを答えてください。',
+  held: '「了解」とだけ答えてください。ツールは使わないでください。',
+  long: '1 から 300 までの数を、1 行に 1 つずつ省略せずに書いてください。ツールは使わないでください。',
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const startServer = () =>
+  new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [join(ROOT, 'server/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+    p.stdout.on('data', (b) => String(b).includes('durun-os server:') && resolve(p));
+    p.on('exit', (code) => reject(new Error(`サーバーが終わりました（${code}）`)));
+  });
+
+const api = (token) => async (method, path, body) => {
+  const res = await fetch(`${BASE}${path}`, { method, headers: { 'x-durun-token': token, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const value = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${path}: ${value.error ?? res.status}`);
+  return value;
+};
+
+/** バスの SSE を読み、届いた BusMessage を on に渡す。 */
+const listen = async (token, on, signal) => {
+  const res = await fetch(`${BASE}/api/host/bus`, { headers: { 'x-durun-token': token }, signal });
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read().catch(() => ({ done: true }));
+    if (done) return;
+    buf += value;
+    const chunks = buf.split('\n\n');
+    buf = chunks.pop() ?? '';
+    for (const c of chunks) if (c.startsWith('data: ')) on(JSON.parse(c.slice(6)));
+  }
+};
+
+/** 動いているサーバーと、バスから集めた記録。waitFor は記録が変わるたびに条件を確かめる。 */
+const connect = async () => {
+  const server = await startServer();
+  const token = readFileSync(join(DATA, 'native-token'), 'utf8').trim();
+  const call = api(token);
+  const states = new Map(); // 会話 id -> 状態の遷移
+  const latest = new Map(); // 会話 id -> 最新の Conversation
+  const deliveries = new Map(); // 会話 id -> clientId ごとの状態の遷移
+  const drafts = new Map(); // 会話 id -> 書き途中の数
+  const waiters = new Set();
+  const abort = new AbortController();
+  const wake = () => waiters.forEach((w) => w());
+  const onMessage = (m) => {
+    if (m.kind !== 'delta') return;
+    if (m.resource === 'conversations') {
+      for (const c of m.patch.upsert) {
+        latest.set(c.id, c);
+        const seq = states.get(c.id) ?? [];
+        if (seq.at(-1) !== c.state) states.set(c.id, [...seq, c.state]);
+      }
+    }
+    if (m.resource.startsWith('deliveries/')) {
+      const id = m.resource.slice('deliveries/'.length);
+      const byClient = deliveries.get(id) ?? new Map();
+      for (const d of m.patch.upsert) byClient.set(d.clientId, [...(byClient.get(d.clientId) ?? []), d.state]);
+      deliveries.set(id, byClient);
+    }
+    if (m.resource.startsWith('conversation/')) {
+      const id = m.resource.slice('conversation/'.length);
+      const n = [...(m.patch.append ?? []), ...(m.patch.update ?? [])].filter((i) => i.draft).length;
+      drafts.set(id, (drafts.get(id) ?? 0) + n);
+    }
+    wake();
+  };
+  void listen(token, onMessage, abort.signal).catch(() => undefined);
+  const waitFor = (what, pred, ms) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => (waiters.delete(check), reject(new Error(`${what} が ${ms / 1000} 秒以内に起きませんでした`))), ms);
+      const check = () => {
+        if (!pred()) return;
+        clearTimeout(timer);
+        waiters.delete(check);
+        resolve();
+      };
+      waiters.add(check);
+      check();
+    });
+  return { server, call, states, latest, deliveries, drafts, waitFor, stop: () => (abort.abort(), server.kill()) };
+};
+
+/** 会話を始め、履歴と送信の資源を開いておく（開いていない会話の差分は流れない）。 */
+const startConversation = async (s, permissionMode) => {
+  const c = await s.call('POST', '/api/host/conversations', { cwd: WORK, model: MODEL, ...(permissionMode ? { permissionMode } : {}) });
+  await s.call('GET', `/api/host/resources/${encodeURIComponent(`conversation/${c.id}`)}`);
+  await s.call('GET', `/api/host/resources/${encodeURIComponent(`deliveries/${c.id}`)}`);
+  return c;
+};
+
+const send = (s, id, text) => {
+  const clientId = `check-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  return s.call('POST', `/api/host/conversations/${id}/send`, { clientId, text }).then((d) => ({ clientId, delivery: d }));
+};
+
+/** mark の後に working を経て idle になった。 */
+const turnDone = (s, id, mark) => () => {
+  const after = (s.states.get(id) ?? []).slice(mark);
+  const w = after.indexOf('working');
+  return w >= 0 && after.slice(w).includes('idle');
+};
+const mark = (s, id) => (s.states.get(id) ?? []).length;
+const failedReason = (s, id) => (s.latest.get(id)?.state === 'failed' ? s.latest.get(id).reason : undefined);
+
+const results = [];
+const check = async (name, limitMs, fn) => {
+  const started = Date.now();
+  let timer;
+  try {
+    const detail = await Promise.race([fn(), new Promise((_, rej) => (timer = setTimeout(() => rej(new Error(`上限 ${limitMs / 1000} 秒を超えました`)), limitMs)))]);
+    results.push({ name, ok: true, detail });
+  } catch (e) {
+    results.push({ name, ok: false, detail: e.message });
+  } finally {
+    clearTimeout(timer);
+  }
+  const r = results.at(-1);
+  console.log(`${r.ok ? '通った　' : '通らなかった'} ${name}（${((Date.now() - started) / 1000).toFixed(1)} 秒）${r.detail ? ` ${r.detail}` : ''}`);
+};
+
+const ORDER = ['queued', 'writing', 'accepted', 'recorded'];
+const inOrder = (seen) => {
+  let at = -1;
+  for (const state of ORDER) {
+    const i = seen.indexOf(state, at + 1);
+    if (i < 0) return false;
+    at = i;
+  }
+  return true;
+};
+
+const firstServer = async () => {
+  const s = await connect();
+  const ctx = { s };
+  try {
+    await check('基本: 会話を始めて発言を送ると、書き途中が流れてターンが終わる', LIMIT.turn, async () => {
+      ctx.c = await startConversation(s, 'default');
+      const m = mark(s, ctx.c.id);
+      ctx.plain = await send(s, ctx.c.id, PROMPTS.plain);
+      await s.waitFor('ターンの終わり', () => failedReason(s, ctx.c.id) !== undefined || turnDone(s, ctx.c.id, m)(), LIMIT.turn);
+      const reason = failedReason(s, ctx.c.id);
+      if (reason) throw new Error(`会話が failed（${reason}）`);
+      const n = s.drafts.get(ctx.c.id) ?? 0;
+      if (n === 0) throw new Error('書き途中が 1 回も流れませんでした');
+      return `書き途中 ${n} 回`;
+    });
+    await check('送信の状態: queued → writing → accepted → recorded', LIMIT.delivery, async () => {
+      const seen = () => s.deliveries.get(ctx.c?.id)?.get(ctx.plain?.clientId) ?? [];
+      await s.waitFor('recorded', () => seen().includes('recorded') || seen().includes('failed'), LIMIT.delivery).catch(() => undefined);
+      if (!inOrder(seen())) throw new Error(`届いた状態: ${seen().join(' → ') || '無し'}`);
+      return seen().join(' → ');
+    });
+    await check('フック: hooks が off でも silent でもない', LIMIT.hooks, async () => {
+      const until = Date.now() + LIMIT.hooks - 2_000;
+      for (;;) {
+        const now = (await s.call('GET', '/api/host/conversations')).find((x) => x.id === ctx.c?.id);
+        if (now && now.hooks.state !== 'off' && now.hooks.state !== 'silent') return `hooks ${now.hooks.state}`;
+        if (Date.now() > until) throw new Error(`hooks ${now?.hooks.state ?? '（会話が無い）'}`);
+        await sleep(1_000);
+      }
+    });
+    await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
+    await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
+    ctx.items = (await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`)).items;
+  } finally {
+    s.stop();
+  }
+  return ctx;
+};
+
+const permissionFlow = async (s) => {
+  const c = await startConversation(s, 'default');
+  const m = mark(s, c.id);
+  await send(s, c.id, PROMPTS.ask);
+  const asked = () => (s.latest.get(c.id)?.pending?.length ?? 0) > 0;
+  // 確認が出ないままターンが終わったら、上限まで待たずに理由を返す。
+  await s.waitFor('確認待ち', () => asked() || failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.permission);
+  if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  if (!asked()) throw new Error('確認が出ないままターンが終わりました');
+  const pending = s.latest.get(c.id).pending[0];
+  if (pending.kind !== 'question') throw new Error(`確認の種類が question ではなく ${pending.kind}`);
+  const q = pending.questions[0];
+  const answers = q ? { [q.question]: q.options?.[0]?.label ?? '赤' } : {};
+  if (s.latest.get(c.id).state !== 'waiting') throw new Error(`状態が waiting ではなく ${s.latest.get(c.id).state}`);
+  const held = await send(s, c.id, PROMPTS.held);
+  await s.waitFor('held', () => (s.deliveries.get(c.id)?.get(held.clientId) ?? []).includes('held'), 15_000);
+  const after = mark(s, c.id);
+  await s.call('POST', `/api/host/conversations/${c.id}/answer`, { pendingId: pending.id, answer: { kind: 'question', answers } });
+  await s.waitFor('held の送信が流れる', () => ['writing', 'accepted', 'recorded'].some((x) => (s.deliveries.get(c.id)?.get(held.clientId) ?? []).includes(x)), 30_000);
+  await s.waitFor('ターンの終わり', turnDone(s, c.id, after), LIMIT.permission);
+  const items = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).items;
+  if (!items.some((i) => i.kind === 'tool')) throw new Error('履歴にツールの項目がありません');
+  return `質問「${q?.question ?? '?'}」に「${Object.values(answers)[0] ?? '?'}」と答えた。held の送信は ${(s.deliveries.get(c.id).get(held.clientId)).join(' → ')}`;
+};
+
+const interruptFlow = async (s) => {
+  const c = await startConversation(s, 'default');
+  await send(s, c.id, PROMPTS.long);
+  await s.waitFor('書き途中の最初', () => (s.drafts.get(c.id) ?? 0) > 0 || failedReason(s, c.id) !== undefined, LIMIT.interrupt);
+  if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  if (s.latest.get(c.id)?.can.interrupt !== true) throw new Error(`can.interrupt が真ではありません: ${JSON.stringify(s.latest.get(c.id)?.can.interrupt)}`);
+  const m = mark(s, c.id);
+  await s.call('POST', `/api/host/conversations/${c.id}/interrupt`);
+  await s.waitFor('idle', () => (s.states.get(c.id) ?? []).slice(m).includes('idle'), 30_000);
+  return `止まるまでに書き途中 ${s.drafts.get(c.id)} 回`;
+};
+
+const indexFiles = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);
+
+const secondServer = async (ctx) => {
+  const s = await connect();
+  try {
+    await check('履歴: サーバーを起こし直しても履歴が出る', LIMIT.restart, async () => {
+      const page = await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`);
+      const kinds = page.items.map((i) => i.kind);
+      if (!kinds.includes('user') || !kinds.includes('assistant')) throw new Error(`履歴 ${kinds.join(', ') || '空'}`);
+      return `${kinds.length} 件`;
+    });
+    // 索引は会話ログを初めて読んだときに作る。起こし直して履歴を読んだので、ここでできているはず。
+    ctx.index = indexFiles();
+  } finally {
+    s.stop();
+  }
+};
+
+const thirdServer = async (ctx) => {
+  const s = await connect();
+  try {
+    await check('索引: 起こし直して履歴を読むと索引ができ、次の起動でも同じ索引を使う', LIMIT.restart, async () => {
+      if (!ctx.index?.length) throw new Error(`起こし直して履歴を読んだ後も ${INDEX_DIR} が空でした`);
+      const page = await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`);
+      if (!page.items.length) throw new Error('3 回目の起動で履歴が空でした');
+      const now = indexFiles();
+      if (!ctx.index.every((f) => now.includes(f))) throw new Error('3 回目の起動で索引のファイルが作り直されました');
+      return `${ctx.index.length} ファイル、履歴 ${page.items.length} 件`;
+    });
+  } finally {
+    s.stop();
+  }
+};
+
+console.log(`作業場 ${WORK}（モデル ${MODEL}、ポート ${PORT}）`);
+try {
+  const ctx = await firstServer();
+  await secondServer(ctx);
+  await thirdServer(ctx);
+} catch (e) {
+  results.push({ name: '準備', ok: false, detail: e.message });
+  console.log(`通らなかった 準備: ${e.message}`);
+}
+const failed = results.filter((r) => !r.ok);
+console.log(`\nまとめ: ${results.length - failed.length} / ${results.length} 項目が通った`);
+for (const r of failed) console.log(`  通らなかった: ${r.name} ${r.detail}`);
+process.exitCode = failed.length ? 1 : 0;
+process.exit();

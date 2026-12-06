@@ -1,0 +1,652 @@
+# セッションの sdk の設計
+
+Claude Code との中継を sdk に集める設計。複数のアカウントの使い分けと、durun-os の端末も含める。アプリは `@durun-os/sdk` の型と `ctx.host.sessions` だけを見る。セッションのチャット（`apps/session-chat`）もその利用者の 1 つとして書く。材料は `session-sdk-session-sdk-lessons.md`（durun-dashboard の課題）と `session-sdk-surfaces.md`（つなぐ手段の事実）。この文書で「不変条件 n」と書くのは `session-sdk-session-sdk-lessons.md` の末尾の番号を指す。
+
+## 中心の判断
+
+セッションを 2 種類に分け、できることを種類ごとに決める。
+
+| 種類 | 何か | 入出力 | できること |
+|---|---|---|---|
+| 持つセッション | durun-os が Agent SDK の `query()`（中身は stream-json）で起動したもの | durun-os が握る | 発言、スラッシュコマンド、権限と質問への答え、割り込み、compact、clear、rewind、fork、resume、モデルの切り替え、フック |
+| 見るだけのセッション | 人間が端末で起動した対話、`--bg`、ほかの道具が起動したもの | Claude Code と端末が握る | 一覧、状態、履歴の読み。止まっていれば「引き取る」 |
+
+- 求められていること 3（ユーザーの発言）と 4（compact などの全部）を満たす経路は、持つセッションだけにする。公開された手段のうち、ユーザーの発言とスラッシュコマンドと権限の答えの 3 つが揃うのは Agent SDK（stream-json）だけだからである。
+- 端末で動いている対話には、ユーザーの発言として外から入れる公開の手段が無い。**できない**と決め、画面でも送信欄を出さない。受信ソケットは「別セッションからの発言」になり、権限の答えにもスラッシュコマンドにもならないので、発言の経路としては使わない。
+- 端末のセッションを durun-os から操作したいときは「引き取る」。プロセスが止まり終えたことを確かめてから、同じ id を `resume` して持つセッションにする。動いたままの引き取りは断る（同じ会話ログに 2 つのプロセスが書くと、行は欠けないが会話が 2 つの枝に分かれ、片方の続きが最新の枝から外れるため。実物で確かめた）。逆向きは「端末で続ける」。持つセッションのプロセスを止め、止まり終えてから、durun-os の端末で `claude --resume <id>` を起動する（「durun-os の端末」の節）。
+- `--bg` と supervisor は使わない。裏で生かす役は durun-os のサーバーが持つ。supervisor の制御ソケット、`control.key`、`pipe.key`、peerToken、`roster.json` には触らない。
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| VS Code 拡張 | 自分で起動したセッションだけを操作する。履歴と設定は CLI と共有し、`claude --resume` で端末と行き来する |
+| Zed（ACP） | Agent SDK を 1 つの変換層に閉じ込め、画面は別の約束（ACP）だけを見る |
+| durun-dashboard（避ける例） | 状態ごとに 6 通りの届け方を使い分けた結果、状態ごとに別のバグが出た |
+
+### 新しく設計するもの
+
+- 種類ごとの「できること」を、会話の値（`can`）として配る。アプリは種類を見て分岐せず、`can.send` が偽なら送信欄を出さない。断る理由も値で渡す。
+- 引き取りと「端末で続ける」を、止まり終えたことを確かめる手順を挟んだ 1 つの操作にする（不変条件 5）。
+
+## 起動に頼らない読み
+
+不変条件として、**読むだけの操作は `claude` のプロセスを 1 つも起動しない**。起動が要るのは送信と操作のときだけにする。
+
+| 読むもの | 読む元（どれも起動しない） |
+|---|---|
+| 一覧、状態 | 会話の表、SDK の `listSessions()` と `getSessionInfo()`（頭と尾だけを読む。313MB の会話ログで 2 ミリ秒）、セッション記録、握っているストリーム |
+| 履歴、検索、枝分かれ | 索引と会話ログ |
+| スラッシュコマンドの一覧 | 前に起動したときの `init` の `slash_commands` と `initializationResult()` の `commands` を、会話とディレクトリごとに覚えたもの |
+| アカウントの身元、使用量 | 前に起動したときの `init` と上限の知らせを、アカウントの表に覚えたもの。見た時刻を添える |
+| フックの健全性 | サーバーが数えた値 |
+
+- 覚えた値が無いものは「分からない」と出す。分かるようにするためだけの起動はしない。
+- 会話を開いても起動しない。止まっている持つセッションは `stopped` のまま履歴を出し、最初の送信か操作で `resume` する。送信は列に入れた時点で `queued` を返し、画面は起動を待たずに履歴を出し続ける。
+- fork は SDK の `forkSession()` で会話ログだけを作り、新しい会話は `stopped` で一覧に出す。プロセスは最初の送信で起動する。
+- 起動を伴う API は `SessionsControl` の側にだけ置き、`SessionsHost`（読む側）の実装からは `driver` を呼べない形にする。サーバーの中で、読む経路が `claude-link` の `transcript` と `platform` だけを import することをテストで確かめる。
+
+Agent SDK の関数は次のように分け、起動するものは読む経路で使わない。
+
+| 分け | 関数 | 使う場所 |
+|---|---|---|
+| 起動しない（実物で確かめた） | `listSessions()`、`getSessionInfo`、`getSessionMessages`、`forkSession(id, …)` | 一覧の題名と抜粋、会話ログの形が読めないときの代わりの読み、fork |
+| git を起動しうる | `listSessions({ dir })`（`git worktree list` を起動する）。`dir` を付けた `getSessionInfo` と `getSessionMessages`（指定の場所に無いときだけ） | `dir` を付けずに呼ぶ。付けるなら `includeWorktrees: false` |
+| 動いている `query()` が要る | `supportedCommands`、`accountInfo`、`initializationResult`、`getContextUsage`、`setModel`、`interrupt`、`rewindFiles` | 持つセッションが動いている間だけ呼び、結果を覚える |
+| 起動する | `query()`、先に起動しておく `startup()` | 送信と操作だけ |
+
+SDK の読む関数は呼んだプロセスの `CLAUDE_CONFIG_DIR` で会話ログの場所を決めるので、サーバー自身の環境変数を合わせる。`query()` が起動するのは SDK に同梱の `claude.exe` で、PATH の `claude` とは別の実行ファイルになる。どちらを使うかは「決めてもらうこと」に挙げる。
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| opcode、VS Code 拡張の履歴の一覧 | 会話ログのファイルから一覧と履歴を出し、開いただけでは起動しない |
+| durun-dashboard（避ける例） | bg の一覧と状態を読むたびに `claude agents --json` を起動し、使用量を読むたびに `claude -p` を起動して `get_usage` を送り、題名と要約を作るために `claude -p` を起動していた |
+
+### 新しく設計するもの
+
+- 起動したときに分かることを、起動のついでに全部覚える。身元、スラッシュコマンド、モデル、MCP の状態、使用量を `init` と知らせから取り、次に読むときは覚えた値を返す。覚えた値に、見た時刻と「どの起動で見たか」を添える。古い値であることを画面が出せる。
+
+## 層の置き場所
+
+```mermaid
+flowchart TB
+  A[apps: session-chat など] -- ctx.host.sessions --> S[sdk: 契約の型]
+  SY[system と hosts: 口の実装] -- HTTP と SSE --> SV[server: 会話の表・送信の列・索引の持ち主]
+  SV --> L[claude-link: Claude Code との中継]
+  L --> Q[Agent SDK の query]
+  L --> J[会話ログの読み手]
+  L --> P[OS の互換レイヤー]
+  Q --> CC[Claude Code]
+```
+
+| 置くもの | 場所 | 理由 |
+|---|---|---|
+| 契約（会話、履歴の項目、送信、操作、フック、アカウント、端末の型と `SessionsHost`） | `sdk/src/sessions.ts`（`index.ts` から出す） | アプリが見てよいものは sdk 1 枚に絞る |
+| 口の実装（HTTP を呼び、差分を当てる） | `system`（画面側の写し）と `hosts/electron`（トークンを持って HTTP を話す） | 今の `resources` と同じ経路に載せる |
+| 権威（会話の表、送信の列、索引、フックの照合） | `server` | 送信の順番を決めるのはサーバー（design.md「どのプロセスで動くか」） |
+| 端末のプロセスと、会話ごとの書き手の表 | `server`（node-pty）。葉は `apps/terminal` | 画面を閉じても端末を生かし、書き手の受け渡しを 1 か所で決める |
+| Claude Code に触る実装（Agent SDK、会話ログの形式、セッション記録、OS の差） | 新しいパッケージ `claude-link/` | 外部の依存と非公開の形式を 1 か所に閉じ込め、サーバー抜きでテストする |
+
+人間の方針の「sdk に集約」はアプリから見える口を sdk 1 枚にすることとして受け取った。sdk は画面で動くので、子プロセスを起動する実装は置けない。実装は `claude-link` に集め、サーバーが載せる。
+
+依存の向きを 3 か所変える（「決めたこと」）。3 つ目は `server` の外のモジュールに端末のための `node-pty` を足すこと。
+
+1. `server` が `claude-link` に依存する。今の表では `server` はほかのパッケージに依存しない。
+2. `claude-link` が外のモジュール `@anthropic-ai/claude-agent-sdk` に依存する。今の表では、サーバー側の外のモジュールは Node の組み込みだけ。
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| VS Code の `vscode.d.ts` | 契約を 1 枚に置く |
+| Zed の `claude-agent-acp` | Agent SDK との変換を、本体と別のパッケージにする |
+
+### 新しく設計するもの
+
+- `claude-link` の中を 3 つの口に分ける。`driver`（持つセッションの起動と入出力）、`transcript`（会話ログと索引）、`platform`（OS の差）。サーバーはこの 3 つの口だけを呼ぶ。`driver` の入出力の約束はプロセスの持ち主を後から差し替えられる形にする（サーバーの中で持つ形から、別プロセスの番人へ。「決めたこと」）。
+
+## sdk の API の形
+
+capability は 2 つに分ける。`sessions` は読むだけ、`sessions.control` は書く操作を足す。骨格だけを示す（`Question`、`Part`、`Attachment`、`PendingAnswer` の中身は実装で決める）。
+
+```ts
+/** durun-os が振る会話の id。Claude Code の session id が変わっても変わらない。 */
+export type ConversationId = string;
+export type ItemId = string;
+export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
+type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release';
+/** その会話に今できること。できないときは理由を持つ。 */
+export type Can = Record<Op, true | { no: string }>;
+export type Conversation = {
+  id: ConversationId; ownership: 'owned' | 'observed'; state: ConversationState;
+  /** 今の Claude Code の session id。同定には使わず、表示と「端末で続ける」に使う。 */
+  claudeSessionId: string; cwd: string; title: string;
+  /** 分かれた元。fork と、別の会話として切り出した rewind で付く。 */
+  origin?: { conversation: ConversationId; at: ItemId; kind: 'fork' | 'rewind' };
+  /** 利用者とアプリが付けた情報。キーは「アプリの id.名前」。 */
+  labels: Record<string, string>;
+  /** 人間の答えを待っているもの。照合のキーは toolUseId の 1 つだけ。 */
+  pending: Pending[];
+  can: Can; hooks: HookHealth; updatedAt: number;
+};
+export type Pending =
+  | { id: string; kind: 'permission'; tool: string; input: unknown }
+  | { id: string; kind: 'question'; questions: Question[] };
+export type Sender = { kind: 'human' | 'app' | 'agent' | 'workflow'; id?: string };
+export type Item = {
+  id: ItemId;
+  /** 表示している枝の中の通し番号。ページ送りの位置に使う。 */
+  seq: number;
+  kind: 'user' | 'assistant' | 'tool' | 'compact' | 'clear' | 'notice' | 'unknown';
+  at: number; sender?: Sender; parts: Part[]; subagent?: string;
+  /** 書き途中。確定すると同じ id で draft の無い項目が届く。 */
+  draft?: boolean;
+  /** この項目から分かれた別の枝の数。 */
+  branches?: number;
+};
+export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
+export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
+export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed'; reason?: string; item?: ItemId };
+export type HookEvent = { conversation: ConversationId; name: string; at: number; payload: unknown; from: 'callback' | 'stream' | 'http' };
+/** byEvent はフックの種類ごとの、来るはずだった数と来た数。 */
+type HookCount = { expected: number; received: number; failed: number; lastAt?: number; lastError?: string };
+export type HookHealth = { state: 'ok' | 'degraded' | 'silent' | 'off'; byEvent: Record<string, HookCount> };
+
+export type SessionsHost = {
+  list: () => Promise<Conversation[]>;
+  watch: (w: ResourceWatcher<Conversation[], { upsert: Conversation[]; remove: ConversationId[] }>) => void;
+  history: {
+    /** before を省くと末尾の 1 ページ。leaf を渡すと別の枝を読む。 */
+    page: (id: ConversationId, opts?: { before?: number; limit?: number; leaf?: ItemId }) => Promise<HistoryPage>;
+    watch: (id: ConversationId, w: ResourceWatcher<HistoryPage, HistoryPatch>) => void;
+    branches: (id: ConversationId, at: ItemId) => Promise<{ leaf: ItemId; preview: string; at: number }[]>;
+  };
+  /** 起きたフックを受ける。受けるだけで、Claude Code の動きは変えない。 */
+  hooks: { on: (name: string, fn: (e: HookEvent) => void) => void };
+  label: (id: ConversationId, key: string, value: string | undefined) => Promise<void>;
+};
+
+export type SessionsControl = {
+  start: (opts: { cwd: string; prompt?: string; model?: string; permissionMode?: string }) => Promise<Conversation>;
+  /** ユーザーの発言として送る。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
+  send: (id: ConversationId, msg: { clientId: string; text: string; attachments?: Attachment[] }) => Promise<Delivery>;
+  onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
+  /** その会話で使えるスラッシュコマンドの一覧と、その実行。一覧は覚えた値を返し、起動しない。 */
+  commands: (id: ConversationId) => Promise<{ name: string; description: string; argumentHint?: string }[]>;
+  command: (id: ConversationId, name: string, args?: string) => Promise<Delivery>;
+  answer: (id: ConversationId, pendingId: string, answer: PendingAnswer) => Promise<void>;
+  interrupt: (id: ConversationId) => Promise<void>;
+  compact: (id: ConversationId, instructions?: string) => Promise<void>; clear: (id: ConversationId) => Promise<void>;
+  fork: (id: ConversationId, opts?: { at?: ItemId }) => Promise<Conversation>;
+  /** files が真なら、その時点のファイルにも戻す。as が fork なら元の会話を残して別の会話にする。 */
+  rewind: (id: ConversationId, opts: { to: ItemId; files: boolean; as: 'inPlace' | 'fork' }) => Promise<Conversation>;
+  resume: (id: ConversationId) => Promise<void>; stop: (id: ConversationId) => Promise<void>;
+  /** 見るだけのセッションを引き取る。release は逆向きで、durun-os の端末か OS の端末で続ける。 */
+  adopt: (id: ConversationId) => Promise<Conversation>;
+  release: (id: ConversationId, opts: { to: 'terminal' | 'external' }) => Promise<void>;
+  setModel: (id: ConversationId, model: string) => Promise<void>; setPermissionMode: (id: ConversationId, mode: string) => Promise<void>;
+};
+```
+
+操作と、中で使う公開の手段の対応。
+
+| 操作 | 手段 | id |
+|---|---|---|
+| 発言 | ストリーミング入力に、`uuid` を付けた `SDKUserMessage` を流す | 変わらない |
+| スラッシュコマンド、compact | 発言の先頭に `/名前` を書いて流す。compact は `compact_boundary` が返るのを待つ | 変わらない |
+| clear | `/clear` を流す。`conversation_reset` の後に新しい id の `init` が届き、会話ログは別のファイルになる | 変わる |
+| 権限と質問の答え | `canUseTool` の戻り値 | 変わらない |
+| 割り込み | `interrupt()` | 変わらない |
+| fork | `forkSession(id, { upToMessageId })`。会話ログだけを作り、起動しない（12 ミリ秒）。uuid は振り直され、ファイルの undo の履歴は写らない | 新しい id |
+| rewind | 会話は `resumeSessionAt`（`as: 'fork'` は `forkSession` を合わせる）。ファイルは `rewindFiles()` で、チェックポイントを有効にして起動する | `inPlace` は変わらない |
+| resume、引き取り | `resume` | 変わらない |
+
+会話の rewind を直接呼ぶ API は無いが、`resumeSessionAt` で足りる。実物では、同じ id のまま同じ会話ログに続きが書かれ、戻った先の項目が子を 2 つ持つ枝になった（端末の rewind が作る枝と同じ形）。fork した会話では undo の履歴が無いので、fork より前の時点へのファイルの rewind は `can.rewind` の理由を付けて断る。
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| Agent SDK | 操作の語彙（`interrupt`、`setModel`、`forkSession`、`supportedCommands`）をそのまま使う。独自の呼び名を作らない |
+| design.md の `ResourcesApi` | 一覧と履歴の購読を、全量 1 回と差分の `ResourceWatcher` の形に揃える |
+| Language Server Protocol | できることを値で配る |
+
+### 新しく設計するもの
+
+- `Can` に断る理由を持たせる。「質問に答えるまで送れない」「端末で動いているので送れない」を、アプリが文言を作らずに出せる。
+- 発言の口（`send`）と答えの口（`answer`）を分ける。答えを待っている会話への `send` は `held` で止め、答えとして使わない（不変条件 3）。
+- 送り手の印（`Sender`）を項目に残す。人間の発言とアプリやワークフローの発言を、履歴で見分けられる。
+
+## 同一性
+
+durun-os の「会話」を、Claude Code の session id とは別に持つ。会話は id の列を持ち、利用者の付けた情報は会話に付ける。
+
+| 操作 | 会話 | 利用者の付けた情報 |
+|---|---|---|
+| compact | 同じ会話。id は変わらない | そのまま |
+| clear | 同じ会話。新しい id を列に足し、履歴には区切りの項目を入れる | そのまま |
+| resume、引き取り、端末で続ける | 同じ会話 | そのまま |
+| rewind（その場） | 同じ会話。枝が増える | そのまま |
+| fork、rewind（切り出し） | 新しい会話。`origin` に元と分かれた項目を持つ。fork 先の項目は uuid が元と違うので、分かれ目は元の側の id と fork 先の末尾の id の両方で覚える | 写す。名前には分かれたことを足す |
+| 見るだけのセッションの複製（`--bg` の再開など） | 新しい会話。元を推せれば `origin` を付ける | 推せたときだけ写す |
+
+id を後から追わないために、次の 3 つを組み合わせる。
+
+1. 起動の前に id を決める。`query()` の `sessionId` に durun-os が作った UUID を渡し、会話の表に書いてから起動する。`sessionId` は `resume` と一緒には渡せないので、再開では表にある id を使う。fork は `forkSession()` の戻り値の id を表に書く。
+2. 子プロセスに会話の id を持たせる。環境変数 `DURUN_OS_CONVERSATION` と、durun-os の MCP サーバーの URL に会話の id を入れる。MCP の呼び手が URL で決まるので、PID から引く仕組みが要らない。
+3. id の変化を 2 つの口で受ける。ストリームの `system` の `init` と、フックの `SessionStart`（`source` が `clear`・`compact`・`fork`・`resume`）。食い違ったらストリームを採る。
+
+見るだけのセッションは Claude Code の id ごとに会話を 1 つ作る。`/clear` で id が変わると、任意のプラグイン（「フック」の節）を入れていない限り、同じ会話だと決める材料が無い。そのときは別の会話として並べ、人間が手でつなげる操作（会話の統合）を用意する。
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| git の ref とコミット | 変わらない名前（会話）が、変わる実体（session id）を指す |
+| durun-dashboard の「複製へ情報を写す」 | fork した先へ利用者の情報を写す。ただし後追いではなく、起動の前に決める |
+
+### 新しく設計するもの
+
+- 会話の表（`conversations`）と id の列（`segments`）。`segments` は `{conversation, claudeSessionId, transcriptPath, startedBy, startedAt, endedBy}` を持つ。
+- 会話ログの場所は `segments` に持ち、会話ログが実際にある場所でだけ書き換える（不変条件 7）。worktree に入って場所が変わったら探し直す。
+- PID は `initializationResult()` の `pid` で受け、開始時刻と組にして覚え、再利用された PID を別のプロセスとして扱う（不変条件 8）。
+
+## 履歴の速さ
+
+読む元を 2 つに分ける。
+
+| 場面 | 読む元 | 速さ |
+|---|---|---|
+| 持つセッションの進行中 | ストリームのメッセージ（公開） | 届いた順に出す |
+| 開いた直後 | 索引があれば索引。無ければ会話ログの末尾 2MB を読み、葉から親をたどる | 314MB のログで 0.06 秒（`session-sdk-surfaces.md` の実測） |
+| 古い分のページ送り | 索引の位置から、要る行だけを読む | 行数に比例しない |
+| 索引を作る | ワーカースレッドで頭から読む。読んだ位置から続ける | 314MB で 1〜1.7 秒。1 回だけ |
+| 会話ログの形が読めないとき | SDK の `getSessionMessages` | 313MB で約 0.5 秒。`limit` を付けても全体を読むので、ページ送りのたびには呼ばず、1 回読んだ結果を持つ |
+
+索引は会話ログのファイルごとに持つ。
+
+| 持つもの | 使い道 |
+|---|---|
+| ファイルの大きさ、更新時刻、読み終えたバイト位置 | 続きだけを読む（不変条件 10） |
+| 行ごとの `uuid`、親、種類、時刻、バイト位置と長さ | ページ送りで要る行だけを読む |
+| 今の葉、子を 2 つ以上持つ親、compact の境界とその前の枝へのつながり（`logicalParentUuid`） | 枝分かれと、compact をまたぐページ送り |
+| 行数、索引の作り方の番号 | 番号が違えば作り直す。題名と抜粋は索引に持たず、`getSessionInfo()`（`summary`、`customTitle`、`firstPrompt`、`lastModified`）から出す |
+
+- 保存先は durun-os のデータディレクトリ。Node の組み込みの `node:sqlite` に置く（外の依存を増やさず、途中で止まっても壊れにくい。確かめた環境は Node 24）。作り直せるものなので、壊れたら捨てる。保存は読み進めるたびにする。終了のシグナルを当てにしない（Windows の `node --watch` はシグナル無しで止める）。
+- 追記の検知はファイルの監視と、動いている会話だけの定期の確かめ直しを併用する（不変条件 11）。一覧は更新時刻と大きさが前回と同じファイルを読まない。
+- 枝分かれは今の葉から親をたどった 1 本を既定で返す。分かれ目の項目に `branches` を付け、別の枝は `history.branches` と `page({ leaf })` で読む。
+- compact は境界を項目 1 つ（要約つき）として出す。境界より前も同じ会話の履歴としてページ送りで読める。要約の行は `type` が `user` で `isCompactSummary` が付くので、ユーザーの発言に数えない。サブエージェントは親の項目に要約だけを載せ、中身は別のページとして読む。
+
+差分の配信は design.md の `rev` の仕組みにそのまま載せる。
+
+| 決めること | 内容 |
+|---|---|
+| 資源の名前 | 一覧は `conversations`、履歴は `conversation/<id>` |
+| 全量 | 履歴の全量は末尾の 1 ページ（`HistoryPage`）。古い分は `page({ before })` で HTTP から読む |
+| 差分 | `HistoryPatch`。追記は `append`、書き途中から確定への置き換えは `update`、枝の切り替えと rewind は `reset` で全量を取り直させる |
+| 書き途中 | 文字が届くたびに版を進めず、まとめて（目安 50 ミリ秒）`update` を 1 つ流す。直近 64 件の履歴があふれても、飛んだら全量という決まりで回復する |
+| 履歴の資源の登録 | 開いている会話だけ登録する。閉じたら外す |
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| durun-dashboard の `log-summaries.json` | 要約を作り方の版つきで残し、続きから読む。メインスレッドで巨大なファイルを読まない |
+| git の packfile の索引 | 本体を読まずに、位置の表から要るところだけを読む |
+
+### 新しく設計するもの
+
+- 進行中はストリーム、過去は会話ログという 2 つの元を、同じ `Item` に揃える変換を `transcript` に置く。両方に同じ `uuid` が出るので、会話ログに載った時点でストリーム由来の項目を確定に替える。索引が無い間も末尾から先に出し、索引づくりは裏で進める。
+
+## 送信の確かさ
+
+送信はサーバーの「送信の列」に入れてから流す。列は会話ごとの FIFO で、人間の発言を先にする（design.md「セッションの交通整理」）。
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued: 列に入れて保存
+  queued --> held: 答え待ちがある
+  held --> queued: 答えが済んだ
+  queued --> writing: 子プロセスへ書き始める
+  writing --> accepted: 同じ uuid の発言がストリームに返る
+  accepted --> recorded: 会話ログに同じ uuid の行がある
+  writing --> queued: 再起動後、会話ログに無い
+  writing --> recorded: 再起動後、会話ログにある
+  queued --> failed: 起動できない・期限切れ
+  recorded --> [*]
+```
+
+- **届いたと決める条件**は 2 つだけ。流した発言に自分で付けた `uuid` が、ストリームに返ってきたとき（`accepted`）と、会話ログに同じ `uuid` の行があるとき（`recorded`）。プロセスの終了コードや、書き込みの成功では決めない（不変条件 2）。ストリームに返させるには `--replay-user-messages` が要り、SDK は既定で付けないので `extraArgs` で足す。実物では、返ってきた発言と会話ログの行が、付けた `uuid` と同じ値になった。
+- **途中の状態**は変わるたびに保存する。保存するのは `clientId`、`uuid`、会話、本文、送り手、状態、理由。
+- **再起動の突き合わせ**は起動のたびに `writing` のものを会話ログと照らす。あれば `recorded`、無ければ `queued` に戻して、`resume` の後に同じ `uuid` で流し直す。
+- 止まっている持つセッションへの送信は `resume` してから流す。起動に失敗したら理由を残して `failed` にし、本文は消さない。
+- 作業中の会話への送信はそのままストリーミング入力に流す（Claude Code がターンの合間に読む）。止めて再開する道は持たない（不変条件 4）。子プロセスの起動はワーカーか非同期で行い、HTTP の応答は列に入れた時点で返す（不変条件 9）。
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| メールの送信トレイ、Transactional Outbox | 先に保存してから送り、送れたことを相手の記録で確かめる |
+| durun-dashboard の `sending` の保存 | 起動時に届け直す。会話ログに本文があれば送らない |
+| Stripe の Idempotency-Key | 同じ `clientId` を 1 回として扱う |
+
+### 新しく設計するもの
+
+- 照合を本文ではなく `uuid` でする。同じ文を 2 回送っても取り違えない。
+- 届け方を 1 通りにする。状態で経路を変えず、止まっていれば起こす、答え待ちなら待たせる、の 2 つだけを列が決める。
+
+## フック
+
+置き場所は種類で分ける。
+
+| 種類 | 置き場所 | 環境に残るもの |
+|---|---|---|
+| 持つセッション | `query()` の `hooks`（コールバック）。利用者自身のフックは `settingSources` で今までどおり読む | 無い |
+| 見るだけのセッション（既定） | 置かない。会話ログとセッション記録から状態を出す | 無い |
+| 見るだけのセッション（任意） | 連携のプラグイン。http 型のフックで、durun-os のサーバーへ POST する | プラグイン 1 つ。`claude plugin` で入れて外す |
+
+- 受け方は 3 つの口を 1 つの流れ（`HookEvent`）にまとめる。コールバック、ストリームの `hook_started` と `hook_response`、http 型のフックの POST。実物では、コールバックのフックはストリームに出ず、設定のフック（command 型）だけが `includeHookEvents` でストリームに出た。重なりは無いので、durun-os のフックはコールバックで、利用者のフックはストリームで数える。
+- durun-os のサーバーが http 型のフックを受ける入口はすぐ空で返し、処理は後でする（不変条件 9）。サブエージェントからのもの（`agent_id` つき）は、本体のものと分ける。
+- http で届いたものは手がかりとして扱い、状態を決めるのは握っているストリームと会話ログにする。端末のセッションは起動ごとのトークンを持てないので、この入口はループバックと Host の検査で守り、届いた内容だけでは送信や権限の答えを動かさない。
+- 拡張の口は 2 段にする。1 段目は受けるだけの `hooks.on`（今回作る）。2 段目は Claude Code の動きを変えるもの（ツールを止める、文脈を足す）で、アプリの `parts.service` ができてからサーバー側の関数として足す。画面から答えを返す形にはしない（裏に回った画面は遅れるため）。
+
+欠落の検知は「来るはずのフック」を別の事実から数えて照らす。
+
+- 照らす組は 5 つ。起動（`init`）と SessionStart、ユーザーの発言の行と UserPromptSubmit、ツールの呼び出しと結果と PreToolUse・PostToolUse、ターンの終わり（`result`）と Stop、`compact_boundary` と PreCompact・PostCompact。
+- 期限内に来なければ `expected` だけが増える。利用者のフックの失敗は `hook_response` の `outcome` と `exit_code` から `failed` と `lastError` に入れる。失敗は `error`、時間切れは `cancelled` で届く。`init` は compact と clear の後にも届くので、id が同じ `init` を新しい起動に数えない。
+- `HookHealth.state` は、全部来ていれば `ok`、一部が欠けるか失敗すれば `degraded`、1 つも来なければ `silent`、置いていなければ `off`。見るだけのセッションでは、プラグインを入れているのに SessionStart が来ない会話を `silent` にする。プラグインより前に始まったセッション、`disableAllHooks`、`allowManagedHooksOnly` がここに入る。
+- 人間への見せ方は 3 か所。会話の一覧と見出しに印を出す。状態が変わったときだけ通知を 1 回出す。コントロールパネルの「Claude Code との接続」に、種類ごとの数と最後の失敗の文を並べる。フックが欠けても動きは止めない。状態はストリームと会話ログから出し、フックは早く知るための手がかりにする。
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| Agent SDK のフックのコールバック | 設定のファイルを書かずにフックを足す |
+| Dead man's switch（Healthchecks.io など） | 来るはずの知らせが来ないことを異常として扱う |
+| durun-dashboard（避ける例） | 全セッションで毎回 curl を起動し、失敗しても再送せず気づけなかった |
+
+### 新しく設計するもの
+
+- 別の事実から「来るはずの数」を作って照らす仕組み。心拍だけでは、種類ごとの欠けが分からない。
+- フックを状態の根拠にしない、という位置づけ。欠けたときに壊れるのは早さだけになる。
+
+## アカウント
+
+複数の Claude アカウントをセッションごとに使い分ける。材料は `D:\dev\claude-multi-account\`（以下「要点集」）と、Claude Code の文書の legal and compliance。規約の節を重く見て、**durun-os がトークンを読まず、書かず、保存せず、渡さない**形を先に決め、その中でできることを設計する。法的な判断はせず、当たりうる点を並べる。
+
+| 案 | やり方 | durun-os とトークン | 同時に使える数 | 規約に当たりうる点 |
+|---|---|---|---|---|
+| A 置き場所を分ける | アカウントごとに空のディレクトリを作り、持つセッションの起動のときに `CLAUDE_SECURESTORAGE_CONFIG_DIR` でどれを読むかを渡す。サインインと更新は Claude Code がする | 触れない。ディレクトリを作って消すだけ | セッションごとに別 | 置き場所を durun-os が決めることを「保存」と読まれうる。文書に無い環境変数に頼る |
+| B 入れ替える | 使用中の項目の `claudeAiOauth` を読み、退避先へ書き、差し替える（要点集 01） | 読み、書き、保存する | 1 つ。全セッションが 30 秒以内に追従する | 資格情報を「集める・保存する」に当たりうる。要点集 06 も、厳しく読めば当たりうると書いている |
+| C トークンを渡す | 退避したトークンを、環境変数か `--settings` のファイルで子プロセスに渡す（durun-dashboard の方式） | 保存し、渡す | セッションごとに別 | 「保存する・仲介する」に当たりうる。5 案のうち、durun-os がトークンを扱う場面が最も多い |
+| D 設定ごと分ける | `CLAUDE_CONFIG_DIR` をアカウントごとに分ける（文書にある変数） | 触れない | セッションごとに別 | A と同じ。履歴、設定、プラグインもアカウントごとに分かれる |
+| E API キー | Console の API キーを秘密の保管庫（design.md「認証情報」）に置き、起動のときに環境変数で渡す | Claude.ai の資格情報を扱わない | セッションごとに別 | 文書が開発者に勧める形。料金は従量になる |
+
+採るのは A で、E を任意で足せるようにする。B と C は durun-os に入れない。D は sandbox とテストの隔離に使う。
+
+どの案にも共通して当たりうる点が 3 つある。
+
+- 文書は Agent SDK を使う開発者に API キーを勧め、第三者の開発者が自分のアプリに Claude.ai のログインを載せることを認めていない。同じ文書は、利用者が改変していない Claude Code に自分のサブスクリプションでサインインすることは妨げないとし、プランの上限は Claude Code と Agent SDK の「個人の通常の使い方」を前提にするとも書く。durun-os を自分の PC で自分のアカウントにだけ使う間は後ろの記述に近く、ほかの人に配ると前の記述に当たりうる。
+- 上限に達するたびに別のアカウントへ移る使い方は、「個人の通常の使い方」という前提から外れうる。
+- Consumer Terms は認められない限り自動の手段によるアクセスを禁じている。使用量の API をスクリプトから呼ぶのはこれに当たりうる（要点集 06）ので、durun-os は呼ばない。
+
+### 新しく設計するもの
+
+- アカウントの表。durun-os は id、ラベル、種類、区分（仕事・個人など）、最後に見た身元を持つ。種類は「既定」（環境変数を渡さない。端末のいつものログイン）、「プロファイル」（A）、「API キー」（E）。
+- 置き場所は durun-os のデータディレクトリの `accounts/<id>/` にする。人間が今使っている退避先（`~/.claude-accounts`）とは分ける。退避先は切り替えのたびに項目を消す決まりなので、同じ場所を使うと durun-os のログインが消える。
+- サインインでは、置き場所を指した対話の `claude` を durun-os の端末で開き、人間が `/login` する。サインインは Anthropic の画面で終わり、durun-os が知るのは端末のプロセスが終わったことだけで、身元はそのアカウントで初めて会話を起動したときに覚える。サインアウトも人間が `/logout` する。
+- `/login` で今のログインを失わない仕組み（要点集 03）は要らなくなる。A では置き場所が別なので、足したアカウントへのサインインがほかのログインを上書きしない。既定の項目に対する端末の `/login` は今までどおり上書きするが、durun-os は既定の項目に触れず、守りもしない。フックを足さないので、「環境への足跡」と「フック」の節の決まりは変わらない。
+- 身元は持つセッションを起動したついでに `accountInfo()`（`email`、組織の uuid の `organization`、`subscriptionType`。最初の送信の前から返る）で聞いて覚える。聞き直すのは起動、resume、認証の失敗、上限の知らせのときで、身元を読むためだけの起動はしない。覚えている身元と違えば会話に印を出し、次の送信を `held` にして人間に確かめる。既定のアカウントは、外のスクリプトが入れ替えることがあるため。見分けるキーはメールと組織の組にする。
+- 排他（要点集 05）。入れ替えをしないので、資格情報のロックは持たない。サインイン中の置き場所でセッションを起動しないことだけを、サーバーの中で守る。
+- 起動の環境変数は `driver` の 1 つの関数で作る。`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` を外してから、選んだアカウントの分だけを足す。環境変数のトークンは資格情報の項目より優先されるため。
+- テストの隔離（要点集 05）。`pnpm sandbox` と自動テストは `CLAUDE_CONFIG_DIR` と `CLAUDE_SECURESTORAGE_CONFIG_DIR` の両方を一時ディレクトリへ向ける。実体のパスが本物の置き場所なら、走る前に止める。Mac では偽の `security` を PATH の先頭に置き、呼ばれなかったことを確かめる。この守りは `claude-link/platform` のテスト用の関数に置く。
+- `--settings` のファイル（session-sdk-lessons.md「bg セッションごとの --settings ファイルが溜まる」）は作らない。A は環境変数 1 つで済むので、ファイルが溜まらず、同じトークンが 2 か所に並ぶこともない。
+
+```ts
+export type Account = {
+  id: string; label: string; kind: 'default' | 'profile' | 'apiKey'; group?: string;
+  /** Claude Code に聞いた身元。聞けていなければ無い。 */
+  identity?: { email?: string; organization?: string; plan?: string; seenAt: number };
+  /** ストリームに出た上限の知らせ。動いていないアカウントは最後に見た値。 */
+  limit?: { state: 'ok' | 'warning' | 'reached'; utilization?: number; resetsAt?: number; seenAt: number };
+};
+// Conversation に account（Account の id）を、Op に 'switchAccount' を、Item の kind に 'account'（区切り）を足す。
+// SessionsHost に accounts.list と accounts.watch を足す。
+// SessionsControl の start と fork の opts に account を足し、switchAccount(id, account)、accounts.add、accounts.remove を足す。
+```
+
+アプリにはトークンも置き場所のパスも渡さない。
+
+### セッションとアカウントの結び付き
+
+- `segments` にアカウントの id を持つ。会話の見出しと一覧に、ラベルと区分を出す。見るだけのセッションは「既定」と出し、身元は「分からない」と出す。
+- resume は最後に使ったアカウントで、fork は元の会話と同じアカウントで起動する。どちらも人間が指定すれば変えられる。
+- 使用量はストリームの `rate_limit_event`（`status`、`utilization`、`resetsAt`、`rateLimitType`）と、フックの `StopFailure` の `rate_limit` から出す。分からないものは「分からない」と出す。
+- 上限に達した会話への送信は、理由を付けて `held` にする。「別のアカウントで続ける」は人間の操作でだけ動かす。手順は次のとおり。
+  1. ターンの終わりを待つか、割り込む。
+  2. プロセスを止め、止まり終えたことを確かめる。
+  3. 別のアカウントの環境変数で、同じ id を `resume` する。
+  4. `segments` に足し、履歴にアカウントが変わった区切りを入れる。
+
+| 「別のアカウントで続ける」の危うさ | 扱い |
+|---|---|
+| 会話の全文が、別のアカウントの契約の下で送られる。個人のプランに移すと、業務のコードが Consumer Terms の対象になる（要点集 06） | 区分をまたぐときは必ず人間に確かめる。ディレクトリごとに、使ってよい区分を決められるようにする |
+| 上に挙げた規約の点 | 自動では切り替えない。別のアカウントでの起動に失敗しても、元のアカウントで代わりに実行しない（要点集 04） |
+| 文脈を頭から読み直すので使用量が増える。思考の署名などが別の組織で通るかは確かめていない | まだ確かめていない（「確かめたこと」の残り）。通らなければ、fork か compact をしてから移す |
+| 動いたままのセッションは、前の組織の設定（managed settings など）を持ち続けることがある | 必ず再起動を挟む。A は起動のときに選ぶので、再起動が前提になる |
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| 要点集 04 | `CLAUDE_SECURESTORAGE_CONFIG_DIR` で Claude Code 自身に読み書きさせる。環境変数のトークンを外す。失敗しても別のアカウントで代わりに実行しない |
+| 要点集 02 と 05 | メールと組織の組で見分ける。テストは 2 つの変数を一時ディレクトリへ向け、本物なら止める |
+| ブラウザのプロファイル、AWS CLI の名前付きプロファイル | ログインを置き場所ごとに分け、既定と名前付きを持ち、起動のたびにどれを使うかを選ぶ |
+| durun-dashboard（避ける例） | 追加のアカウントのトークンを `--settings` のファイルで渡し、ファイルが溜まった |
+
+## durun-os の端末
+
+持つセッションは入出力を durun-os が握るので、そのままでは人間が TUI で直に操作できない。durun-os が端末の葉を持ち、会話を「durun-os の端末で続ける」ことができるようにする。Claude Code の新しい機能に durun-os がまだ対応していないときの逃げ道になる。
+
+会話ごとに「書き手」を 1 つだけ持つ。書き手は `sdk`（持つセッションのプロセス）、`terminal`（durun-os の端末の TUI）、`none`（止まっている）のどれかで、会話の表に PID と開始時刻と一緒に書く。
+
+```mermaid
+stateDiagram-v2
+  none --> sdk: 送信か操作で resume
+  sdk --> none: 止まり終えたことを確かめた
+  none --> terminal: 端末で続ける
+  terminal --> none: TUI が終わったことを確かめた
+```
+
+- **同じ会話ログに 2 つのプロセスが書かない保証**。2 つの `--resume` を同時に走らせた実物では、行は欠けなかったが、会話が葉を 2 つ持つ枝に分かれた。これを防ぐ。書き手を変えられるのは `none` を経るときだけにする。`none` に戻すのは、表にある PID と開始時刻のプロセスがいないことを確かめた後に限る。起動は `driver` の 1 つの関数だけが行い、表の書き手が `none` のときにだけ通す。サーバーを起こし直したときは、表のプロセスの生死を確かめてから `none` に戻す。
+- **端末で続ける**。ターンの終わりを待つか割り込み、SDK のプロセスを止めて `none` にしてから、端末のプロセスとして `claude --resume <id>` を起動する。列に残っている送信は理由「端末で操作中」を付けて `held` にする。
+- **端末の間**。会話は見るだけの経路で追い続ける。履歴は会話ログの追記から、状態はセッション記録とフックから出す。TUI は `--resume` しただけで会話ログに行を足す（実物で 7 行）ので、端末へ移した直後の追記をターンに数えない。`can.send` と `can.answer` は偽にし、理由に「端末で操作中」を入れる。権限の確認には人間が端末で答える。
+- **端末の中で id が変わる操作**（`/clear`、`/branch`、`/resume`）は、端末のプロセスに渡したフックの `SessionStart` と、その PID のセッション記録で受ける。`clear` は同じ会話に連ね、`fork` は新しい会話を作って端末をそちらへ結び直す。別の会話を `/resume` したときも端末を結び直し、その会話の書き手がすでに `sdk` なら、人間に知らせて SDK の側を止める。
+- **持つセッションへ戻す**。人間が TUI を終える（`/exit`）か、「端末を終える」を押す。プロセスがいないことを確かめて `none` にする。その時点では SDK を起動しない。待たせていた送信があれば、それを流すために `resume` する（「起動に頼らない読み」）。
+- **アカウント**。端末のプロセスも、持つセッションと同じ関数が作る環境変数で起動する。`CLAUDE_SECURESTORAGE_CONFIG_DIR` が同じなので、端末へ移ってもアカウントは変わらない。アカウントを足すときのサインインも、この端末で行う。
+- **フックと MCP**。端末のプロセスには起動の引数 `--settings` と `--mcp-config` に JSON の文字列で渡す。ファイルを作らないので、環境に何も残さない（command 型のフックと MCP で通ることを確かめた。http 型はまだ）。フックは http 型で、URL に会話の id を入れる。引数で渡せなければ、会話ログとセッション記録だけで追う（「フック」の節の、見るだけのセッションの既定と同じ）。
+- **素の端末**。同じ葉でシェルも開ける。人間がそこで自分で `claude` を起動したものは、見るだけのセッションとして扱う。
+
+### 葉とプロセスの分け方
+
+- 端末の葉は sdk の契約の上のアプリ（`apps/terminal`）にする。システムの葉にはしない。design.md がターミナルを「独自の描画」のアプリとして置いているのと、`session-chat` から Intent（`{ action: 'view', type: 'terminal', target: <端末の id> }`）で開けば足りるため。
+- 端末のプロセスはサーバーが持つ（node-pty。Windows の Node 24 で、`claude --resume` の起動、出力、`/exit` での終了を受け取れた）。アプリは新しい capability `pty` でつなぐ。葉は表示とキー入力だけを受け持つ。
+- 葉を休ませる仕組みとは、葉が `dispose` されてもプロセスを生かしておくことで合わせる。`apps/terminal` は `keepAlive` を宣言しない。サーバーは端末ごとに出力の末尾（目安 1MB）を持ち、葉が戻ったらそれを流し直してから続きをつなぐ。TUI は大きさの通知を受けると描き直すので、つないだ直後に大きさを送る。
+- 端末は任意のコマンドを実行できるので、`pty` を宣言できるのは `apps/terminal` だけにし、MCP の命令には端末へ書く操作を出さない。
+
+```ts
+export type PtyInfo = { id: string; title: string; conversation?: ConversationId; cwd: string; alive: boolean; exitCode?: number };
+export type PtyHost = {
+  list: () => Promise<PtyInfo[]>;
+  /** conversation を渡すと、その会話を端末で続ける。省くとシェルを開く。 */
+  open: (opts: { conversation?: ConversationId; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
+  /** 覚えている出力の末尾を先に流し、続きを渡す。解除は dispose のときにシステムがする。 */
+  attach: (id: string, on: { data: (chunk: string) => void; exit: (code: number) => void }) => void;
+  write: (id: string, data: string) => void; resize: (id: string, cols: number, rows: number) => void; kill: (id: string) => Promise<void>;
+};
+// Conversation に writer（'sdk' | 'terminal' | 'none'）と terminal（端末の id）を足す。
+// SessionsControl の release は opts を { to: 'terminal' | 'external' } にする。external は OS の端末で開く。
+```
+
+### 先行事例（採るもの）
+
+| 事例 | 採るもの |
+|---|---|
+| VS Code の統合ターミナルと pty host | 端末のプロセスを画面と別のプロセスに持たせ、画面が戻ったら出力を流し直してつなぐ |
+| tmux の attach と detach | 画面を閉じてもプロセスは生き、つないだ直後に大きさを送って描き直させる |
+| VS Code の Claude Code 拡張 | 拡張の画面と端末の `claude --resume` の間で、同じ会話を行き来する |
+| git の `index.lock`、Kubernetes の Lease | 書き手を 1 つに決め、持ち主がいないことを確かめてから渡す |
+
+### 新しく設計するもの
+
+- 会話ごとの書き手の表と、`none` を必ず経る受け渡し。SDK と TUI のどちらも同じ 1 つの関数から、同じ環境変数で起動する。
+- 端末の間も会話を同じ画面で追い、送信欄だけを止める見せ方。端末と `session-chat` を並べて開ける。端末のプロセスへ、フックと MCP を引数の JSON で渡す形。
+
+## 環境への足跡
+
+| 足すもの | 場所 | 外し方 |
+|---|---|---|
+| durun-os のデータ（会話の表、送信の列、索引、トークン） | durun-os のデータディレクトリ | ディレクトリを消す |
+| 持つセッションの会話ログ | `~/.claude/projects`（Claude Code が書く） | 残す。`claude --resume` で続けられる。保持の日数は Claude Code の設定に従う |
+| 連携のプラグイン（任意） | Claude Code のプラグインの置き場 | `claude plugin` で外す |
+| 足したアカウントのログイン | データディレクトリの `accounts/<id>/`。Mac では Claude Code が Keychain に項目を作る | 先に各アカウントで `/logout` して Claude Code に消させ、その後でディレクトリを消す |
+
+足さないもの: `~/.claude/settings.json` の書き換え、既定の資格情報の項目への読み書き、statusLine、全セッションに載る MCP の登録、`crossSessionInbound` の設定、`--settings` のファイル、`--bg` のジョブ。durun-os の MCP ツールとフックは、持つセッションの起動のたびに `query()` のオプションで渡す。
+
+- 足したものは足したときに `footprint.json`（データディレクトリの中）へ書く。アンインストールはこの記録を逆順にたどる。記録に無いものには触らない。今の足跡は `durun-os os footprint` で一覧する。
+- SDK の `renameSession` と `tagSession` は会話ログに書き込むので使わない。利用者の付けた情報は durun-os の側に持つ。
+
+先行事例は Homebrew の receipt と Windows のインストーラーの記録（足したものを記録し、記録をたどって外す）。避ける例は durun-dashboard（`settings.json` を直接書き、控えのファイルとセッションごとの設定ファイルが残った）。新しく設計するものは次の 1 つ。
+
+- 「起動のたびに渡す」を唯一の足し方にする。`resume` のたびに渡し直すので、渡す内容は会話の表から毎回組み立てる。
+
+## OS の差
+
+`claude-link` の `platform` に閉じ込め、ほかでは `process.platform` を見ない（不変条件 13）。
+
+| 閉じ込めるもの | Windows | Mac |
+|---|---|---|
+| Claude Code の設定の場所、会話ログのディレクトリ名の作り方 | ドライブ文字と `\` を含むパスから作る | `/` のパスから作る |
+| プロセスの生死と開始時刻 | Win32 の問い合わせ | `ps` |
+| 子プロセスごとの停止 | `taskkill /T /F` | プロセスグループへのシグナル |
+| ファイルの監視と置き換え | 置き換え途中の `EPERM` を再試行する | そのまま |
+| データディレクトリ | `%APPDATA%` | `~/Library/Application Support` |
+| 端末のプロセス（node-pty） | ConPTY | forkpty |
+| OS の端末で続ける | Windows Terminal か既定の端末 | Terminal.app |
+
+- それぞれを、入力を渡せる関数にする。Mac の実装も Windows の上で、作ったパスと出力の文字列を渡してテストする。
+- フックは http 型とコールバックだけなので、シェルの差（Git Bash の `$PPID`、cmd.exe の `headersHelper`）は出ない。
+
+先行事例は durun-dashboard の `platform.ts`（集め方を採る）。新しく設計するのは、全 OS の実装を 1 つの OS でテストできる形にすること。
+
+## 非公開の仕様に頼る部分
+
+| もの | 頼るか | 閉じ込める場所 | 壊れたら |
+|---|---|---|---|
+| 会話ログ（JSONL）の形式 | 頼る。読むだけ | `claude-link` の `transcript` | 読めない行は `unknown` の項目として出し、数を診断に出す。全体が読めなければ、SDK の `getSessionMessages` に切り替える（遅いが公開） |
+| セッション記録（`~/.claude/sessions/<pid>.json`） | 頼る。見るだけのセッションの生死と状態だけ | `claude-link` の `platform` | 状態を `unknown` にし、引き取りの前に人間に確かめる |
+| `CLAUDE_SECURESTORAGE_CONFIG_DIR` の挙動 | 頼る。足したアカウントを使うときだけ | `claude-link` の `driver`（起動の環境変数を作る関数） | `accountInfo()` の身元が違うことで気づく。そのアカウントでの起動を止め、既定のアカウントだけで動かす |
+| 資格情報の項目の場所と形、30 秒ごとの読み直し、使用量の API、受信ソケット、peerToken、supervisor の制御ソケット、`control.key`、`pipe.key`、`roster.json` | 頼らない | — | — |
+
+- 起動のたびに Claude Code のバージョンを読み、確かめたバージョンの範囲の外なら、コントロールパネルに「確かめていないバージョン」と出す。動きは止めない。
+- 持つセッションの発言、操作、権限の答えは、どれも公開の手段だけで動く。非公開の形式が壊れても、失うのは過去の履歴の速い読みと、見るだけのセッションの表示にとどまる。
+
+## session-sdk-lessons.md の課題との対応
+
+| 課題（session-sdk-lessons.md） | 防ぐ設計 |
+|---|---|
+| サブエージェント待ちを作業中と誤判定、裏の shell や Monitor が実行中のまま、状態の判定がヒューリスティック頼み | 持つセッションの状態はストリームの `result` と通知で決める。見るだけのセッションでは `unknown` を許す |
+| AskUserQuestion が出ない、回答した質問が二重に出る | `canUseTool` で受け、`toolUseId` の 1 つで照合する |
+| `-p` や SDK の実行が一覧にあふれる | 一覧は会話の表から出す。見るだけのものは `entrypoint` で人が追うものに絞る |
+| 同じ sessionId のファイルが複数 | PID と開始時刻の組で 1 つに決める |
+| 裏の処理があるセッションを止めてしまう、休止で要対応が消える | 送信のために止める道と、自動の休止を持たない。`pending` は答えるまで残す |
+| 再開で複製、stop 直後の resume で複製、フラグ付き resume で複製 | `--bg` を使わない。再開は止まり終えを確かめてから。id は起動の前に決める |
+| worktree で会話ログの場所が変わる | 場所は `segments` に持ち、ログのある場所でだけ書き換える |
+| `/clear` 直後や `-p` の呼び手が分からない、Windows で MCP の呼び手の PID が届かない | MCP の URL に会話の id を入れる |
+| 巻き戻して送るターンを止められない | rewind も同じ `query()` で動かすので `interrupt()` が効く |
+| `/clear` や compact で利用者の情報を引き継がない | 情報は会話に付け、id は列で持つ |
+| 起動し直した直後に全要求が止まる、補完や検索で固まる、Windows で要約が残らない | 末尾から読む。索引はワーカーで作り、読み進めるたびに位置を保存する |
+| スナップショットが遅い | 更新時刻と大きさが同じなら読まない。一覧は `getSessionInfo()` から出す |
+| 届け方が 6 通り、受信ソケットの発言が別セッション扱い、Windows で届いたと偽る | 届け方は 1 通り。受信ソケットを使わない |
+| 作業中の bg への送信、`/compact` が効かない | ストリーミング入力に流す。スラッシュコマンドは発言の先頭に書く |
+| 確認待ちに返信すると答えになる | 答えの口を分け、発言は `held` で待たせる |
+| 再起動で本文が消える、二重に届く、claude が起動しないまま正常終了 | 送信の列を保存し、`uuid` で会話ログと照らす。届いたと決めるのはストリームか会話ログだけ |
+| 送信の API が遅い、サーバーが混むとフックが詰まる | 列に入れた時点で応答を返す。フックは持つセッションではコールバック、http はすぐ返す |
+| PermissionRequest で `-p` やサブエージェントが止まる | 権限は `canUseTool` で受け、フックでは答えない |
+| フックを足す前に始まったセッション、取りこぼしを補えない、サブエージェントからもフックが来る | フックを状態の根拠にしない。欠けは `HookHealth` に出す。`agent_id` つきは分ける |
+| フックの PID が 1、子プロセスが残る、名簿の読みが衝突、OS の判定が散らばる | シェルを経ない。`platform` に集める。名簿は読まない |
+| 全セッションで毎回 curl、全セッションのツールが増える、`settings.json` を書く、設定ファイルが溜まる | 起動のたびにオプションで渡す。足したものは `footprint.json` に記録する |
+| 追加のアカウントのトークンを `--settings` のファイルで渡す | トークンを渡さない。置き場所を環境変数で指し、Claude Code に読ませる |
+| 非公開の仕様への依存 | 会話ログ、セッション記録、資格情報の置き場所を指す環境変数の 3 つに絞り、`claude-link` に閉じ込める |
+| 端末のセッションに止める・compact・承認を渡す経路がない | 外からはできないと決め、引き取りで持つセッションにする。durun-os の端末では人間が直に操作する |
+| 読むたびに claude を起動していた（session-sdk-lessons.md に無い。一覧の `claude agents --json` は `deliver.ts:352`、使用量の `get_usage` は `haiku.ts:198`、題名と要約の `claude -p` は `haiku.ts:97`） | 読む経路は起動しない。起動のついでに覚えた値を返し、題名は `getSessionInfo()` の `summary` と `firstPrompt` から出す |
+| サーバーに認証がない | 起動ごとのトークン（design.md「ローカルの守り」）。http で届いたフックは手がかりとしてだけ使う |
+
+## 実装の順番
+
+0. **確かめ**。済んだ。結果は下の「確かめたこと」にまとめた。残りはそこに挙げたものだけ。
+1. **縦に通す 1 本**。`apps/session-chat` から新しい持つセッションを始め、発言を 1 つ送り、返事が書き途中のまま流れ、サーバーを起こし直しても履歴が出るまで。通るもの: sdk の型（`Conversation`、`Item`、`start`、`send`、`history.page`、`history.watch`）、`claude-link` の `driver` と `transcript` の最小、会話の表、資源 `conversations` と `conversation/<id>`。
+2. **並べて作れるもの**。1 本目で口が決まった後は、次の単位で別々に任せられる。
+
+| 単位 | 中身 | 触る場所 | 先に要るもの |
+|---|---|---|---|
+| A 索引 | 索引、ページ送り、枝分かれ、compact の境界。実物から作った小さな会話ログでテスト | `claude-link/transcript` | 1 |
+| B 送信の列 | 状態の保存、`uuid` の照合、再起動の突き合わせ | `server` | 1 |
+| C 答え | `canUseTool`、`Pending`、`answer`、`held` | `claude-link/driver`、`server` | 1 |
+| D 操作と同一性 | compact、clear、fork、rewind、`segments`、情報の写し | `claude-link/driver`、`server` | A |
+| E フック | 3 つの口のまとめ、来るはずの数の照合、`HookHealth` | `server`、`claude-link/driver` | 1 |
+| F 見るだけ | 一覧、状態、引き取り、OS の端末で続ける | `claude-link/platform`、`server` | A、G |
+| G OS の差 | `platform` の Windows と Mac の実装とテスト | `claude-link/platform` | 1 |
+| H 足跡 | `footprint.json`、`os footprint`、外す手順、連携のプラグイン | `server` | E |
+| I 画面 | `session-chat` の一覧、履歴、送信欄、答えの画面、フックの印 | `apps/session-chat` | 1（型だけ） |
+| K 端末 | 端末のプロセス、出力の流し直し、書き手の表と受け渡し、capability `pty`、`apps/terminal`（xterm.js） | `server`、`sdk`、`apps/terminal` | 1、F、G |
+| J アカウント | アカウントの表、起動の環境変数、身元の照合、別のアカウントで続ける、テストの隔離 | `claude-link/driver`、`claude-link/platform`、`server` | 1、G |
+
+2 つ以上の単位が同じリポジトリを書くので、それぞれ別の worktree で進める。A・B・C・E・G・I は 1 の直後に同時に始められる。縦の 1 本は既定のアカウントだけで通し、会話を開いただけではプロセスが起動しないことをテストに入れる。
+
+## 確かめたこと
+
+人間が実物で走らせた（2026-12-06、Windows、SDK 0.3.337、Claude Code 2.1.337、Node 24.15）。確かめのスクリプトと出力の全体は、捨てる前提で作ったのでリポジトリに置いていない。
+
+| 項目 | 結果 | 設計への影響 |
+|---|---|---|
+| 発言の `uuid` と `sessionId` | 付けた `uuid` が、ストリーム（`isReplay`）と会話ログに同じ値で出た。`sessionId` は起動の前に決められた。`--replay-user-messages` は既定で付かない | 送信の照合は設計どおり。`extraArgs` で足す。`sessionId` は `resume` と一緒に渡せない |
+| `/clear` | `conversation_reset` の後に新しい id の `init` が届き、会話ログは別のファイルになった | 同じ会話に id を連ねる。設計どおり |
+| `/compact` | id は変わらない。`init` がもう一度届く。`compact_boundary` の uuid はストリームと会話ログで同じ | id の列は増えない。id が同じ `init` を起動に数えない |
+| `resumeSessionAt` | 同じ id、同じファイルで、戻った先が子を 2 つ持つ枝になった | 推測が当たった。その場の rewind を出す |
+| fork | `query()` の `forkSession` は新しい id と新しいファイルを作り、元は変わらない。関数の `forkSession()` は起動せず 12 ミリ秒で、uuid を振り直し、undo の履歴を写さない | fork は関数で作る。分かれ目を両側の id で覚える。fork より前へのファイルの rewind は断る |
+| SDK と CLI の行き来 | どちら向きも、同じ id で同じ会話ログに続いた | 引き取りと「端末で続ける」は設計どおり |
+| フック | コールバックは呼ばれ、ストリームには出ない。設定の command 型は `hook_started` と `hook_response` が出て、失敗は `outcome: error` と `exit_code`、時間切れは `cancelled`。`--settings` と `--mcp-config` は JSON の文字列で通った | 口の重なりは無い。健全性は `outcome` で数える。端末へは引数で渡せる |
+| 読む関数 | 起動は 0。`listSessions({ dir })` だけ git を 1 回起動した。`getSessionInfo` は 2 ミリ秒。`getSessionMessages` は 313MB で約 0.5 秒で、`limit` を付けても同じ | 推測が外れた点。一覧は索引ではなく SDK の関数で出す。`dir` を付けない。ページ送りは索引で読む |
+| 身元と上限 | `accountInfo()` は最初の送信の前から `email`、`organization`（uuid）、`subscriptionType` を返す。`initializationResult()` に `pid` と `commands`。`rate_limit_event` に `status`、`utilization`、`resetsAt` | 見分けるキーは設計どおり。PID を公開の口から取る。使用率を出せる |
+| 同時の書き込み | 2 つの `--resume` で行は欠けず、葉が 2 つの枝になった | 推測が外れた点。書き手を 1 つにする理由を「欠ける」から「黙って枝に分かれる」に直した |
+| node-pty | Windows で、起動、出力、`/exit` での終了（終了コード 0）を受け取れた。`--resume` だけで会話ログに 7 行足された | 端末は設計どおり。移した直後の追記をターンに数えない |
+| 実行ファイル | `query()` は同梱の `claude.exe`（381MB）を起動する。PATH の `claude` とは別 | 「決めてもらうこと」の 1 |
+
+まだ確かめていないもの。
+
+- 同じアカウントに 2 つの置き場所から別々にサインインしたとき、互いのログインが失効しないか（人間の操作が要る）。
+- 別のアカウントでの `resume` が通るか。思考の署名が別の組織で通るか。上限に達したとき（`rejected`）の知らせの形。
+- 端末の TUI の中の `/clear`・`/branch`・`/resume` で、引数で渡したフックの SessionStart が届くか。http 型のフックを引数で渡せるか。
+- 初めてのディレクトリで端末に出る信頼の確認（今回は出なかった）。Mac の全部（node-pty、Keychain、プロセスの問い合わせ）。
+
+## 決めたこと
+
+| 点 | 決めたこと |
+|---|---|
+| Claude Code に触る実装の置き場所 | 新しいパッケージ `claude-link/` を作り、`server` が依存する。`@anthropic-ai/claude-agent-sdk` は `claude-link` にだけ許す |
+| 契約の型の持ち主 | 型は `sdk` に置き、`server` と `claude-link` は `sdk` の型だけを読む |
+| 動いている端末のセッションへの送信 | 出さない。操作したければ、終了してから引き取る |
+| 持つセッションのプロセスの持ち主 | まずサーバーの中で持つ。`driver` の入出力の約束は、別プロセスの番人に差し替えられる形にしておく |
+| 持つセッションが利用者の設定を読むか | 読む（user・project・local） |
+| 見るだけのセッションのフック | 既定では何も足さない。任意の連携のプラグインは後で作る |
+| clear の後の会話 | 同じ会話に連ね、履歴に区切りを入れる |
+| アカウントの持ち方 | 置き場所を分け、起動のたびに選ぶ。durun-os はトークンに触れない |
+| 上限に達したときの「別のアカウントで続ける」 | 人間の操作でだけ動かし、区分をまたぐときは確かめる |
+| durun-os をほかの人に配るか | 配らない。自分の PC で自分のアカウントにだけ使う |
+| 端末のプロセスの持ち主 | `server` が持ち、外のモジュールに `node-pty` を足す。持つセッションと同じ場所で、書き手の受け渡しを 1 か所で決める |
+| 端末のプロセスへフックと MCP を渡すか | 起動の引数に JSON で渡す（`--settings`、`--mcp-config`）。環境には残らない |
+| 身元を知るためだけの起動 | しない。そのアカウントで初めて会話を起動したついでに覚え、それまでは「分からない」と出す |
+| 持つセッションと端末で使う実行ファイル | どちらも PATH の `claude`（`query()` に `pathToClaudeCodeExecutable` を渡す）。同じ会話ログに書くバージョンを 1 つにする。SDK とバージョンがずれたら、起動のたびに比べて診断に出す |

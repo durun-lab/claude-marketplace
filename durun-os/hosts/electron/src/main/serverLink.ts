@@ -7,6 +7,8 @@ import { readSse } from './sse.ts';
 
 const RECONNECT_MS = 3000;
 const FETCH_TIMEOUT_MS = 3000;
+/** 会話ログが大きいと履歴の読みに時間がかかるので、ほかの問いより長く待つ。 */
+const CONVERSATION_TIMEOUT_MS = 15_000;
 
 type Options = {
   base: string;
@@ -76,6 +78,13 @@ export const linkServer = (opts: Options) => {
     setLeases: (rows: PaneLease[]): void => {
       leases = rows;
       pushLeases();
+    },
+    /** 会話の口。サーバーの答えをそのまま返し、失敗は理由つきで reject する。 */
+    conversations: async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> => {
+      const res = await fetch(`${opts.base}${path}`, { method, headers: headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(CONVERSATION_TIMEOUT_MS) });
+      const value = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(value.error ?? `${path} ${res.status}`);
+      return value;
     },
     sessions: async (): Promise<SessionLite[]> => {
       try {

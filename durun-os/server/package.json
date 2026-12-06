@@ -9,5 +9,9 @@
   "scripts": {
     "start": "node src/main.ts"
   },
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@durun-os/claude-link": "workspace:*",
+    "@durun-os/sdk": "workspace:*"
+  }
 }

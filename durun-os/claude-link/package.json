@@ -1,0 +1,16 @@
+{
+  "name": "@durun-os/claude-link",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Claude Code との中継。持つセッションの起動と入出力、会話ログの読み、OS の差",
+  "type": "module",
+  "exports": {
+    "./driver": "./src/driver.ts",
+    "./transcript": "./src/transcript.ts",
+    "./platform": "./src/platform.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@durun-os/sdk": "workspace:*"
+  }
+}

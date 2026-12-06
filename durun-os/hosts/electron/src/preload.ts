@@ -11,6 +11,14 @@ const api: ShellApi = {
   onLayout: (fn) => on<{ doc: LayoutDoc; history: History }>('layout', (v) => fn(v.doc, v.history)),
   saveState: (leafId, version, value) => ipcRenderer.send('state', leafId, version, value),
   sessions: () => ipcRenderer.invoke('sessions'),
+  conversations: {
+    list: () => ipcRenderer.invoke('conversations:list'),
+    start: (opts) => ipcRenderer.invoke('conversations:start', opts),
+    send: (id, msg) => ipcRenderer.invoke('conversations:send', id, msg),
+    page: (id, opts) => ipcRenderer.invoke('conversations:page', id, opts),
+    interrupt: (id) => ipcRenderer.invoke('conversations:interrupt', id),
+    answer: (id, pendingId, answer) => ipcRenderer.invoke('conversations:answer', id, pendingId, answer),
+  },
   bus: {
     declare: (apps) => ipcRenderer.send('bus:declare', apps),
     awake: (apps) => ipcRenderer.send('bus:awake', apps),

@@ -1,0 +1,128 @@
+// セッション（Claude Code との会話）の契約。アプリは ctx.host.sessions だけを見て、Claude Code の形式を知らない。
+// サーバーと claude-link もこの型を読む（型だけ）。設計は docs/session-sdk.md。
+
+/** 差分の受け手。差分は版が 1 つずつ続くときだけ届き、飛んだら全量が snapshot で届く。 */
+export type ResourceWatcher<V, P> = {
+  snapshot: (value: V, rev: number) => void;
+  delta: (patch: P, rev: number) => void;
+};
+
+/** durun-os が振る会話の id。Claude Code の session id が変わっても変わらない。 */
+export type ConversationId = string;
+export type ItemId = string;
+export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
+export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release';
+/** その会話に今できること。できないときは理由を持つ。 */
+export type Can = Record<Op, true | { no: string }>;
+
+/** 人間の答えを待っているもの。照合のキーは toolUseId の 1 つだけ。中身は単位 C で決める。 */
+export type Question = { question: string; options?: { label: string; description?: string }[]; multiSelect?: boolean };
+export type Pending = { id: string; kind: 'permission'; tool: string; input: unknown } | { id: string; kind: 'question'; questions: Question[] };
+export type PendingAnswer = { kind: 'permission'; allow: boolean; message?: string } | { kind: 'question'; answers: Record<string, string> };
+
+/** byEvent はフックの種類ごとの、来るはずだった数と来た数。 */
+export type HookCount = { expected: number; received: number; failed: number; lastAt?: number; lastError?: string };
+export type HookHealth = { state: 'ok' | 'degraded' | 'silent' | 'off'; byEvent: Record<string, HookCount> };
+export type HookEvent = { conversation: ConversationId; name: string; at: number; payload: unknown; from: 'callback' | 'stream' | 'http' };
+
+export type Conversation = {
+  id: ConversationId;
+  ownership: 'owned' | 'observed';
+  state: ConversationState;
+  /** 今の Claude Code の session id。同定には使わず、表示と「端末で続ける」に使う。 */
+  claudeSessionId: string;
+  cwd: string;
+  title: string;
+  /** 分かれた元。fork と、別の会話として切り出した rewind で付く。 */
+  origin?: { conversation: ConversationId; at: ItemId; kind: 'fork' | 'rewind' };
+  /** 利用者とアプリが付けた情報。キーは「アプリの id.名前」。 */
+  labels: Record<string, string>;
+  pending: Pending[];
+  can: Can;
+  hooks: HookHealth;
+  /** 止まった理由など、state だけでは伝わらないこと。 */
+  reason?: string;
+  updatedAt: number;
+};
+
+/** 項目の中身。Claude Code の content block を、アプリが描ける形に写したもの。 */
+export type Part =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'toolUse'; id: string; name: string; input: unknown }
+  | { type: 'toolResult'; toolUseId: string; text: string; isError?: boolean }
+  | { type: 'unknown'; label: string };
+
+export type Attachment = { name: string; mediaType: string; data: string };
+export type Sender = { kind: 'human' | 'app' | 'agent' | 'workflow'; id?: string };
+
+export type Item = {
+  id: ItemId;
+  /** 表示している枝の中の通し番号。ページ送りの位置に使う。 */
+  seq: number;
+  kind: 'user' | 'assistant' | 'tool' | 'compact' | 'clear' | 'notice' | 'unknown';
+  at: number;
+  sender?: Sender;
+  parts: Part[];
+  subagent?: string;
+  /** 書き途中。確定すると同じ id で draft の無い項目が届く。 */
+  draft?: boolean;
+  /** この項目から分かれた別の枝の数。 */
+  branches?: number;
+};
+
+export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
+export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
+export type ConversationsPatch = { upsert: Conversation[]; remove: ConversationId[] };
+export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed'; reason?: string; item?: ItemId };
+/** 送信の状態の変わったものだけを、clientId ごとに置き換える差分。 */
+export type DeliveriesPatch = { upsert: Delivery[] };
+
+/** バスの資源の名前。一覧は conversations、履歴は conversation/<id>。 */
+export type ConversationsResource = 'conversations';
+export type ConversationResource = `conversation/${ConversationId}`;
+
+export type StartOptions = { cwd: string; prompt?: string; model?: string; permissionMode?: string };
+export type SendMessage = { clientId: string; text: string; attachments?: Attachment[] };
+export type PageOptions = { before?: number; limit?: number; leaf?: ItemId };
+export type Command = { name: string; description: string; argumentHint?: string };
+
+/** capability sessions。読むだけで、claude を起動しない。 */
+export type SessionsHost = {
+  list: () => Promise<Conversation[]>;
+  watch: (w: ResourceWatcher<Conversation[], ConversationsPatch>) => void;
+  history: {
+    /** before を省くと末尾の 1 ページ。leaf を渡すと別の枝を読む。 */
+    page: (id: ConversationId, opts?: PageOptions) => Promise<HistoryPage>;
+    watch: (id: ConversationId, w: ResourceWatcher<HistoryPage, HistoryPatch>) => void;
+    branches: (id: ConversationId, at: ItemId) => Promise<{ leaf: ItemId; preview: string; at: number }[]>;
+  };
+  /** 起きたフックを受ける。受けるだけで、Claude Code の動きは変えない。 */
+  hooks: { on: (name: string, fn: (e: HookEvent) => void) => void };
+  label: (id: ConversationId, key: string, value: string | undefined) => Promise<void>;
+};
+
+/** capability sessions.control。起動を伴う操作はこちらにだけ置く。 */
+export type SessionsControl = {
+  start: (opts: StartOptions) => Promise<Conversation>;
+  /** ユーザーの発言として送る。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
+  send: (id: ConversationId, msg: SendMessage) => Promise<Delivery>;
+  onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
+  /** 一覧は覚えた値を返し、起動しない。 */
+  commands: (id: ConversationId) => Promise<Command[]>;
+  command: (id: ConversationId, name: string, args?: string) => Promise<Delivery>;
+  answer: (id: ConversationId, pendingId: string, answer: PendingAnswer) => Promise<void>;
+  interrupt: (id: ConversationId) => Promise<void>;
+  compact: (id: ConversationId, instructions?: string) => Promise<void>;
+  clear: (id: ConversationId) => Promise<void>;
+  fork: (id: ConversationId, opts?: { at?: ItemId }) => Promise<Conversation>;
+  /** files が真なら、その時点のファイルにも戻す。as が fork なら元の会話を残して別の会話にする。 */
+  rewind: (id: ConversationId, opts: { to: ItemId; files: boolean; as: 'inPlace' | 'fork' }) => Promise<Conversation>;
+  resume: (id: ConversationId) => Promise<void>;
+  stop: (id: ConversationId) => Promise<void>;
+  /** 見るだけのセッションを引き取る。release は逆向きで、durun-os の端末か OS の端末で続ける。 */
+  adopt: (id: ConversationId) => Promise<Conversation>;
+  release: (id: ConversationId, opts: { to: 'terminal' | 'external' }) => Promise<void>;
+  setModel: (id: ConversationId, model: string) => Promise<void>;
+  setPermissionMode: (id: ConversationId, mode: string) => Promise<void>;
+};

@@ -1,4 +1,5 @@
 // アプリが使ってよいものの全部。アプリはこのパッケージだけに依存する（VS Code の vscode.d.ts と同じ考え）。
+import type { ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
 /** 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。 */
 export type Intent = { action: 'view'; type: string; target?: string };
@@ -21,7 +22,8 @@ export type PaneView = {
   agentDoing?: string;
 };
 
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'resources' | 'settings';
+/** sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。 */
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -31,11 +33,6 @@ export type AppEvent = { name: string; source: string; resource?: string; rev?: 
 
 export type ResourceSnapshot<V = unknown> = { rev: number; value: V };
 
-/** 差分の受け手。差分は版が 1 つずつ続くときだけ届き、飛んだら全量が snapshot で届く。 */
-export type ResourceWatcher<V, P> = {
-  snapshot: (value: V, rev: number) => void;
-  delta: (patch: P, rev: number) => void;
-};
 
 // ─── 設定 ───────────────────────────────────────────────────────────────
 // 項目はスキーマで宣言し、画面はスキーマから作る（VS Code の contributes.configuration、GNOME の gsettings と同じ考え）。
@@ -150,7 +147,8 @@ export type HostFor<M extends AppManifest> = {
   resources: 'resources' extends M['capabilities'][number] ? ResourcesApi : undefined;
   storage: 'storage' extends M['capabilities'][number] ? { save: (value: unknown) => void } : undefined;
   browserPane: 'browserPane' extends M['capabilities'][number] ? PaneHost : undefined;
-  sessions: 'sessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
+  sessions: 'sessions' extends M['capabilities'][number] ? SessionsHost & ('sessions.control' extends M['capabilities'][number] ? SessionsControl : unknown) : undefined;
+  liveSessions: 'liveSessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
   settings: 'settings' extends M['capabilities'][number] ? SettingsHost : undefined;
 };
 
@@ -184,6 +182,9 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   /** 合わなければ undefined を返し、保存値を捨てて初期状態で開く。 */
   migrate?: (old: unknown, fromVersion: number) => S | undefined;
 };
+
+// 会話の契約。
+export type * from './sessions.ts';
 
 // 部品とその props の型。見た目はスキン（<html data-skin>）に従う。
 export * from '@durun-os/ui';

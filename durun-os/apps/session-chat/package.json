@@ -2,7 +2,7 @@
   "name": "@durun-os/app-session-chat",
   "private": true,
   "version": "0.0.0",
-  "description": "セッションのチャット（互換）",
+  "description": "セッションのチャット。会話の一覧、履歴、送信欄",
   "exports": {
     ".": "./src/index.tsx"
   },

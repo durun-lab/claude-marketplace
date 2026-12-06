@@ -1,0 +1,108 @@
+// 会話の見出し、操作、答えの場所、送信欄、新しい会話。操作の可否は can だけで決める。
+import { Button, type Conversation, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
+import { useState } from 'preact/hooks';
+import type { Sessions } from './hooks.ts';
+import { hookDetail, hookLabel, ownerLabel, stateLabel, whyNot } from './model.ts';
+
+const newClientId = (): string => crypto.randomUUID();
+
+type Fail = (message: string) => void;
+
+/** 失敗は画面の 1 か所に出す。 */
+const guarded = (fail: Fail, run: () => Promise<unknown>): void => {
+  fail('');
+  run().catch((e: Error) => fail(e.message));
+};
+
+export const Head = ({ c }: { c: Conversation }) => (
+  <div class="session-chat-head">
+    <span class="session-chat-title">{c.title}</span>
+    <span class="session-chat-chip">{stateLabel(c)}</span>
+    <span class="session-chat-chip">{ownerLabel(c)}</span>
+    <span class="session-chat-chip" title={hookDetail(c.hooks)}>
+      フック {hookLabel(c.hooks)}
+    </span>
+    {c.reason && <span class="session-chat-reason">{c.reason}</span>}
+  </div>
+);
+
+export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions; fail: Fail }) => {
+  const op = (id: string, label: string, name: Parameters<typeof whyNot>[1], run: () => Promise<unknown>): ToolItem => {
+    const no = whyNot(c, name);
+    return { id, label, title: no ?? label, disabled: no !== undefined, onClick: () => guarded(fail, run) };
+  };
+  return (
+    <Toolbar
+      items={[
+        op('interrupt', '中断', 'interrupt', () => sessions.interrupt(c.id)),
+        op('resume', '再開', 'resume', () => sessions.resume(c.id)),
+        'sep',
+        op('compact', '圧縮', 'compact', () => sessions.compact(c.id)),
+        op('fork', '分岐', 'fork', () => sessions.fork(c.id)),
+        'sep',
+        op('adopt', '引き取る', 'adopt', () => sessions.adopt(c.id)),
+      ]}
+    />
+  );
+};
+
+/** 人間の答えを待っているもの。答えは can.answer が真のときだけ出す。 */
+export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions; fail: Fail }) => {
+  if (c.pending.length === 0) return null;
+  const no = whyNot(c, 'answer');
+  return (
+    <div class="session-chat-pending">
+      {c.pending.map((p) =>
+        p.kind === 'permission' ? (
+          <div key={p.id} class="session-chat-ask">
+            <span class="session-chat-askname">{p.tool} の許可</span>
+            <Button compact disabled={no !== undefined} title={no} onClick={() => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'permission', allow: true }))}>
+              許す
+            </Button>
+            <Button compact disabled={no !== undefined} title={no} onClick={() => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'permission', allow: false }))}>
+              断る
+            </Button>
+          </div>
+        ) : (
+          <div key={p.id} class="session-chat-ask">
+            <span class="session-chat-askname">{p.questions.map((q) => q.question).join(' / ')}</span>
+          </div>
+        ),
+      )}
+    </div>
+  );
+};
+
+/** can.send が偽なら入力欄を出さず、理由だけを出す。 */
+export const Composer = ({ c, sessions }: { c: Conversation; sessions: Sessions }) => {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const no = whyNot(c, 'send');
+  if (no !== undefined) return <div class="session-chat-nosend">{no}</div>;
+  const send = (): void => {
+    if (!text.trim()) return;
+    setError('');
+    sessions.send(c.id, { clientId: newClientId(), text }).then(() => setText(''), (e: Error) => setError(e.message));
+  };
+  return (
+    <div class="session-chat-composer" onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && send()}>
+      <TextArea value={text} onInput={setText} rows={3} placeholder="発言（Ctrl+Enter で送る）" />
+      <div class="session-chat-composer-row">
+        <span class="session-chat-error">{error}</span>
+        <Button primary onClick={send} disabled={!text.trim()}>
+          送る
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+export const NewConversation = ({ cwd, setCwd, onStart, error }: { cwd: string; setCwd: (v: string) => void; onStart: () => void; error: string }) => (
+  <div class="session-chat-new">
+    <TextInput value={cwd} onInput={setCwd} onEnter={onStart} placeholder="作業フォルダ" />
+    <Button onClick={onStart} disabled={!cwd.trim()}>
+      新しい会話
+    </Button>
+    {error && <div class="session-chat-error">{error}</div>}
+  </div>
+);

@@ -4,6 +4,7 @@ packages:
   - system
   - shell
   - server
+  - claude-link
   - hosts/*
   - apps/*
 

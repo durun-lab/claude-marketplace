@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { AppManifest, Intent, PaneView, Rect, SessionLite, SettingValue } from '@durun-os/sdk';
+import type { AppManifest, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SendMessage, SessionLite, SettingValue, StartOptions } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -134,6 +134,16 @@ export type BusLink = {
   onMessage: (fn: (m: BusMessage) => void) => void;
 };
 
+/** 会話の HTTP の口。失敗は reject で、理由を Error の message に入れる。 */
+export type ConversationsLink = {
+  list: () => Promise<Conversation[]>;
+  start: (opts: StartOptions) => Promise<Conversation>;
+  send: (id: string, msg: SendMessage) => Promise<Delivery>;
+  page: (id: string, opts: PageOptions) => Promise<HistoryPage>;
+  interrupt: (id: string) => Promise<void>;
+  answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
+};
+
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
 export type ShellApi = {
   boot: () => Promise<Boot>;
@@ -141,6 +151,8 @@ export type ShellApi = {
   onLayout: (fn: (doc: LayoutDoc, history: History) => void) => void;
   saveState: (leafId: string, version: number, value: unknown) => void;
   sessions: () => Promise<SessionLite[]>;
+  /** 会話（持つセッション）。HTTP はホストが話し、一覧と履歴の差分は bus の資源で届く。 */
+  conversations: ConversationsLink;
   bus: BusLink;
   ready: () => void;
   reportSwitch: (ms: number) => void;

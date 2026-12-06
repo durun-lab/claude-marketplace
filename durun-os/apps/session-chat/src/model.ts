@@ -1,0 +1,62 @@
+// 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
+import type { Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op } from '@durun-os/sdk';
+
+const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
+
+/** 書き途中から確定への置き換えは同じ id の update で届く。無い id の update は末尾に足す。 */
+export const applyHistory = (items: Item[], p: HistoryPatch): Item[] => {
+  const removed = new Set(p.remove ?? []);
+  const updates = new Map((p.update ?? []).map((i) => [i.id, i]));
+  const next = items.filter((i) => !removed.has(i.id)).map((i) => updates.get(i.id) ?? i);
+  const known = new Set(next.map((i) => i.id));
+  const added = [...(p.update ?? []), ...(p.append ?? [])].filter((i) => !known.has(i.id));
+  return [...next, ...new Map(added.map((i) => [i.id, i])).values()].sort(bySeq);
+};
+
+/** 古い分のページを前に足す。すでにある id は今の中身を残す。 */
+export const prependOlder = (items: Item[], older: Item[]): Item[] => {
+  const known = new Set(items.map((i) => i.id));
+  return [...older.filter((i) => !known.has(i.id)), ...items].sort(bySeq);
+};
+
+export const applyList = (list: Conversation[], p: ConversationsPatch): Conversation[] => {
+  const gone = new Set([...p.remove, ...p.upsert.map((c) => c.id)]);
+  return [...p.upsert, ...list.filter((c) => !gone.has(c.id))].sort((a, b) => b.updatedAt - a.updatedAt);
+};
+
+const STATE_LABEL: Record<Conversation['state'], string> = {
+  starting: '起動中',
+  idle: '待機',
+  working: '作業中',
+  waiting: '答え待ち',
+  stopped: '停止',
+  failed: '失敗',
+  unknown: '不明',
+};
+export const stateLabel = (c: Conversation): string => STATE_LABEL[c.state];
+
+export const ownerLabel = (c: Conversation): string => (c.ownership === 'owned' ? '持つ' : '見るだけ');
+
+const HOOK_LABEL: Record<HookHealth['state'], string> = { ok: '正常', degraded: '一部欠け', silent: '無音', off: '未接続' };
+export const hookLabel = (h: HookHealth): string => HOOK_LABEL[h.state];
+
+/** フックの種類ごとの、来た数 / 来るはずだった数。 */
+export const hookDetail = (h: HookHealth): string =>
+  Object.entries(h.byEvent)
+    .map(([name, c]) => `${name} ${c.received}/${c.expected}${c.failed ? `（失敗 ${c.failed}）` : ''}`)
+    .join('\n');
+
+/** できない操作の理由。できるなら undefined。 */
+export const whyNot = (c: Conversation, op: Op): string | undefined => {
+  const v = c.can[op];
+  return v === true ? undefined : v.no;
+};
+
+const SUMMARY_MAX = 80;
+
+/** ツールの入力を 1 行にする。長ければ切る。 */
+export const inputSummary = (input: unknown): string => {
+  const s = typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
+  const one = s.replace(/\s+/g, ' ');
+  return one.length > SUMMARY_MAX ? `${one.slice(0, SUMMARY_MAX)}…` : one;
+};
