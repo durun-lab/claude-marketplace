@@ -524,7 +524,7 @@ flowchart TB
 type LayoutNode =
   | { id: string; kind: "leaf"; app: AppId; intent: Intent }
   | { id: string; kind: "container"; layout: string; props: unknown; children: string[] };
-// 作業場（仮想デスクトップ）ごとに根を持ち、OS のウィンドウはどの作業場を出すかを持つ。
+// デスクトップごとに根を持ち、OS のウィンドウはどのデスクトップを出すかを持つ。
 // 読み込み時に、親が 1 つ、循環なし、宙に浮いた id なしを検証する。
 type LayoutDoc = {
   version: 2;

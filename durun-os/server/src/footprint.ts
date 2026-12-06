@@ -1,4 +1,4 @@
-// durun-os が利用者の環境に置いたものの記録（Homebrew の receipt と同じ形）。足したときに書き、外すときは逆順にたどる。記録に無いものには触らない。
+// フットプリント: durun-os が利用者の環境に置いたものの記録（Homebrew の receipt と同じ形）。足したときに書き、外すときは逆順にたどる。記録に無いものには触らない。
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';

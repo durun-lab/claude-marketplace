@@ -411,7 +411,7 @@ stateDiagram-v2
 - アカウントの表。durun-os は id、ラベル、種類、区分（仕事・個人など）、最後に見た身元を持つ。種類は「既定」（環境変数を渡さない。端末のいつものログイン）、「プロファイル」（A）、「API キー」（E）。
 - 置き場所は durun-os のデータディレクトリの `accounts/<id>/` にする。人間が今使っている退避先（`~/.claude-accounts`）とは分ける。退避先は切り替えのたびに項目を消す決まりなので、同じ場所を使うと durun-os のログインが消える。
 - サインインでは、置き場所を指した対話の `claude` を durun-os の端末で開き、人間が `/login` する。サインインは Anthropic の画面で終わり、durun-os が知るのは端末のプロセスが終わったことだけで、身元はそのアカウントで初めて会話を起動したときに覚える。サインアウトも人間が `/logout` する。
-- `/login` で今のログインを失わない仕組み（要点集 03）は要らなくなる。A では置き場所が別なので、足したアカウントへのサインインがほかのログインを上書きしない。既定の項目に対する端末の `/login` は今までどおり上書きするが、durun-os は既定の項目に触れず、守りもしない。フックを足さないので、「環境への足跡」と「フック」の節の決まりは変わらない。
+- `/login` で今のログインを失わない仕組み（要点集 03）は要らなくなる。A では置き場所が別なので、足したアカウントへのサインインがほかのログインを上書きしない。既定の項目に対する端末の `/login` は今までどおり上書きするが、durun-os は既定の項目に触れず、守りもしない。フックを足さないので、「環境へのフットプリント」と「フック」の節の決まりは変わらない。
 - 身元は持つセッションを起動したついでに `accountInfo()`（`email`、組織の uuid の `organization`、`subscriptionType`。最初の送信の前から返る）で聞いて覚える。聞き直すのは起動、resume、認証の失敗、上限の知らせのときで、身元を読むためだけの起動はしない。覚えている身元と違えば会話に印を出し、次の送信を `held` にして人間に確かめる。既定のアカウントは、外のスクリプトが入れ替えることがあるため。見分けるキーはメールと組織の組にする。
 - 排他（要点集 05）。入れ替えをしないので、資格情報のロックは持たない。サインイン中の置き場所でセッションを起動しないことだけを、サーバーの中で守る。
 - 起動の環境変数は `driver` の 1 つの関数で作る。`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` を外してから、選んだアカウントの分だけを足す。環境変数のトークンは資格情報の項目より優先されるため。
@@ -534,7 +534,9 @@ export type PtyHost = {
 - 会話ごとの書き手の表と、`none` を必ず経る受け渡し。SDK と TUI のどちらも同じ 1 つの関数から、同じ環境変数で起動する。
 - 端末の間も会話を同じ画面で追い、送信欄だけを止める見せ方。端末と `session-chat` を並べて開ける。端末のプロセスへ、フックと MCP を引数の JSON で渡す形。
 
-## 環境への足跡
+## 環境へのフットプリント
+
+フットプリント（footprint）は、durun-os が利用者の環境に置いたもの（設定・フック・MCP の登録・ファイル）の記録。足したときに `footprint.json` へ書き、後でその記録だけをたどって確実に外せるようにする。記録に無いものは外さない。
 
 | 足すもの | 場所 | 外し方 |
 |---|---|---|
@@ -545,7 +547,7 @@ export type PtyHost = {
 
 足さないもの: `~/.claude/settings.json` の書き換え、既定の資格情報の項目への読み書き、statusLine、全セッションに載る MCP の登録、`crossSessionInbound` の設定、`--settings` のファイル、`--bg` のジョブ。durun-os の MCP ツールとフックは、持つセッションの起動のたびに `query()` のオプションで渡す。
 
-- 足したものは足したときに `footprint.json`（データディレクトリの中）へ書く。アンインストールはこの記録を逆順にたどる。記録に無いものには触らない。今の足跡は `durun-os os footprint` で一覧する。
+- 足したものは足したときに `footprint.json`（データディレクトリの中）へ書く。アンインストールはこの記録を逆順にたどる。記録に無いものには触らない。今のフットプリントは `durun-os os footprint` で一覧する。
 実装で決めたこと（`server/src/footprint.ts`、`footprintCommands.ts`）:
 
 - 記録の種類は 4 つ。`file`、`dir`（再帰で消す）、`json-key`（JSON の項目。記録した値と同じときだけ消し、利用者が書き換えていれば `changed` として残す）、`command`（`claude plugin uninstall` のような外すコマンド。シェルを経ない）。
@@ -637,7 +639,7 @@ export type PtyHost = {
 | E フック | 3 つの口のまとめ、来るはずの数の照合、`HookHealth` | `server`、`claude-link/driver` | 1 |
 | F 見るだけ | 一覧、状態、引き取り、OS の端末で続ける | `claude-link/platform`、`server` | A、G |
 | G OS の差 | `platform` の Windows と Mac の実装とテスト | `claude-link/platform` | 1 |
-| H 足跡 | `footprint.json`、`os footprint`、外す手順、連携のプラグイン | `server` | E |
+| H フットプリント | `footprint.json`、`os footprint`、外す手順、連携のプラグイン | `server` | E |
 | I 画面 | `session-chat` の一覧、履歴、送信欄、答えの画面、フックの印 | `apps/session-chat` | 1（型だけ） |
 | K 端末 | 端末のプロセス、出力の流し直し、書き手の表と受け渡し、capability `pty`、`apps/terminal`（xterm.js） | `server`、`sdk`、`apps/terminal` | 1、F、G |
 | J アカウント | アカウントの表、起動の環境変数、身元の照合、別のアカウントで続ける、テストの隔離 | `claude-link/driver`、`claude-link/platform`、`server` | 1、G |
