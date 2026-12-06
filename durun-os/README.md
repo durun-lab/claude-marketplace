@@ -88,6 +88,6 @@ DURUN_OS_EVAL="document.documentElement.dataset.skin='98'" DURUN_OS_SHOT=C:/tmp/
 | `DURUN_OS_EVAL` | シェルの中でスクリプトを動かす（クリックの代わり） |
 | `DURUN_OS_SHOT=path` / `DURUN_OS_QUIT_AFTER_SHOT=1` | 起動 4 秒後に画面を撮る（切り離した窓も入る） / 撮ったら終える |
 | `DURUN_OS_SHOT_DELAY=ミリ秒` | 撮るまでの待ちを延ばす |
-| `DURUN_OS_SUSPEND_AFTER=ミリ秒` | 裏に回った葉を suspended に落とすまでの時間。コントロールパネルの「裏に回った窓を休ませるまでの分」（既定 5 分）より勝つ |
+| `DURUN_OS_SUSPEND_AFTER=ミリ秒` | 裏に回った葉を suspended に落とすまでの時間。コントロールパネルの「自動休止」（既定 5 分）より勝つ |
 | `DURUN_OS_LOG_METRICS=1` | 2 秒ごとに、メモリ・プロセス数・葉の内訳（active / hidden / suspended / failed）を標準出力へ出す |
 | `DURUN_OS_RESIZE=ミリ秒:幅:高さ` | 起動してから、ホストの窓の大きさを変える（整列の追従を試す） |

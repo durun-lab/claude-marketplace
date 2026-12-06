@@ -396,9 +396,10 @@ flowchart LR
 - キーは「範囲.名前」にし、アプリが足す項目は「アプリの id.」で始める。重なったキーと誤ったスキーマは、起動のときに落として理由をコンソールに出す。アプリがシステムの項目を横取りできない。
 - 値の権威はメインに置き、木と同じく全部の窓の画面へ配る。スキーマを知っているのは画面なので、画面が起動のときにアプリの項目をメインへ知らせ（`settings:declare`）、メインはシステムの項目と合わせて書く値を検証する。知らされるまではシステムの項目だけを書ける。
 - アプリは capability `settings` で読み書きと購読をする。購読の解除は葉を閉じるときにシステムがする。
-- 保存の形は `{ version: 1, values }`。形を変えたら版を上げ、`migrateSettings` で読み替える。
+- 保存の形は `{ version: 2, values }`。形を変えたら版を上げ、`migrateSettings` で読み替える。版 1 の `notes.newestFirst`（真偽）は `notes.order`（`newest` / `oldest`）に、`windows.tearOffRatio`（0.5）は `windows.tearOffThreshold`（50）に移す。
+- 項目名は文にせず、機能の名前（名詞）にする。時間・回数・割合は値の側に `unit`（`分`、`回`、`%`）として出す（先例: iPhone の「自動ロック 1 分」）。説明は項目名に書かず `help` に書き、コントロールパネルの左の欄（XP の作業の欄）に、いま操作している（フォーカスのある、または押した・動かした）項目のものだけを出す。何も操作していないときは出さない。`SettingSchema` の `description` は使われていなかったので `help` に置き換えた。
 
-最初の項目は `appearance.skin`（`xp` / `98`、`<html data-skin>` に当てる）、`windows.fitOnResize`（整列した窓の追従）、`windows.tearOffRatio`（切り離すはみ出しの割合）。アプリの項目の例は `notes.newestFirst`。
+最初の項目は `appearance.skin`（`xp` / `98`、`<html data-skin>` に当てる）、`windows.fitOnResize`（整列した窓の追従）、`windows.tearOffThreshold`（切り離しのしきい値、% の数）。アプリの項目の例は `notes.order`（並び順、enum）。
 
 ### 周辺機器とネットワークからの操作（MIDI・OSC）
 
