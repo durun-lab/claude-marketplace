@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createTranscriptReader, readHistory } from '../src/transcript.ts';
+import { createTranscriptReader, listClaudeSessions, readHistory, transcriptEntrypoint } from '../src/transcript.ts';
 import type { Line } from '../src/transcript/lines.ts';
 
 type Content = NonNullable<Line['message']>['content'];
@@ -62,6 +62,18 @@ test('枝分かれは最後の行の枝を既定で返し、分かれ目に bran
   const [other] = await r.branches(path, 'msg_2');
   assert.deepEqual({ leaf: other.leaf, preview: other.preview }, { leaf: 'u2', preview: '古い枝' });
   assert.deepEqual(ids(await r.readHistory(path, { leaf: other.leaf })), ['u1', 'msg_1', 'r1', 'msg_2', 'u2']);
+});
+
+test('locate は項目の id から、枝の上の位置と直前の行と最後の行の uuid を返す', async () => {
+  const path = write([...LINES, user('u2', 'a3', 7, '古い枝'), user('u3', 'a3', 8, '今の枝')]);
+  const r = createTranscriptReader();
+  assert.deepEqual(await r.locate(path, 'msg_1'), { item: 'msg_1', kind: 'assistant', index: 1, before: 'u1', last: 'a2' });
+  assert.deepEqual(await r.locate(path, 'u1'), { item: 'u1', kind: 'user', index: 0, last: 'u1' });
+  assert.deepEqual(await r.locate(path), { item: 'u3', kind: 'user', index: 5, before: 'a3', last: 'u3' });
+  // 別の枝の項目は、今の枝には無い。leaf を渡せば見える。
+  assert.equal(await r.locate(path, 'u2'), undefined);
+  assert.equal((await r.locate(path, 'u2', 'u2'))?.index, 5);
+  assert.equal((await r.readHistory(path)).total, 5);
 });
 
 test('last-prompt の leafUuid が最後の行より後ろにあれば、その葉を今の枝にする', async () => {
@@ -149,8 +161,8 @@ test('ファイルが縮んだら作り直し、無ければ空', async () => {
   assert.equal((await r.readHistory(path)).items.length, 4);
   writeFileSync(path, text([user('n1', null, 1)]));
   assert.deepEqual(ids(await r.readHistory(path)), ['n1']);
-  assert.deepEqual(await r.readHistory(join(tmp(), 'none.jsonl')), { items: [], hasMore: false, unreadable: 0 });
-  assert.deepEqual(await r.readHistory(undefined), { items: [], hasMore: false, unreadable: 0 });
+  assert.deepEqual(await r.readHistory(join(tmp(), 'none.jsonl')), { items: [], hasMore: false, unreadable: 0, total: 0 });
+  assert.deepEqual(await r.readHistory(undefined), { items: [], hasMore: false, unreadable: 0, total: 0 });
 });
 
 test('既定の readHistory は末尾のページを返し、before で古い分を読む', async () => {
@@ -227,4 +239,19 @@ test('会話ログの形が読めないときだけ SDK の関数に頼り、1 �
   const ok = createTranscriptReader({ sdkMessages });
   await ok.readHistory(write(LINES));
   assert.equal(calls, 1);
+});
+
+test('会話ログの入口は頭だけを読む。無いファイルや入口の無いログは undefined', () => {
+  assert.equal(transcriptEntrypoint(write([{ type: 'summary' }, { ...user('u1', null, 1), entrypoint: 'cli' }])), 'cli');
+  assert.equal(transcriptEntrypoint(write([user('u1', null, 1)])), undefined);
+  assert.equal(transcriptEntrypoint(join(tmp(), 'none.jsonl')), undefined);
+  assert.equal(transcriptEntrypoint(undefined), undefined);
+});
+
+test('会話の一覧は SDK の listSessions を dir を付けずに呼ぶ（dir を付けると git を起動する）', async () => {
+  const got: unknown[] = [];
+  const list = (async (o?: unknown) => (got.push(o), [])) as Parameters<typeof listClaudeSessions>[1];
+  await listClaudeSessions(50, list);
+  await listClaudeSessions(undefined, list);
+  assert.deepEqual(got, [{ limit: 50 }, {}]);
 });
