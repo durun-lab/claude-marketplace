@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { claudeConfigDir, findTranscript, type PlatformEnv, projectDirName, resolveClaudeExecutable, transcriptPathFor } from '../src/platform.ts';
+import {
+  claudeConfigDir,
+  findTranscript,
+  isSameProcess,
+  killProcessTree,
+  type PlatformEnv,
+  processStartTime,
+  projectDirName,
+  resolveClaudeExecutable,
+  resolveTranscriptPath,
+  runCommand,
+  stripParentSessionEnv,
+  transcriptPathFor,
+  withAccountEnv,
+} from '../src/platform.ts';
 
 const win: PlatformEnv = { os: 'win32', env: { PATH: 'C:\\Windows;C:\\Users\\me\\.local\\bin' }, home: 'C:\\Users\\me' };
 const mac: PlatformEnv = { os: 'darwin', env: { PATH: '/usr/bin:/Users/me/.local/bin' }, home: '/Users/me' };
@@ -33,4 +47,67 @@ test('PATH の claude を探す。Windows は claude.exe だけを見る', () =>
   assert.equal(resolveClaudeExecutable(win, (p) => p.endsWith('claude.cmd')), undefined);
   assert.equal(resolveClaudeExecutable(mac, (p) => p === '/Users/me/.local/bin/claude'), '/Users/me/.local/bin/claude');
   assert.equal(resolveClaudeExecutable({ ...mac, env: {} }, () => true), undefined);
+});
+
+test('CLAUDE_CODE_PROJECT_DIR_NAME が勝ち、200 字超は切って hash を付ける', () => {
+  assert.equal(projectDirName('/a/b', { CLAUDE_CODE_PROJECT_DIR_NAME: 'fixed' }), 'fixed');
+  const long = projectDirName(`/${'a'.repeat(300)}`);
+  assert.equal(long.length > 200 && long.length < 215, true);
+  assert.equal(long.startsWith(`-${'a'.repeat(199)}-`), true);
+  assert.equal(projectDirName(`/${'a'.repeat(300)}`), long);
+  assert.notEqual(projectDirName(`/${'a'.repeat(299)}b`), long);
+  assert.equal(transcriptPathFor({ ...mac, env: { CLAUDE_CODE_PROJECT_DIR_NAME: 'fx' } }, '/w', 'abc'), '/Users/me/.claude/projects/fx/abc.jsonl');
+});
+
+test('会話ログの場所: 記録済みを優先し、フックのパスで上書きしない。worktree の cwd も探す', () => {
+  const rec = '/Users/me/.claude/projects/-w/abc.jsonl';
+  const hook = '/elsewhere/abc.jsonl';
+  assert.equal(resolveTranscriptPath(mac, { cwds: ['/w'], claudeSessionId: 'abc', recorded: rec, hookPath: hook }, () => true), rec);
+  const wt = '/Users/me/.claude/projects/-w--wt/abc.jsonl';
+  assert.equal(resolveTranscriptPath(mac, { cwds: ['/w', '/w//wt'], claudeSessionId: 'abc', recorded: rec, hookPath: hook }, (p) => p === wt, () => []), wt);
+  assert.equal(resolveTranscriptPath(mac, { cwds: ['/w'], claudeSessionId: 'abc', recorded: rec, hookPath: hook }, (p) => p === hook, () => []), hook);
+  assert.equal(resolveTranscriptPath(mac, { cwds: ['/w'], claudeSessionId: 'abc', recorded: rec }, () => false, () => []), rec);
+});
+
+test('開始時刻が同じなら同じプロセス、PID の再利用なら別', async () => {
+  const winRun = async (file: string, args: string[]) => {
+    assert.equal(file, 'powershell');
+    assert.match(args.join(' '), /Get-Process -Id 42/);
+    return '2026-12-06T01:00:00.0000000Z\r\n';
+  };
+  const t = Date.parse('2026-12-06T01:00:00Z');
+  assert.equal(await isSameProcess(win, { pid: 42, startedAtMs: t }, winRun), true);
+  assert.equal(await isSameProcess(win, { pid: 42, startedAtMs: t + 60_000 }, winRun), false);
+  const macRun = async (file: string, args: string[]) => {
+    assert.deepEqual([file, ...args], ['ps', '-o', 'lstart=', '-p', '42']);
+    return 'Sun Dec  6 10:00:00 2026\n';
+  };
+  const macStart = Date.parse('Sun Dec  6 10:00:00 2026');
+  assert.equal(await isSameProcess(mac, { pid: 42, startedAtMs: macStart }, macRun), true);
+  const dead = async (): Promise<string> => {
+    throw new Error('no such process');
+  };
+  assert.equal(await processStartTime(mac, 42, dead), undefined);
+  assert.equal(await isSameProcess(mac, { pid: 42, startedAtMs: macStart }, dead), false);
+});
+
+test('木ごとの停止: Windows は taskkill /T /F、Mac はプロセスグループ', async () => {
+  const calls: string[][] = [];
+  await killProcessTree(win, 7, { run: async (f, a) => (calls.push([f, ...a]), '') });
+  assert.deepEqual(calls, [['taskkill', '/PID', '7', '/T', '/F']]);
+  const kills: Array<[number, string]> = [];
+  await killProcessTree(mac, 7, { kill: (pid, sig) => kills.push([pid, sig]) });
+  assert.deepEqual(kills, [[-7, 'SIGKILL']]);
+});
+
+test('起動の環境: アカウントの置き場所を足し、親のセッションの値を外す', () => {
+  const base = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' };
+  const kept = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' };
+  assert.deepEqual(withAccountEnv(base, '/acc/1'), { ...kept, CLAUDE_SECURESTORAGE_CONFIG_DIR: '/acc/1' });
+  assert.deepEqual(withAccountEnv(base), kept);
+  assert.deepEqual(stripParentSessionEnv(base), { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' });
+});
+
+test('runCommand は非同期に標準出力を返す', async () => {
+  assert.equal(await runCommand(process.execPath, ['-e', 'process.stdout.write("ok")']), 'ok');
 });
