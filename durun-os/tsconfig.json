@@ -14,5 +14,5 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["css.d.ts", "sdk/src", "ui/src", "system/src", "system/test", "shell/src", "server/src", "server/test", "hosts/*/src", "hosts/*/test", "apps/*/src"]
+  "include": ["css.d.ts", "sdk/src", "ui/src", "system/src", "system/test", "shell/src", "server/src", "server/test", "claude-link/src", "claude-link/test", "hosts/*/src", "hosts/*/test", "apps/*/src"]
 }

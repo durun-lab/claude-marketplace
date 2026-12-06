@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "description": "アプリが使ってよいものの全部",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./sessions": "./src/sessions.ts"
   },
   "dependencies": {
     "@durun-os/ui": "workspace:*"

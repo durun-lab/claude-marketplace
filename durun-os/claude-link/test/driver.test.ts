@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createDriver, type DriverEvent, type QueryFn } from '../src/driver.ts';
+import type { PlatformEnv } from '../src/platform.ts';
+
+const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', HOME: '/h' }, home: '/h' };
+const exists = (): boolean => true;
+
+/** 発言 1 つごとに、返ってきた発言、書き途中、確定、ターンの終わりを返す偽の query。 */
+const fakeQuery = () => {
+  const seen: { options?: Options; inputs: SDKUserMessage[]; closed: boolean } = { inputs: [], closed: false };
+  const query: QueryFn = ({ prompt, options }) => {
+    seen.options = options;
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      yield { type: 'system', subtype: 'init', session_id: 'cs1', model: 'm', claude_code_version: '2.1.337' } as unknown as SDKMessage;
+      for await (const m of prompt) {
+        seen.inputs.push(m);
+        const ev = (event: unknown) => ({ type: 'stream_event', event, parent_tool_use_id: null, uuid: 'x', session_id: 'cs1' }) as unknown as SDKMessage;
+        yield { ...m, isReplay: true, session_id: 'cs1' } as unknown as SDKMessage;
+        yield ev({ type: 'message_start', message: { id: 'msg_1' } });
+        yield ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+        yield ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'こん' } });
+        yield ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'にちは' } });
+        yield { type: 'assistant', message: { id: 'msg_1', content: [{ type: 'text', text: 'こんにちは' }] }, parent_tool_use_id: null, uuid: 'a1', session_id: 'cs1' } as unknown as SDKMessage;
+        yield ev({ type: 'message_stop' });
+        yield { type: 'result', subtype: 'success', is_error: false } as unknown as SDKMessage;
+      }
+    };
+    return Object.assign(gen(), { interrupt: async () => undefined, close: () => void (seen.closed = true) });
+  };
+  return { query, seen };
+};
+
+const settle = () => new Promise((r) => setTimeout(r, 10));
+
+test('起動の引数: PATH の claude、発言を返させる引数、利用者の設定、決めておいた id', async () => {
+  const { query, seen } = fakeQuery();
+  const driver = createDriver({ query, platform, exists });
+  driver.launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, () => undefined);
+  await settle();
+  assert.equal(seen.options?.pathToClaudeCodeExecutable, '/bin/claude');
+  assert.deepEqual(seen.options?.extraArgs, { 'replay-user-messages': null });
+  assert.deepEqual(seen.options?.settingSources, ['user', 'project', 'local']);
+  assert.equal(seen.options?.sessionId, 'cs1');
+  assert.equal(seen.options?.resume, undefined);
+  assert.equal(seen.options?.env?.DURUN_OS_CONVERSATION, 'c1');
+  driver.launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: true, cwd: '/w' }, () => undefined);
+  assert.equal(seen.options?.resume, 'cs1');
+  assert.equal(seen.options?.sessionId, undefined);
+});
+
+test('発言を uuid 付きで流し、書き途中から確定までを同じ id の項目で受ける', async () => {
+  const { query, seen } = fakeQuery();
+  const events: DriverEvent[] = [];
+  const proc = createDriver({ query, platform, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, (e) => events.push(e));
+  proc.send({ uuid: 'u-1', text: 'やあ' });
+  await settle();
+  assert.equal(seen.inputs[0].uuid, 'u-1');
+  assert.deepEqual(seen.inputs[0].message, { role: 'user', content: 'やあ' });
+  assert.deepEqual(events[0], { kind: 'init', claudeSessionId: 'cs1', model: 'm', version: '2.1.337' });
+  assert.deepEqual(events[1], { kind: 'accepted', uuid: 'u-1' });
+  const items = events.flatMap((e) => (e.kind === 'item' ? [e.item] : []));
+  assert.equal(items[0].id, 'u-1');
+  const drafts = items.filter((i) => i.id === 'msg_1' && i.draft).map((i) => i.parts[0]);
+  assert.deepEqual(drafts.at(-1), { type: 'text', text: 'こんにちは' });
+  assert.ok(drafts.some((p) => p.type === 'text' && p.text === 'こん'));
+  const final = items.filter((i) => i.id === 'msg_1' && !i.draft);
+  assert.ok(final.length >= 1);
+  assert.deepEqual(final.at(-1)?.parts, [{ type: 'text', text: 'こんにちは' }]);
+  assert.deepEqual(events.find((e) => e.kind === 'result'), { kind: 'result', ok: true });
+  proc.close();
+  await settle();
+  assert.equal(seen.closed, true);
+  assert.deepEqual(events.at(-1), { kind: 'exit' });
+});
+
+test('PATH に claude が無ければ起動せず、理由つきで終わる', async () => {
+  const { query, seen } = fakeQuery();
+  const events: DriverEvent[] = [];
+  createDriver({ query, platform, exists: () => false }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, (e) => events.push(e));
+  await settle();
+  assert.equal(seen.options, undefined);
+  assert.deepEqual(events, [{ kind: 'exit', error: 'PATH に claude が見つかりません' }]);
+});

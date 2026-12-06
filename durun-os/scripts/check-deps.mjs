@@ -6,13 +6,17 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** パッケージのディレクトリ → import してよい durun-os のパッケージと、外のモジュール。node: は node:* と書く。 */
+/**
+ * パッケージのディレクトリ → import してよい durun-os のパッケージと、外のモジュール。node: は node:* と書く。
+ * typesOnly のパッケージは import type / export type でだけ読んでよい（サーバー側が画面の実装を取り込まないため）。
+ */
 const RULES = {
   sdk: { packages: ['ui'], external: [] },
   ui: { packages: [], external: ['preact'] },
   system: { packages: ['sdk'], external: [] },
   shell: { packages: ['system', 'sdk'], external: ['preact'] },
-  server: { packages: [], external: ['node:*'] },
+  server: { packages: ['claude-link', 'sdk'], typesOnly: ['sdk'], external: ['node:*'] },
+  'claude-link': { packages: ['sdk'], typesOnly: ['sdk'], external: ['@anthropic-ai/claude-agent-sdk', 'node:*'] },
   'hosts/electron': { packages: ['sdk', 'system', 'shell', 'server', 'apps/*'], external: ['electron', 'node:*'] },
   'apps/*': { packages: ['sdk'], external: ['preact'] },
 };
@@ -46,16 +50,19 @@ const sources = (dir) =>
       .map((e) => join(e.parentPath, e.name));
   });
 
+const TYPE_ONLY = /^[\s;]*(?:import|export)\s+type\s/;
 const IMPORT = /(?:^|[\s;])(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|(?:^|[\s;])import\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/gm;
 
 /** 1 つの import が、そのパッケージに許されているか。許されていなければ理由を返す。 */
-const judge = (dir, file, spec, rule = ruleOf(dir)) => {
+const judge = (dir, file, spec, statement, rule = ruleOf(dir)) => {
   if (spec.startsWith('.')) {
     const target = relative(ROOT, resolve(dirname(file), spec)).split(sep).join('/');
     return target.startsWith(`${dir}/`) ? undefined : `${spec} はパッケージ ${dir} の外を指している。パッケージ名で import する`;
   }
   const pkg = [...nameToDir.entries()].find(([name]) => spec === name || spec.startsWith(`${name}/`));
-  if (pkg) return rule.packages.some((p) => matches(p, pkg[1])) ? undefined : `${dir} は ${pkg[0]} に依存してはいけない`;
+  if (pkg && !rule.packages.some((p) => matches(p, pkg[1]))) return `${dir} は ${pkg[0]} に依存してはいけない`;
+  if (pkg && rule.typesOnly?.includes(pkg[1]) && !TYPE_ONLY.test(statement)) return `${dir} は ${pkg[0]} を型だけで読む（import type）`;
+  if (pkg) return undefined;
   if (spec.startsWith('@durun-os/')) return `${spec} という durun-os のパッケージは無い`;
   const base = spec.startsWith('node:') ? spec : spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
   if (spec.endsWith('.css')) return `${spec} はパッケージの外の CSS`;
@@ -76,7 +83,7 @@ for (const dir of packageDirs()) {
     const text = readFileSync(file, 'utf8');
     for (const m of text.matchAll(IMPORT)) {
       const spec = m[1] ?? m[2] ?? m[3];
-      const why = judge(dir, file, spec);
+      const why = judge(dir, file, spec, m[0]);
       if (why) errors.push(`${relative(ROOT, file)}: ${why}`);
     }
   }
