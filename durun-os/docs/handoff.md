@@ -45,7 +45,7 @@ pnpm sandbox
 | スキンと部品 | `ui/src/`（`base.css`、`skins/xp.css`・`skins/98.css`、部品の `*.tsx`）、見本は `apps/ui-gallery/` |
 | シェル | `shell/src/drag.ts`、`regions.ts`、`Frame.tsx`・`Node.tsx`・`Leaf.tsx`・`Taskbar.tsx`・`menus.ts` |
 | undo・redo | `hosts/electron/src/main/main.ts` の `apply` |
-| 外へ出した窓 | `hosts/electron/src/main/outer.ts`、`shell/src/drag.ts` の `tearOff`・`dragOuter` |
+| 外へ出した窓 | `hosts/electron/src/main/outer.ts`、`shell/src/drag.ts` の `tearOff`・`dragOuter`・`onOuterDrag`（ホストへ戻す） |
 | ブラウザペイン | `hosts/electron/src/main/panes.ts`（CDP の許可リスト、最小化中に預ける窓、休ませるときに閉じる） |
 
 ## 人間が決めたこと
@@ -83,7 +83,7 @@ pnpm sandbox
 
 - タブの列やグリッドそのもの（枝）を掴んで動かす手段が無い。ペインどうしの入れ替えも無い。
 - ブラウザの道具の列が、狭い葉ではみ出して隣の窓に重なる。
-- 外の窓: ホストの窓の上で離してもホストへは戻らない（戻すのは右クリックの「別のデスクトップへ」）。右クリックのメニューの最大化・最小化は効かない。外の窓の画面でスクリプトを動かす手段が無く、見出しのドラッグと外の窓の最小化は合成の操作で試していない。
+- 外の窓: 右クリックのメニューの最大化・最小化は効かない。外の窓の最小化は合成の操作で試していない。ホストへ戻すドラッグ（自由配置・ペイン・タブ・別の窓）は `DURUN_OS_EVAL_OUTER` の合成の操作で確かめたが、本物のマウスで、透明に近くした外の窓がポインタを受け続けるかは人間が確かめる。
 - スキン: 98 のフォントは MS Sans Serif ではなく Tahoma と MS UI Gothic。XP のメニューとタブの影、XP のスタートメニューの 2 列の形、98 のタスクバーの区切りの線とつまみが無い。壁紙の Bliss はグラデーション。
 - エージェントのアプリのコマンドは、本物のセッションからはまだ試していない（つなぐ方法が未定）。キーのほうは、外へ出した窓の葉へは届かないまま。
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
@@ -99,7 +99,7 @@ pnpm sandbox
 2. 人間に決めてもらうこと（下の「まだ決めていないこと」）を、判断材料を添えて聞く。
 3. セッションを durun-os のサーバーにつなぐ方法は、人間が設計する。判断材料は渡し済み（durun-dashboard の netstat 方式、Claude Code の MCP の置き場所の選択肢、Windows の制約）。
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
-5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: 開発中のアプリの差し替え。アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に載せられる。
+5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。開発中のアプリの差し替えは `DURUN_OS_DEV=1` で動く（`hosts/electron/appBuild.ts`、`system/src/devReload.ts`、設計は design.md の「アプリの差し替え」）。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
 7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: H（環境への足跡）。D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、J（アカウント）、K（durun-os の端末）は main に入っている。残りも main を土台に、別の worktree で作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
 8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。

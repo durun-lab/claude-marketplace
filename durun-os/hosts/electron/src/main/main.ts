@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +12,8 @@ import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Me
 import { type AppRef, createAuth } from './auth.ts';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
+import { createDevLink } from './devLink.ts';
+import { devIndexHtml } from './devAssets.ts';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
@@ -93,7 +96,10 @@ const apply = (action: LayoutAction): void => {
   else if (action.type === 'redo') next = travel(future, past);
   else next = reduce(doc, action, newId);
   // 当てられなかったときも送り返す。画面はドラッグ中の仮の値を、木が届いたときに捨てる。
-  if (!next || next === doc) return sendLayout();
+  if (!next || next === doc) {
+    outers.sync();
+    return sendLayout();
+  }
   if (UNDOABLE(action)) {
     past.push(doc);
     if (past.length > HISTORY_LIMIT) past.shift();
@@ -131,9 +137,13 @@ const outers = createOuters({
     prepareShell(w);
     // 掴んだまま出てくる窓なので、手前に出しても入力は奪わない。
     w.once('ready-to-show', () => w.showInactive());
+    // 外の窓の画面の操作を試す。見出しのドラッグなど、外の窓の中から始まる操作の代わり。
+    const evalOuter = process.env.DURUN_OS_EVAL_OUTER;
+    if (evalOuter) w.webContents.once('did-finish-load', () => void w.webContents.executeJavaScript(evalOuter).catch((e: Error) => console.error(e.message)));
     void w.loadURL(`${SHELL_ORIGIN}/index.html`);
     return w;
   },
+  host: () => win,
   release: (w) => panes.release(w),
 });
 
@@ -185,6 +195,8 @@ const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAM
 const applyDeviceSettings = (): void => link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
 
 const registerIpc = (): void => {
+  ipcMain.handle('dev:info', () => devLink.info());
+  ipcMain.on('dev:recycle', (e) => e.sender.reload());
   ipcMain.on('bus:declare', (_e, apps: BusDecl[]) => busLink.declare(apps));
   ipcMain.on('bus:awake', (e, apps: string[]) => {
     const id = e.sender.id;
@@ -212,8 +224,9 @@ const registerIpc = (): void => {
     // 葉が別の窓へ移ったとき、移った先の画面が今の中身で開けるよう、ほかの画面にも知らせる。
     for (const w of [win, ...outers.all()]) if (w && !w.isDestroyed() && w.webContents !== e.sender) w.webContents.send('state', leafId, version, value);
   });
-  ipcMain.on('win:drag', (_e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy));
-  ipcMain.on('win:drop', (_e, id: string, x: number, y: number) => outers.drop(id, x, y));
+  // ホストの画面から来たドラッグ（引き抜いた直後）は、ホストの画面が自分で戻す判定をするので中継しない。
+  ipcMain.on('win:drag', (e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy, e.sender !== win?.webContents));
+  ipcMain.on('win:drop', (e, id: string, x: number, y: number, ox: number, oy: number) => outers.drop(id, x, y, ox, oy, e.sender !== win?.webContents));
   ipcMain.on('win:op', (_e, id: string, op: 'minimize' | 'maximize') => outers.op(id, op));
   ipcMain.handle('auth:list', () => auth.snapshot());
   ipcMain.handle('auth:request', (_e, a: AppRef, provider: string, scope: string) => auth.request(a, provider, scope));
@@ -318,11 +331,16 @@ const shot = (file: string): Promise<void> => {
   }));
 };
 
+/** 開発のときだけ、アプリの ESM を見張って全部の画面へ知らせる。DURUN_OS_DEV=1 で有効（scripts/dev.mjs が ESM を作る）。 */
+const DEV = process.env.DURUN_OS_DEV === '1';
+const devLink = createDevLink({ dist: __dirname, enabled: DEV, reloadLimit: Number(process.env.DURUN_OS_DEV_RELOAD_LIMIT) || undefined, built: (a) => broadcast('dev:app-built', a) });
+
 const serveShell = (): void => {
   const root = __dirname;
   protocol.handle('app', (req) => {
     const path = normalize(join(root, decodeURIComponent(new URL(req.url).pathname)));
     if (!path.startsWith(root)) return new Response('forbidden', { status: 403 });
+    if (DEV && path === join(root, 'index.html')) return new Response(devIndexHtml(readFileSync(path, 'utf8')), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     return net.fetch(pathToFileURL(path).toString());
   });
 };

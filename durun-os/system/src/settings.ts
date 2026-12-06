@@ -10,6 +10,7 @@ export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'appearance', title: '画面', icon: '🎨' },
   { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
   { id: 'devices', title: '入力機器', icon: '🎛️' },
+  { id: 'debug', title: 'デバッグ', icon: '⚙️' },
 ];
 
 // 項目名は機能の名前（名詞）にし、時間・回数・割合は値の側に unit で出す（iPhone の「自動ロック 1 分」と同じ）。説明は help に書き、左の欄に出す。
@@ -88,6 +89,18 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
       { value: 'local', label: 'この PC' },
       { value: 'lan', label: 'LAN' },
     ],
+  },
+  {
+    key: 'debug.reloadAfterSwaps',
+    type: 'number',
+    title: '自動再読み込み',
+    category: 'debug',
+    help: '開発モードでアプリを差し替えた回数がこれに達したら、画面を作り直す。古い版のモジュールがメモリに溜まるため。環境変数 DURUN_OS_DEV_RELOAD_LIMIT があればそちらを使う。',
+    default: 30,
+    min: 1,
+    max: 500,
+    step: 1,
+    unit: '回',
   },
 ];
 
