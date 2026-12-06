@@ -1,0 +1,87 @@
+// 送信の列の保存と、届いたかの照合。送信は conversations.db に書いてから流し、会話ログに同じ uuid の行が出たときだけ recorded にする。
+import { readFile } from 'node:fs/promises';
+import type { PlatformEnv } from '@durun-os/claude-link/platform';
+import type { DeliveriesPatch, Delivery, Sender } from '@durun-os/sdk/sessions';
+import type { Bus } from './bus.ts';
+import type { ConversationStore, DeliveryRow, DeliveryState } from './conversationStore.ts';
+import { transcriptOf } from './conversationsRead.ts';
+
+export const DELIVERIES_PREFIX = 'deliveries/';
+export const deliveriesResource = (id: string): string => `${DELIVERIES_PREFIX}${id}`;
+export const deliveriesIdOf = (resource: string): string | undefined => (resource.startsWith(DELIVERIES_PREFIX) ? resource.slice(DELIVERIES_PREFIX.length) : undefined);
+
+const SNAPSHOT_LIMIT = 50;
+
+export const toDelivery = (r: DeliveryRow): Delivery => ({ clientId: r.clientId, state: r.state, item: r.uuid, ...(r.reason ? { reason: r.reason } : {}) });
+
+type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number };
+
+export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
+  const defined = new Set<string>();
+
+  /** 資源は会話ごと。画面が読む前でも、状態が変わる前でも、1 度だけ登録する。 */
+  const ensureResource = (id: string): void => {
+    if (defined.has(id)) return;
+    defined.add(id);
+    bus.defineResource(deliveriesResource(id), () => store.deliveries({ conversation: id, settled: true }).slice(-SNAPSHOT_LIMIT).map(toDelivery));
+  };
+
+  const set = (row: DeliveryRow, state: DeliveryState, reason?: string): void => {
+    if (row.state === state && row.reason === reason) return;
+    store.setDelivery(row.clientId, state, reason);
+    row.state = state;
+    if (reason) row.reason = reason;
+    else delete row.reason;
+    ensureResource(row.conversation);
+    const patch: DeliveriesPatch = { upsert: [toDelivery(row)] };
+    bus.publish(deliveriesResource(row.conversation), patch);
+  };
+
+  /** 会話ログにこの uuid の行があるか。読むだけで claude を起動しない。 */
+  const inTranscript = async (id: string, uuid: string): Promise<boolean> => {
+    const row = store.get(id);
+    const path = row && transcriptOf(store, platform, row);
+    if (!path) return false;
+    try {
+      return (await readFile(path, 'utf8')).includes(uuid);
+    } catch {
+      return false;
+    }
+  };
+
+  /** 流し始めた、または返ってきた送信のうち、会話ログに載ったものを recorded にする。 */
+  const verify = async (id: string): Promise<void> => {
+    const open = store.deliveries({ conversation: id, settled: false }).filter((d) => d.state === 'writing' || d.state === 'accepted');
+    for (const d of open) if (await inTranscript(id, d.uuid)) set(d, 'recorded');
+  };
+
+  return {
+    ensureResource,
+    verify,
+    inTranscript,
+    set,
+    /** 同じ clientId が既にあればその行を返し、無ければ queued で保存する。 */
+    enqueue: (id: string, clientId: string, uuid: string, text: string, sender: Sender): { row: DeliveryRow; fresh: boolean } => {
+      const known = store.delivery(clientId);
+      if (known) return { row: known, fresh: false };
+      const row: DeliveryRow = { clientId, uuid, conversation: id, text, sender, state: 'queued', createdAt: now() };
+      store.putDelivery(row);
+      ensureResource(id);
+      bus.publish(deliveriesResource(id), { upsert: [toDelivery(row)] } satisfies DeliveriesPatch);
+      return { row, fresh: true };
+    },
+    /** まだ流していない送信。人間の発言を先に、同じ送り手の中は保存した順。 */
+    unsent: (id: string): DeliveryRow[] => {
+      const rows = store.deliveries({ conversation: id, settled: false }).filter((d) => d.state === 'queued' || d.state === 'held');
+      return [...rows.filter((d) => d.sender.kind === 'human'), ...rows.filter((d) => d.sender.kind !== 'human')];
+    },
+    open: (): DeliveryRow[] => store.deliveries({ settled: false }),
+    find: (id: string, uuid: string): DeliveryRow | undefined => store.deliveries({ conversation: id, settled: false }).find((d) => d.uuid === uuid),
+    /** 流している最中にプロセスが終わった送信を failed にする。本文は表に残る。 */
+    failWriting: (id: string, reason: string): void => {
+      for (const d of store.deliveries({ conversation: id, settled: false })) if (d.state === 'writing') set(d, 'failed', reason);
+    },
+  };
+};
+
+export type DeliveryQueue = ReturnType<typeof createDeliveryQueue>;

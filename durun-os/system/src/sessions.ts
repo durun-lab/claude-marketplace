@@ -1,9 +1,11 @@
 // アプリに渡す ctx.host.sessions。読む口は資源の購読と HTTP、書く口は HTTP だけで、どちらもホストの link を通す。
 // 後の単位で入る操作は、どの単位で入るかを理由にして断る。
-import type { HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
+import type { DeliveriesPatch, Delivery, HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
 import type { ConversationsLink } from './types.ts';
 
 type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => void };
+
+const deliveriesResource = (id: string): string => `deliveries/${id}`;
 
 const notYet = (op: string, unit: string) => (): Promise<never> => Promise.reject(new Error(`${op} はまだ作っていません（単位 ${unit}）`));
 
@@ -20,11 +22,15 @@ export const sessionsHost = (link: ConversationsLink, resources: Resources): Ses
   label: notYet('label', 'D'),
 });
 
-export const sessionsControl = (link: ConversationsLink): SessionsControl => ({
+export const sessionsControl = (link: ConversationsLink, resources: Resources): SessionsControl => ({
   start: link.start,
   send: link.send,
-  // 届いたかの知らせは送信の列と一緒に入る（単位 B）。それまでは send の戻り値だけ。
-  onDelivery: () => undefined,
+  // 状態の変わった送信だけが届く。購読を始めたときは、その会話の直近の送信が全量で届く。
+  onDelivery: (id, fn) =>
+    resources.watch(deliveriesResource(id), {
+      snapshot: (all) => (all as Delivery[]).forEach(fn),
+      delta: (patch) => (patch as DeliveriesPatch).upsert.forEach(fn),
+    }),
   commands: notYet('commands', 'D'),
   command: notYet('command', 'D'),
   answer: notYet('answer', 'C'),
