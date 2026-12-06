@@ -315,24 +315,38 @@ const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 /** AppleScript の文字列にする。 */
 const appleQuote = (s: string): string => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-export type TerminalCommand = { file: string; args: string[]; cwd: string };
+/**
+ * OS の端末を開く起動の中身。JSON にできる値だけなので、サーバーが組み立て、前面にいるホストのプロセスが起動できる。
+ * unsetEnv は起動の環境から外す変数（親のセッションに結び付く値）。
+ */
+export type OsTerminalLaunch = { file: string; args: string[]; cwd: string; unsetEnv: string[] };
 
-/** OS の端末で `claude --resume <id>` を開くコマンド。扱えない OS なら undefined。 */
-export const osTerminalCommand = (p: PlatformEnv, opts: { cwd: string; claudeSessionId: string }, exists: (path: string) => boolean = existsSync): TerminalCommand | undefined => {
+/**
+ * OS の端末で `claude --resume <id>` を開くコマンド。扱えない OS なら undefined。
+ * Windows は VS Code の「外部ターミナルで開く」と同じく `cmd /c start` を通す。start（ShellExecute）は、前面のプロセスから呼ばれたとき
+ * 開いた窓に前面へ出る権利を渡す。最初の語が引用符付きだと start は窓の題名とみなすので、空白を含むパスは 2 度並べる（VS Code と同じ）。
+ * 作業ディレクトリは start の /D ではなく起動の cwd で渡す（引用符付きの /D の値を題名と取り違えないため）。
+ */
+export const osTerminalCommand = (p: PlatformEnv, opts: { cwd: string; claudeSessionId: string }, exists: (path: string) => boolean = existsSync): OsTerminalLaunch | undefined => {
   const claude = resolveClaudeExecutable(p, exists) ?? 'claude';
   if (p.os === 'win32') {
     const dirs = [...(p.env.PATH ?? p.env.Path ?? '').split(';').filter(Boolean), ...(p.env.LOCALAPPDATA ? [win32.join(p.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps')] : [])];
     const wt = dirs.map((d) => win32.join(d, 'wt.exe')).find((f) => exists(f));
-    if (wt) return { file: wt, args: ['-d', opts.cwd, claude, '--resume', opts.claudeSessionId], cwd: opts.cwd };
-    // Windows Terminal が無ければ、cmd の start で新しいコンソールを開く。
-    return { file: 'cmd.exe', args: ['/c', 'start', '/D', opts.cwd, claude, '--resume', opts.claudeSessionId], cwd: opts.cwd };
+    const program = wt ? [wt, '-d', opts.cwd, claude, '--resume', opts.claudeSessionId] : [claude, '--resume', opts.claudeSessionId];
+    const title = program[0].includes(' ') ? [program[0]] : [];
+    return { file: p.env.COMSPEC || p.env.ComSpec || 'cmd.exe', args: ['/c', 'start', ...title, ...program], cwd: opts.cwd, unsetEnv: PARENT_SESSION_VARS };
   }
   if (p.os === 'darwin') {
+    // activate は Terminal.app を前に出す。Mac には Windows のような前面の制限が無い。
     const line = `cd ${shellQuote(opts.cwd)} && ${shellQuote(claude)} --resume ${shellQuote(opts.claudeSessionId)}`;
-    return { file: 'osascript', args: ['-e', `tell application "Terminal" to do script ${appleQuote(line)}`, '-e', 'tell application "Terminal" to activate'], cwd: opts.cwd };
+    return { file: 'osascript', args: ['-e', `tell application "Terminal" to do script ${appleQuote(line)}`, '-e', 'tell application "Terminal" to activate'], cwd: opts.cwd, unsetEnv: PARENT_SESSION_VARS };
   }
   return undefined;
 };
+
+/** 起動の環境から unsetEnv を外す。 */
+export const launchEnv = (env: Record<string, string | undefined>, launch: Pick<OsTerminalLaunch, 'unsetEnv'>): Record<string, string | undefined> =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => !launch.unsetEnv.includes(key)));
 
 export type Spawner = (file: string, args: string[], opts: { cwd: string; env: Record<string, string | undefined> }) => Promise<void>;
 
@@ -351,7 +365,7 @@ const spawnDetached: Spawner = (file, args, opts) =>
 export const openOsTerminal = async (p: PlatformEnv, opts: { cwd: string; claudeSessionId: string }, deps: { spawn?: Spawner; exists?: (path: string) => boolean } = {}): Promise<void> => {
   const cmd = osTerminalCommand(p, opts, deps.exists);
   if (!cmd) throw new Error('この OS の端末はまだ扱えません');
-  await (deps.spawn ?? spawnDetached)(cmd.file, cmd.args, { cwd: cmd.cwd, env: stripParentSessionEnv(p.env) });
+  await (deps.spawn ?? spawnDetached)(cmd.file, cmd.args, { cwd: cmd.cwd, env: launchEnv(p.env, cmd) });
 };
 
 // ─── durun-os の端末 ─────────────────────────────────────────────

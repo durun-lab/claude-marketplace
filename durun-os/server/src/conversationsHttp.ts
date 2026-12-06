@@ -4,7 +4,7 @@ import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Driver, TerminalCommand, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
-import type { AddAccountOptions, PageOptions, PendingAnswer, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { AddAccountOptions, PageOptions, PendingAnswer, PtyInfo, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import { createHooks, type Hooks } from './hooks.ts';
@@ -127,7 +127,8 @@ export const createConversations = (opts: Options) => {
     .catch(() => undefined)
     .then(() => control.reconcile())
     .catch(() => undefined);
-  const ptys = opts.terminals ? createPtyRoutes({ terminals: opts.terminals, platform: opts.platform, release: control.release }) : undefined;
+  // 端末の道が渡すのは to: 'terminal' だけなので、返るのは端末の情報か undefined。
+  const ptys = opts.terminals ? createPtyRoutes({ terminals: opts.terminals, platform: opts.platform, release: async (id, to, size) => (await control.release(id, to, size)) as PtyInfo | undefined }) : undefined;
 
   /** 見るだけの一覧を読み直して差分を流し、開いている履歴は端末が書いた分を読み足す。 */
   const refreshObserved = async (): Promise<void> => {
@@ -196,11 +197,15 @@ export const createConversations = (opts: Options) => {
       if (method !== 'POST') return undefined;
       if (op === 'adopt') return { status: 200, body: await control.adopt(id) };
       if (op === 'release') {
-        const b = (await body()) as { to?: unknown; cols?: unknown; rows?: unknown } | undefined;
+        const b = (await body()) as { to?: unknown; cols?: unknown; rows?: unknown; launcher?: unknown } | undefined;
         const to = b?.to;
         if (to !== 'terminal' && to !== 'external') return { status: 400, body: { error: 'to は terminal か external です' } };
-        const info = await control.release(id, to, sizeOf(b));
+        const info = await control.release(id, to, sizeOf(b), b?.launcher === 'caller' ? 'caller' : 'server');
         return info ? { status: 200, body: info } : { status: 200 };
+      }
+      if (op === 'release-abort') {
+        control.abortRelease(id);
+        return { status: 200 };
       }
       if (op === 'send') {
         const msg = parseSend(await body());

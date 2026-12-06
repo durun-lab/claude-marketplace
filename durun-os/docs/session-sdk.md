@@ -43,7 +43,8 @@ Claude Code との中継を sdk に集める設計。複数のアカウントの
 | 引き取りの起動 | 止まり終えを確かめたら、すぐ `resume` で起動して持つ（最初の送信を待たない）。待つ間に人間が端末で再開して、書き手が 2 つになるのを防ぐ |
 | 端末で続けるの断る条件 | ターンの途中（starting、working、waiting）と、送っていない発言があるとき。`to: 'terminal'` は durun-os の端末で続ける（単位 K） |
 | 端末で続けた会話 | 表の区切りに `ended_by = 'release'` を書き、見るだけとして出す。引き取り直すと消す。端末を開けなければ書き戻して、持つ会話のまま理由を返す |
-| OS の端末 | Windows は Windows Terminal（`wt -d <cwd> claude --resume <id>`）、無ければ `cmd /c start`。Mac は `osascript` で Terminal.app。親のセッションの環境変数は渡さない。Linux は断る |
+| OS の端末 | Windows は `cmd /c start` を通して Windows Terminal（`wt -d <cwd> claude --resume <id>`）、無ければ claude を直に開く。Mac は `osascript` で Terminal.app を開いて `activate` する。親のセッションの環境変数は渡さない。Linux は断る |
+| 端末の窓を前に出す | Windows は前面のプロセスから起動したときだけ窓が前に出る。画面のボタンからは、サーバーが起動の中身（`launcher: 'caller'` で返す `OsTerminalLaunch`）を組み立て、前面にいるホストのメインが `start` で起動する（VS Code の「外部ターミナルで開く」もメインのプロセスから `cmd /c start` で起動する）。起動に失敗したら `release-abort` で持つ会話に戻す。呼び手が起動しないとき（session-check）はサーバーが起動し、窓はタスクバーで点滅する |
 
 ## 起動に頼らない読み
 

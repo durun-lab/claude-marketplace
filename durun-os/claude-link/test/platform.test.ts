@@ -5,6 +5,7 @@ import {
   defaultShell,
   findTranscript,
   isPidAlive,
+  launchEnv,
   isRecordAlive,
   isSameProcess,
   killProcessTree,
@@ -262,12 +263,19 @@ test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度
   assert.deepEqual(none, []);
 });
 
-test('OS の端末で続けるコマンド: Windows は Windows Terminal、無ければ cmd の start。Mac は Terminal.app', () => {
-  const w: PlatformEnv = { ...win, env: { ...win.env, LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } };
+test('OS の端末で続けるコマンド: Windows は cmd の start を通して Windows Terminal（無ければ claude を直に）。Mac は Terminal.app を前に出す', () => {
+  const w: PlatformEnv = { ...win, env: { ...win.env, LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', COMSPEC: 'C:\\Windows\\system32\\cmd.exe' } };
   const exe = 'C:\\Users\\me\\.local\\bin\\claude.exe';
   const wt = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe';
-  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe || p === wt), { file: wt, args: ['-d', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w' });
-  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe), { file: 'cmd.exe', args: ['/c', 'start', '/D', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w' });
+  const unsetEnv = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_PID'];
+  // start（ShellExecute）は前面のプロセスから呼ばれると、開いた窓に前面へ出る権利を渡す。作業ディレクトリは起動の cwd で渡す。
+  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe || p === wt), { file: 'C:\\Windows\\system32\\cmd.exe', args: ['/c', 'start', wt, '-d', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w', unsetEnv });
+  assert.deepEqual(osTerminalCommand({ ...w, env: { ...w.env, COMSPEC: undefined } }, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe), { file: 'cmd.exe', args: ['/c', 'start', exe, '--resume', 'abc'], cwd: 'E:\\w', unsetEnv });
+  // 空白を含むパスは、start が最初の引用符付きの語を題名とみなすので 2 度並べる（VS Code と同じ）。
+  const spaced = 'C:\\Program Files\\claude\\claude.exe';
+  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, () => false)?.args, ['/c', 'start', 'claude', '--resume', 'abc']);
+  assert.deepEqual(osTerminalCommand({ ...w, env: { ...w.env, PATH: 'C:\\Program Files\\claude' } }, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === spaced)?.args, ['/c', 'start', spaced, spaced, '--resume', 'abc']);
+  assert.deepEqual(launchEnv({ PATH: 'x', CLAUDECODE: '1' }, { unsetEnv }), { PATH: 'x' });
   const m = osTerminalCommand(mac, { cwd: "/Users/me/it's \"x\"", claudeSessionId: 'abc' }, (p) => p === '/Users/me/.local/bin/claude');
   assert.equal(m?.file, 'osascript');
   assert.equal(m?.args[1], `tell application "Terminal" to do script "cd '/Users/me/it'\\\\''s \\"x\\"' && '/Users/me/.local/bin/claude' --resume 'abc'"`);

@@ -94,12 +94,18 @@ export type PtySnapshot = { output: string; alive: boolean; exitCode?: number };
 export type PtyPatch = { data?: string; exit?: number };
 
 // ─── 会話（持つセッション） ─────────────────────────────────────────────
-// 型は sdk の sessions.ts が持つ。ここは道の名前だけ。
+// 型は sdk の sessions.ts が持つ。ここは道の名前と、ホストが起動する OS の端末の中身だけ。
+
+/** OS の端末を開く起動の中身。サーバー（claude-link の platform）が組み立て、前面にいるホストが起動する。 */
+export type { OsTerminalLaunch } from '@durun-os/claude-link/platform';
 
 export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
-  /** <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・adopt・release（本文は { to }）・account の頭。 */
+  /**
+   * <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・adopt・release（本文は { to }）・account の頭。
+   * release に launcher: 'caller' を添えると、サーバーは OS の端末を開かず { launch: OsTerminalLaunch } を返す。起動できなければ <id>/release-abort で戻す。
+   */
   prefix: '/api/host/conversations/',
 } as const;
 

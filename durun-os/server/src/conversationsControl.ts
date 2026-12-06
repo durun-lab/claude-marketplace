@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
-import { openOsTerminal, type PlatformEnv, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
+import { openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
@@ -32,7 +32,10 @@ export type Handover = {
   /** その session id を --resume で開いている claude の PID。問い合わせに失敗したら undefined。 */
   resumers: (claudeSessionId: string) => Promise<number[] | undefined>;
   waitForExit: (r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, timeoutMs: number) => Promise<boolean>;
+  /** サーバー自身が OS の端末を開く（呼び手が起動しないとき。session-check など）。 */
   openTerminal: (opts: { cwd: string; claudeSessionId: string }) => Promise<void>;
+  /** OS の端末を開く起動の中身。扱えない OS なら undefined。 */
+  terminalCommand: (opts: { cwd: string; claudeSessionId: string }) => OsTerminalLaunch | undefined;
 };
 
 const defaultHandover = (platform: PlatformEnv): Handover => ({
@@ -40,6 +43,7 @@ const defaultHandover = (platform: PlatformEnv): Handover => ({
   resumers: (id) => resumingPids(platform, id),
   waitForExit: (r, ms) => waitForExit(platform, r, ms),
   openTerminal: (opts) => openOsTerminal(platform, opts),
+  terminalCommand: (opts) => osTerminalCommand(platform, opts),
 });
 
 /** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。 */
@@ -582,7 +586,18 @@ export const createConversationsControl = (deps: Deps) => {
   deps.terminals?.onExit((info) => void terminalExited(info).catch(() => undefined));
 
   /** 端末で続ける。持つセッションを止め、止まり終えてから durun-os の端末か OS の端末で claude --resume を開く。 */
-  const release = (id: string, to: 'terminal' | 'external', size: { cols: number; rows: number } = DEFAULT_SIZE): Promise<PtyInfo | undefined> =>
+  /** 呼び手が OS の端末を起動できなかった。端末へ渡す前に戻す。 */
+  const abortRelease = (id: string): void => {
+    const row = deps.store.get(id);
+    if (!row) throw new NotFound(id);
+    if (!isReleased(deps.store, row) || !opening.has(id)) throw new Refused('端末へ渡している途中ではありません');
+    stopOpening(id);
+    deps.store.endSegment(id, row.claudeSessionId);
+    changed(id);
+  };
+
+  /** launcher が caller なら OS の端末を起動せず、起動の中身を返す（前面にいるホストが起動する）。 */
+  const release = (id: string, to: 'terminal' | 'external', size: { cols: number; rows: number } = DEFAULT_SIZE, launcher: 'server' | 'caller' = 'server'): Promise<PtyInfo | { launch: OsTerminalLaunch } | undefined> =>
     once(id, async () => {
       if (to === 'terminal' && !deps.terminals) throw new Refused('durun-os の端末がありません。OS の端末で続けてください');
       const row = deps.store.get(id);
@@ -598,6 +613,15 @@ export const createConversationsControl = (deps: Deps) => {
         deps.store.endSegment(id, row.claudeSessionId, 'release');
         changed(id);
         return info;
+      }
+      if (launcher === 'caller') {
+        // 前面にいる呼び手（ホスト）が起動すると、端末の窓が前に出る。サーバーは裏のプロセスなので、ここで起動すると裏に開く。
+        const launch = handover.terminalCommand({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
+        if (!launch) throw new Refused('この OS の端末はまだ扱えません');
+        deps.store.endSegment(id, row.claudeSessionId, 'release');
+        startOpening(id);
+        changed(id);
+        return { launch };
       }
       deps.store.endSegment(id, row.claudeSessionId, 'release');
       // 端末の窓が開き、claude が記録を書くまでには間がある（信頼の確認で止まることもある）。その間の引き取りを断る。
@@ -615,10 +639,11 @@ export const createConversationsControl = (deps: Deps) => {
     });
 
   return {
-    /** durun-os の端末で続けている会話の端末の id。サーバーを起こし直して端末を失っていても、書き手が残る間は返す。 */
     /** OS の端末へ渡し、端末の claude をまだ見ていない会話か。 */
     openingTerminal: (id: string): boolean => opening.has(id),
     terminalSeen,
+    abortRelease,
+    /** durun-os の端末で続けている会話の端末の id。サーバーを起こし直して端末を失っていても、書き手が残る間は返す。 */
     terminalOf: (id: string): string | undefined => {
       const w = writers.row(id);
       return w?.kind === 'terminal' ? (w.terminal ?? '') : undefined;

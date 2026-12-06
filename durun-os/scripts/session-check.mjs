@@ -279,6 +279,12 @@ const interruptFlow = async (s) => {
   return `止まるまでに書き途中 ${s.drafts.get(c.id)} 回`;
 };
 
+/** 人の操作を頼む案内。BEL で音を鳴らし、罫線で囲んでほかの出力に埋もれないようにする。 */
+const announce = (lines) => {
+  const rule = '━'.repeat(40);
+  process.stdout.write(`\x07\n${rule}\n${lines.map((l) => `　▶ ${l}`).join('\n')}\n${rule}\n\n`);
+};
+
 const handoverFlow = async (s) => {
   const c = await startConversation(s, 'default');
   const m = mark(s, c.id);
@@ -289,7 +295,8 @@ const handoverFlow = async (s) => {
   const released = Date.now();
   const since = () => `${((Date.now() - released) / 1000).toFixed(1)} 秒`;
   await s.waitFor('見るだけになる', () => s.latest.get(c.id)?.ownership === 'observed', 15_000);
-  console.log('　　OS の端末が開きます。信頼の確認が出たら答えてください。/exit はまだ打たないでください');
+  // スクリプトは裏のプロセスから動くので、端末の窓は前に出ずタスクバーで点滅することがある。音と目立つ案内で知らせる。
+  announce(['OS の端末を開きました。', 'タスクバーで点滅している端末の窓を開き、信頼の確認が出たら答えてください。', '/exit はまだ打たないでください。']);
   // 端末へ渡した直後は starting（端末の claude の記録を待つ間）。記録が現れると idle などに変わる。
   const adoptRefusal = () =>
     s.call('POST', `/api/host/conversations/${c.id}/adopt`).then(
@@ -302,7 +309,7 @@ const handoverFlow = async (s) => {
   const started = since();
   const refused = await adoptRefusal();
   if (!refused) throw new Error(`端末で動いている間の引き取りが通りました（端末の claude を見たのは渡して ${started} 後）`);
-  console.log('　　開いた端末で /exit を打ってください（3 分待ちます）');
+  announce([`端末の claude が動き出しました（渡して ${started} 後）。`, '開いた端末で /exit を打ってください（3 分待ちます）。']);
   await s.waitFor('端末の終了', () => s.latest.get(c.id)?.state === 'stopped', LIMIT.human);
   const adopted = await s.call('POST', `/api/host/conversations/${c.id}/adopt`);
   if (adopted.ownership !== 'owned') throw new Error(`引き取った後も ${adopted.ownership}`);

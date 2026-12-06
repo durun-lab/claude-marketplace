@@ -69,6 +69,7 @@ const setup = (o: { infos?: SDKSessionInfo[]; gone?: boolean; openFails?: boolea
       if (o.openFails) throw new Error('wt が無い');
       opened.push(opts);
     },
+    terminalCommand: (opts) => ({ file: 'cmd.exe', args: ['/c', 'start', 'wt.exe', '--resume', opts.claudeSessionId], cwd: opts.cwd, unsetEnv: ['CLAUDECODE'] }),
   };
   const service = createConversations({
     dataDir: join(dir, 'data'),
@@ -264,5 +265,21 @@ test('引き取りの競り合い: 端末が記録を書かないまま待ちの
   await new Promise((r) => setTimeout(r, 60));
   assert.equal((await s.list()).find((x) => x.id === c.id)!.state, 'stopped');
   assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/adopt`)).status, 200);
+  s.service.close();
+});
+
+test('端末で続ける（呼び手が起動）: サーバーは端末を開かず起動の中身を返し、呼び手が失敗を知らせると持つ会話に戻る', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  const r = await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external', launcher: 'caller' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { launch: { file: 'cmd.exe', args: ['/c', 'start', 'wt.exe', '--resume', c.claudeSessionId], cwd: s.dir, unsetEnv: ['CLAUDECODE'] } });
+  assert.deepEqual(s.opened, []);
+  const waiting = (await s.list()).find((x) => x.id === c.id)!;
+  assert.equal(waiting.ownership, 'observed');
+  assert.equal(waiting.state, 'starting');
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/release-abort`)).status, 200);
+  assert.equal((await s.list()).find((x) => x.id === c.id)!.ownership, 'owned');
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/release-abort`)).status, 409);
   s.service.close();
 });
