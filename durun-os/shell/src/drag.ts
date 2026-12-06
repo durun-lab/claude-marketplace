@@ -3,7 +3,7 @@
 // 窓がこの画面の外へ大きくはみ出したら、その場で OS の窓として切り離し、離すまでポインタに付いて動かす（Chrome のタブを引き抜くのと同じ）。
 import type { Rect } from '@durun-os/sdk';
 import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
-import { dispatch, isLocked, rootOf, setPreview, shellState } from './ctx.ts';
+import { dispatch, rootOf, setPreview, shellState } from './ctx.ts';
 import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot, tileShapes } from './regions.ts';
 
 const THRESHOLD = 5;
@@ -178,7 +178,6 @@ export const onDocArrivedAfterDrop = (): void => {
 
 /** 自由配置の枠の縁を掴んで大きさを変える。辺を共有する枠は、タイルの仕切りと同じく一緒に動く。 */
 export const dragResize = (e: PointerEvent, parent: string, id: string, edge: Edge): void => {
-  if (isLocked()) return;
   let rects: Record<string, Rect> | undefined;
   let last: Record<string, Rect> | undefined;
   // 掴んだ位置（デスクトップの座標）。同じ側に並ぶ隣の枠と一緒に動かすかを、境目からの距離で決める。
@@ -210,10 +209,6 @@ export const dragResize = (e: PointerEvent, parent: string, id: string, edge: Ed
  */
 export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, from?: HTMLElement): void => {
   if (e.button !== 0) return;
-  if (isLocked()) {
-    onClick?.();
-    return;
-  }
   let base: LayoutDoc | undefined;
   let grab: Grab | undefined;
   let action: LayoutAction | undefined;

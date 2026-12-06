@@ -62,14 +62,11 @@ const Fields = ({ settings, category }: { settings: SettingsHost; category: stri
 );
 
 const Home = ({ categories, model }: { categories: SettingCategory[]; model: Model }) => (
-  <>
-    <Heading>作業する分野を選びます</Heading>
-    <IconGrid>
-      {categories.map((c) => (
-        <IconItem key={c.id} icon={c.icon} label={c.title} description={c.description} onClick={() => model.open(c.id)} />
-      ))}
-    </IconGrid>
-  </>
+  <IconGrid>
+    {categories.map((c) => (
+      <IconItem key={c.id} icon={c.icon} label={c.title} onClick={() => model.open(c.id)} />
+    ))}
+  </IconGrid>
 );
 
 const Body = ({ settings, model }: { settings: SettingsHost; model: Model }) => {
@@ -94,7 +91,6 @@ const Body = ({ settings, model }: { settings: SettingsHost; model: Model }) => 
   return (
     <>
       <Heading icon={cat.icon}>{cat.title}</Heading>
-      <p class="control-panel-lead">{cat.description}</p>
       <Fields settings={settings} category={cat.id} />
     </>
   );
@@ -108,7 +104,7 @@ const SidePane = ({ settings, model, current }: { settings: SettingsHost; model:
         <LinkButton onClick={() => model.setView(classic ? 'category' : 'classic')}>{classic ? 'カテゴリの表示に切り替える' : 'クラシック表示に切り替える'}</LinkButton>
       </TaskBox>
       {!classic && current && (
-        <TaskBox title="ほかの分野">
+        <TaskBox title="関連項目">
           {settings
             .categories()
             .filter((c) => c.id !== current.id)

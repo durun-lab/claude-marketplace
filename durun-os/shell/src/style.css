@@ -16,7 +16,6 @@ body { overflow: hidden; }
 .free { position: relative; width: 100%; height: 100%; overflow: hidden; }
 .area > .free { background: var(--desktop); }
 .frame-body .free, .cell .free, .tab-body .free { background: var(--workspace); }
-.free-hint { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); color: #fff; font-size: 13px; pointer-events: none; text-align: center; text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.6); }
 
 .frame { position: absolute; }
 .frame.max { inset: 0; }
@@ -69,8 +68,6 @@ body { overflow: hidden; }
 /* 葉の見出しの中の、アプリを替えるボタン。見出しの文字と同じ色で、乗ったときだけ枠を出す。 */
 .cap-app { max-width: 100%; height: 16px; padding: 0 4px; overflow: hidden; border: 1px solid transparent; border-radius: 2px; background: transparent; color: inherit; font: inherit; white-space: nowrap; text-overflow: ellipsis; }
 .cap-app:hover { border-color: rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.18); }
-body[data-locked="1"] .leaf-box > .ui-titlebar, body[data-locked="1"] .edge, body[data-locked="1"] .tab-close, body[data-locked="1"] .tab-add { display: none; }
-body[data-locked="1"] .divider { pointer-events: none; }
 
 .empty-leaf { align-items: center; justify-content: center; gap: 12px; background: var(--face); }
 .empty-title { font-weight: 700; }

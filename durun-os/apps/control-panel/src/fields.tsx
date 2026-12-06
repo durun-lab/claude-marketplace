@@ -1,23 +1,13 @@
 // 設定の項目 1 つを、スキーマの型から部品にする。項目を足しても、ここを書き足さずに画面に出る。
-import { Checkbox, GroupBox, LinkButton, Radio, type SettingSchema, type SettingsHost, type SettingValue, Slider, TextInput } from '@durun-os/sdk';
+// XP のプロパティのダイアログと同じく、名前と部品を 1 行に並べるだけにする。
+import { Checkbox, Radio, type SettingSchema, type SettingsHost, type SettingValue, Slider, TextInput } from '@durun-os/sdk';
 
 type FieldProps = { schema: SettingSchema; value: SettingValue | undefined; set: (v: SettingValue) => void };
 
 const EnumField = ({ schema, value, set }: FieldProps & { schema: { type: 'enum' } }) => (
   <div class="control-panel-options" role="radiogroup" aria-label={schema.title}>
     {schema.options.map((o) => (
-      <Radio
-        key={o.value}
-        name={schema.key}
-        checked={o.value === value}
-        onSelect={() => set(o.value)}
-        label={
-          <>
-            {o.label}
-            {o.description && <small class="control-panel-note"> {o.description}</small>}
-          </>
-        }
-      />
+      <Radio key={o.value} name={schema.key} checked={o.value === value} onSelect={() => set(o.value)} label={o.label} />
     ))}
   </div>
 );
@@ -29,32 +19,23 @@ const NumberField = ({ schema, value, set }: FieldProps & { schema: { type: 'num
   </div>
 );
 
-const Control = (p: FieldProps) => {
-  switch (p.schema.type) {
-    case 'enum':
-      return <EnumField {...p} schema={p.schema} />;
-    case 'number':
-      return <NumberField {...p} schema={p.schema} />;
-    case 'string':
-      return <TextInput value={String(p.value ?? '')} onInput={p.set} />;
-    case 'boolean':
-      return <Checkbox label="有効にする" checked={p.value === true} onChange={p.set} />;
-  }
-};
-
-/** 項目 1 つ。名前をグループの見出しにし、説明・部品・「既定に戻す」を中に並べる。 */
+/** 項目 1 つ。真偽はチェックボックスの文字が名前を兼ね、ほかは名前の後ろに部品を置く。 */
 export const Field = ({ schema, settings }: { schema: SettingSchema; settings: SettingsHost }) => {
   const value = settings.get(schema.key);
   const set = (v: SettingValue): void => settings.set(schema.key, v);
+  if (schema.type === 'boolean') {
+    return (
+      <div class="control-panel-row" data-key={schema.key}>
+        <Checkbox label={schema.title} checked={value === true} onChange={set} />
+      </div>
+    );
+  }
   return (
-    <div data-key={schema.key}>
-      <GroupBox label={schema.title}>
-        <div class="control-panel-field">
-          {schema.description && <p class="control-panel-note">{schema.description}</p>}
-          <Control schema={schema} value={value} set={set} />
-          {settings.changed(schema.key) && <LinkButton onClick={() => settings.reset(schema.key)}>既定に戻す</LinkButton>}
-        </div>
-      </GroupBox>
+    <div class="control-panel-row" data-key={schema.key}>
+      <span class="control-panel-label">{schema.title}</span>
+      {schema.type === 'enum' && <EnumField schema={schema} value={value} set={set} />}
+      {schema.type === 'number' && <NumberField schema={schema} value={value} set={set} />}
+      {schema.type === 'string' && <TextInput value={String(value ?? '')} onInput={set} />}
     </div>
   );
 };

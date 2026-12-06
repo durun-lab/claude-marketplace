@@ -47,13 +47,6 @@ export const markSwitch = (): void => {
   switchClock.started = performance.now();
 };
 
-const LOCK_KEY = 'durun-os:locked';
-export const isLocked = (): boolean => document.body.dataset.locked === '1';
-export const setLocked = (on: boolean): void => {
-  document.body.dataset.locked = on ? '1' : '0';
-  localStorage.setItem(LOCK_KEY, on ? '1' : '0');
-};
-export const restoreLock = (): void => setLocked(localStorage.getItem(LOCK_KEY) === '1');
 
 export const leafTitle = (app: string): { icon: string; title: string } => {
   if (app === EMPTY_APP) return { icon: '▫', title: '空き' };

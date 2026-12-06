@@ -22,6 +22,8 @@ export const createOuters = (opts: Options) => {
   const closing = new Set<string>();
   let quitting = false;
   let hinted: string | undefined;
+  /** 見出しのドラッグの間、窓の大きさを掴んだときの値に留める。 */
+  const dragSizes = new Map<string, { width: number; height: number }>();
 
   const open = (o: OuterWindow): void => {
     const w = opts.create(o);
@@ -85,12 +87,19 @@ export const createOuters = (opts: Options) => {
       const w = wins.get(id);
       if (!w || w.isDestroyed()) return;
       if (w.isMaximized()) w.unmaximize();
-      const b = w.getBounds();
-      w.setBounds({ x: Math.round(x - ox), y: Math.round(y - oy), width: b.width, height: b.height });
+      // 拡大率が 125% などの画面では、getBounds の値を setBounds へ戻すたびに端数の丸めで窓が 1px ずつ育つ。大きさは掴んだときの値に留める。
+      let size = dragSizes.get(id);
+      if (!size) {
+        const b = w.getBounds();
+        size = { width: b.width, height: b.height };
+        dragSizes.set(id, size);
+      }
+      w.setBounds({ x: Math.round(x - ox), y: Math.round(y - oy), ...size });
       const t = targetAt(id, x, y);
       hint(t?.id, t?.zone);
     },
     drop: (id: string, x: number, y: number): void => {
+      dragSizes.delete(id);
       const t = targetAt(id, x, y);
       hint(undefined);
       const node = tileOf(id);

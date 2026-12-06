@@ -1,11 +1,9 @@
 /* 色と縁はスキンのトークンと部品が持つ。ここは並べ方だけを書く。 */
 .control-panel { display: flex; flex-direction: column; height: 100%; background: var(--face); }
 .control-panel .ui-splitview { flex: 1; min-height: 0; }
-.control-panel-lead { margin: 0 0 12px; }
-.control-panel-note { margin: 0; color: color-mix(in srgb, var(--text) 68%, var(--window)); }
 .control-panel-fields { display: flex; flex-direction: column; gap: 10px; }
 .control-panel-section + .control-panel-section { margin-top: 14px; }
-.control-panel-field { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.control-panel-field > .control-panel-number, .control-panel-field > .ui-input { align-self: stretch; }
-.control-panel-options { display: flex; flex-direction: column; gap: 5px; }
+.control-panel-row { display: flex; align-items: center; gap: 16px; min-height: 24px; }
+.control-panel-label { flex: none; width: 13em; }
+.control-panel-options { display: flex; gap: 16px; }
 .control-panel-number { display: flex; align-items: center; gap: 8px; max-width: 360px; }

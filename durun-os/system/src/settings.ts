@@ -7,36 +7,34 @@ export type SettingsDoc = { version: 1; values: Record<string, unknown> };
 export const emptySettings = (): SettingsDoc => ({ version: 1, values: {} });
 
 export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
-  { id: 'appearance', title: 'デザインとテーマ', icon: '🎨', description: '画面の見た目を変えます' },
-  { id: 'windows', title: 'ウィンドウと配置', icon: '🪟', description: '窓の並べ方と動き方を変えます' },
+  { id: 'appearance', title: '画面', icon: '🎨' },
+  { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
 ];
 
+// 名前は XP のプロパティのダイアログと同じく短い項目名にする。説明が要る項目は名前を直す。
 export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
   {
     key: 'appearance.skin',
     type: 'enum',
     title: 'スキン',
-    description: '枠、タスクバー、部品の見た目。全部の窓に当てます。',
     category: 'appearance',
     default: 'xp',
     options: [
-      { value: 'xp', label: 'Windows XP', description: '青い見出しと丸い角' },
-      { value: '98', label: 'Windows 98', description: '灰色の立体の枠' },
+      { value: 'xp', label: 'Windows XP' },
+      { value: '98', label: 'Windows 98' },
     ],
   },
   {
     key: 'windows.fitOnResize',
     type: 'boolean',
-    title: '整列した窓をホストの窓の大きさに合わせる',
-    description: 'ホストの窓を広げたり縮めたりしたとき、整列した窓を同じ割合で伸ばします。',
+    title: '整列した窓を大きさに追従させる',
     category: 'windows',
     default: true,
   },
   {
     key: 'windows.tearOffRatio',
     type: 'number',
-    title: '別の窓として切り離すはみ出しの割合',
-    description: 'ポインタがホストの窓の外にあり、掴んだ窓がこの割合よりはみ出したら OS の窓にします。',
+    title: '切り離すはみ出しの割合',
     category: 'windows',
     default: 0.5,
     min: 0.4,
@@ -46,8 +44,7 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
   {
     key: 'windows.suspendAfterMinutes',
     type: 'number',
-    title: '裏に回った窓を休ませるまでの分',
-    description: '見えない窓の中身をこの時間が過ぎたら閉じ、メモリを返します。見せたときに保存した状態から開き直します。',
+    title: '裏の窓を休ませるまで（分）',
     category: 'windows',
     default: 5,
     min: 1,
@@ -141,6 +138,6 @@ export const migrateSettings = (raw: unknown): SettingsDoc => {
 /** 項目のあるカテゴリだけを、システムのカテゴリ、アプリのカテゴリの順に並べる。アプリのカテゴリはアプリの名前とアイコンを使う。 */
 export const categoriesOf = (schemas: ReadonlyMap<string, SettingSchema>, manifests: readonly Pick<AppManifest, 'id' | 'title' | 'icon'>[]): SettingCategory[] => {
   const used = new Set([...schemas.values()].map((s) => s.category));
-  const own: SettingCategory[] = manifests.map((m) => ({ id: m.id, title: m.title, icon: m.icon, description: `${m.title}の設定` }));
+  const own: SettingCategory[] = manifests.map((m) => ({ id: m.id, title: m.title, icon: m.icon }));
   return [...SYSTEM_CATEGORIES, ...own].filter((c) => used.has(c.id));
 };
