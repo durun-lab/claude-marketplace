@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { AppManifest, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SendMessage, SessionLite, SettingValue, StartOptions } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -118,7 +118,8 @@ export type BusMessage =
   | { kind: 'hello'; epoch: string }
   | { kind: 'event'; name: string; source: string; resource?: string; rev?: number; to: string[] }
   | { kind: 'delta'; resource: string; from: number; to: number; patch: unknown }
-  | { kind: 'reset'; resource: string; rev: number };
+  | { kind: 'reset'; resource: string; rev: number }
+  | { kind: 'osc'; address: string; value: number };
 
 export type BusDecl = { id: string; emits: string[]; subscribes: string[] };
 
@@ -142,6 +143,34 @@ export type ConversationsLink = {
   page: (id: string, opts: PageOptions) => Promise<HistoryPage>;
   interrupt: (id: string) => Promise<void>;
   answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
+  /** POST <id>/<op> の操作（command・compact・clear・fork・rewind・resume・stop・label）。答えの本文をそのまま返す。 */
+  op: (id: string, op: string, body?: unknown) => Promise<unknown>;
+  switchAccount: (id: string, account: string, opts: { confirm?: boolean }) => Promise<SwitchAccountResult>;
+  accounts: () => Promise<Account[]>;
+  addAccount: (opts: AddAccountOptions) => Promise<Account>;
+  removeAccount: (id: string) => Promise<void>;
+  adopt: (id: string) => Promise<Conversation>;
+  release: (id: string, to: 'terminal' | 'external') => Promise<void>;
+};
+
+/** durun-os の端末の HTTP の口。出力は bus の資源 pty/<id> で届く。 */
+export type PtyLink = {
+  list: () => Promise<PtyInfo[]>;
+  open: (opts: { conversation?: string; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
+  write: (id: string, data: string) => Promise<void>;
+  resize: (id: string, cols: number, rows: number) => Promise<void>;
+  kill: (id: string) => Promise<void>;
+};
+
+/** 認証の仲介の窓口。値の権威と許可の確認はメインが持ち、画面は秘密を受け取らない。 */
+export type AuthLink = {
+  list: () => Promise<AuthSnapshot>;
+  request: (app: { id: string; title: string }, provider: string, scope: string) => Promise<boolean>;
+  fetch: (appId: string, provider: string, scope: string, req: BrokeredRequest) => Promise<BrokeredResponse>;
+  setSecret: (provider: string, input: SecretInput) => Promise<void>;
+  removeSecret: (provider: string) => Promise<void>;
+  revoke: (grant: AuthGrant) => Promise<void>;
+  onChange: (fn: (snapshot: AuthSnapshot) => void) => void;
 };
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
@@ -153,7 +182,9 @@ export type ShellApi = {
   sessions: () => Promise<SessionLite[]>;
   /** 会話（持つセッション）。HTTP はホストが話し、一覧と履歴の差分は bus の資源で届く。 */
   conversations: ConversationsLink;
+  pty: PtyLink;
   bus: BusLink;
+  auth: AuthLink;
   ready: () => void;
   reportSwitch: (ms: number) => void;
   /** 葉の休み方の内訳を知らせる。ホストは全部の窓の分を足して Metrics に載せる。 */

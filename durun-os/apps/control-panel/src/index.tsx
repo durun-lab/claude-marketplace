@@ -5,6 +5,8 @@ import { useEffect, useState } from 'preact/hooks';
 import {
   AddressBar,
   type AppModule,
+  type AuthHost,
+  type AuthManage,
   defineApp,
   Heading,
   IconGrid,
@@ -18,11 +20,15 @@ import {
   TaskBox,
   Toolbar,
 } from '@durun-os/sdk';
+import { AuthSection } from './auth.tsx';
 import { Field } from './fields.tsx';
 
-const manifest = defineApp({ id: 'control-panel', title: 'コントロール パネル', icon: '🛠️', capabilities: ['settings', 'storage'], stateVersion: 1, defaultSize: [640, 460] });
+const manifest = defineApp({ id: 'control-panel', title: 'コントロール パネル', icon: '🛠️', capabilities: ['settings', 'storage', 'auth', 'auth.manage'], stateVersion: 1, defaultSize: [640, 460] });
 
 const ROOT = 'コントロール パネル';
+
+/** 設定のスキーマに載らない分野。項目は部品ではなく、秘密の一覧と登録の欄になる。 */
+const AUTH_CATEGORY: SettingCategory = { id: 'auth', title: '認証情報', icon: '🔑' };
 
 /** classic は全部の項目をカテゴリの見出しで区切って 1 枚に並べる表示。 */
 type PanelState = { view: 'category' | 'classic'; category?: string };
@@ -50,16 +56,23 @@ const useTick = (subscribe: (fn: () => void) => void): void => {
   useEffect(() => subscribe(() => setTick((t) => t + 1)), []);
 };
 
-const Fields = ({ settings, category }: { settings: SettingsHost; category: string }) => (
-  <div class="control-panel-fields">
-    {settings
-      .schemas()
-      .filter((s) => s.category === category)
-      .map((s) => (
-        <Field key={s.key} schema={s} settings={settings} />
-      ))}
-  </div>
-);
+type Host = { settings: SettingsHost; auth: AuthHost & AuthManage };
+
+const categoriesOf = (host: Host): SettingCategory[] => [...host.settings.categories(), AUTH_CATEGORY];
+
+const Fields = ({ host, category }: { host: Host; category: string }) =>
+  category === AUTH_CATEGORY.id ? (
+    <AuthSection auth={host.auth} />
+  ) : (
+    <div class="control-panel-fields">
+      {host.settings
+        .schemas()
+        .filter((s) => s.category === category)
+        .map((s) => (
+          <Field key={s.key} schema={s} settings={host.settings} />
+        ))}
+    </div>
+  );
 
 const Home = ({ categories, model }: { categories: SettingCategory[]; model: Model }) => (
   <IconGrid>
@@ -69,9 +82,9 @@ const Home = ({ categories, model }: { categories: SettingCategory[]; model: Mod
   </IconGrid>
 );
 
-const Body = ({ settings, model }: { settings: SettingsHost; model: Model }) => {
+const Body = ({ host, model }: { host: Host; model: Model }) => {
   const s = model.get();
-  const categories = settings.categories();
+  const categories = categoriesOf(host);
   if (s.view === 'classic') {
     return (
       <>
@@ -80,7 +93,7 @@ const Body = ({ settings, model }: { settings: SettingsHost; model: Model }) => 
             <Heading level={2} icon={c.icon}>
               {c.title}
             </Heading>
-            <Fields settings={settings} category={c.id} />
+            <Fields host={host} category={c.id} />
           </section>
         ))}
       </>
@@ -91,12 +104,12 @@ const Body = ({ settings, model }: { settings: SettingsHost; model: Model }) => 
   return (
     <>
       <Heading icon={cat.icon}>{cat.title}</Heading>
-      <Fields settings={settings} category={cat.id} />
+      <Fields host={host} category={cat.id} />
     </>
   );
 };
 
-const SidePane = ({ settings, model, current }: { settings: SettingsHost; model: Model; current?: SettingCategory }) => {
+const SidePane = ({ host, model, current }: { host: Host; model: Model; current?: SettingCategory }) => {
   const classic = model.get().view === 'classic';
   return (
     <>
@@ -105,8 +118,7 @@ const SidePane = ({ settings, model, current }: { settings: SettingsHost; model:
       </TaskBox>
       {!classic && current && (
         <TaskBox title="関連項目">
-          {settings
-            .categories()
+          {categoriesOf(host)
             .filter((c) => c.id !== current.id)
             .map((c) => (
               <LinkButton key={c.id} onClick={() => model.open(c.id)}>
@@ -119,14 +131,14 @@ const SidePane = ({ settings, model, current }: { settings: SettingsHost; model:
   );
 };
 
-const View = ({ settings, model }: { settings: SettingsHost; model: Model }) => {
+const View = ({ host, model }: { host: Host; model: Model }) => {
   useTick(model.subscribe);
-  useTick(settings.onChange);
+  useTick(host.settings.onChange);
   const s = model.get();
-  const categories = settings.categories();
+  const categories = categoriesOf(host);
   const cat = categories.find((c) => c.id === s.category);
   const classic = s.view === 'classic';
-  const count = classic ? settings.schemas().length : cat ? settings.schemas().filter((x) => x.category === cat.id).length : categories.length;
+  const count = classic ? host.settings.schemas().length : cat ? host.settings.schemas().filter((x) => x.category === cat.id).length : categories.length;
   return (
     <div class="control-panel">
       <MenuBar
@@ -143,10 +155,10 @@ const View = ({ settings, model }: { settings: SettingsHost; model: Model }) => 
       />
       <Toolbar items={[{ id: 'back', icon: '←', label: '戻る', disabled: classic || !cat, onClick: model.home }]} />
       <AddressBar label="アドレス" value={!classic && cat ? `${ROOT} › ${cat.title}` : ROOT} />
-      <SplitView side={<SidePane settings={settings} model={model} current={cat} />}>
-        <Body settings={settings} model={model} />
+      <SplitView side={<SidePane host={host} model={model} current={cat} />}>
+        <Body host={host} model={model} />
       </SplitView>
-      <StatusBar fields={[{ text: `${count} ${classic || cat ? '件の設定' : '個のオブジェクト'}`, fill: true }]} />
+      <StatusBar fields={[{ text: !classic && cat?.id === AUTH_CATEGORY.id ? AUTH_CATEGORY.title : `${count} ${classic || cat ? '件の設定' : '個のオブジェクト'}`, fill: true }]} />
     </div>
   );
 };
@@ -155,7 +167,7 @@ export const controlPanelApp: AppModule<typeof manifest, PanelState> = {
   manifest,
   mount: (el, ctx) => {
     const model = createModel(ctx.state ?? { view: 'category' }, ctx.host.storage.save);
-    render(<View settings={ctx.host.settings} model={model} />, el);
+    render(<View host={ctx.host} model={model} />, el);
     return { suspend: () => model.get(), dispose: () => render(null, el) };
   },
 };

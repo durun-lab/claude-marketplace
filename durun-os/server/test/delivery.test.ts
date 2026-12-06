@@ -16,8 +16,9 @@ const fakeDriver = () => {
     launch: (opts, on) => {
       const l = { opts, sent: [] as OutgoingMessage[], emit: on };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => true, close: () => on({ kind: 'exit' }) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
     },
+    fork: async () => 'forked',
   };
   return { driver, launches };
 };
@@ -29,7 +30,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'deliv-')), holdReason?: (id: st
   const got: BusMessage[] = [];
   bus.connect((m) => void got.push(m));
   const fake = fakeDriver();
-  const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined, ...(holdReason ? { holdReason } : {}) });
+  const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined, observed: { sessions: async () => [], records: () => [] }, ...(holdReason ? { holdReason } : {}) });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
   const start = async () => (await call('POST', '/api/host/conversations', { cwd: dir })).body as Conversation;
   const send = async (id: string, clientId: string, text = 'やあ') => (await call('POST', `/api/host/conversations/${id}/send`, { clientId, text })).body as Delivery;
