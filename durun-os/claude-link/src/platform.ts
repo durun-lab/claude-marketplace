@@ -141,10 +141,22 @@ export const killProcessTree = async (p: PlatformEnv, pid: number, deps: KillDep
   (deps.kill ?? process.kill)(-pid, 'SIGKILL');
 };
 
-/** アカウントの置き場所を、起動の環境に足す。置き場所が無ければ既定のアカウントなので、環境変数を外す。 */
-export const withAccountEnv = (env: Record<string, string | undefined>, accountDir?: string): Record<string, string | undefined> => {
-  const { CLAUDE_SECURESTORAGE_CONFIG_DIR: _dir, CLAUDE_CODE_OAUTH_TOKEN: _token, ...rest } = env;
-  return accountDir ? { ...rest, CLAUDE_SECURESTORAGE_CONFIG_DIR: accountDir } : rest;
+/**
+ * 自動テストと sandbox が、人間の Claude Code の置き場所を読まないための守り。
+ * CLAUDE_CONFIG_DIR と CLAUDE_SECURESTORAGE_CONFIG_DIR の両方が指定され、どちらもホームの .claude（とその下）を指していなければ undefined、そうでなければ理由を返す。
+ * realpath は実体のパスを返す関数で、シンボリックリンクやジャンクションで本物を指していても見抜く。
+ */
+export const isolationProblem = (p: PlatformEnv, realpath: (path: string) => string = (x) => x): string | undefined => {
+  const path = pathOf(p.os);
+  const fold = (x: string): string => (p.os === 'win32' ? x.toLowerCase() : x);
+  const real = fold(path.resolve(realpath(path.join(p.home, '.claude'))));
+  for (const name of ['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR'] as const) {
+    const dir = p.env[name];
+    if (!dir) return `${name} が一時ディレクトリを指していません`;
+    const target = fold(path.resolve(realpath(dir)));
+    if (target === real || target.startsWith(real + path.sep)) return `${name} が本物の置き場所（${dir}）を指しています`;
+  }
+  return undefined;
 };
 
 // 親のセッションに結び付く値。子へ渡すと、子が親の入れ子や同一セッションと誤認する。

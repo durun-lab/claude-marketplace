@@ -20,6 +20,10 @@ export const sessionsHost = (link: ConversationsLink, resources: Resources): Ses
   // フックはまだ流れてこないので、受け手を覚えるだけにする（単位 E）。
   hooks: { on: () => undefined },
   label: notYet('label', 'D'),
+  accounts: {
+    list: link.accounts,
+    watch: (w) => resources.watch('accounts', w as ResourceWatcher<unknown, unknown>),
+  },
 });
 
 export const sessionsControl = (link: ConversationsLink, resources: Resources): SessionsControl => ({
@@ -45,5 +49,8 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
   release: (id, opts) => link.release(id, opts.to),
   setModel: notYet('setModel', 'D'),
   setPermissionMode: notYet('setPermissionMode', 'C'),
+  switchAccount: (id, account, opts = {}) => link.switchAccount(id, account, opts),
+  addAccount: link.addAccount,
+  removeAccount: link.removeAccount,
 });
 

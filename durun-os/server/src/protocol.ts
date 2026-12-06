@@ -76,3 +76,9 @@ export const CONVERSATION_PATHS = {
   /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt、<id>/adopt、<id>/release（POST、本文は { to }）の頭。 */
   prefix: '/api/host/conversations/',
 } as const;
+
+/** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で消す。会話の切り替えは conversations/<id>/account。 */
+export const ACCOUNT_PATHS = {
+  root: '/api/host/accounts',
+  prefix: '/api/host/accounts/',
+} as const;

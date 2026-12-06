@@ -1,0 +1,151 @@
+// アカウントの表と、会話ごとに使ったアカウントの列。durun-os はトークンを読まず、置き場所のディレクトリを作って消すだけ。
+// 身元と上限は持つセッションの起動のついでに届いた値を覚え、読むために claude を起動しない。
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { AccountEnv, IdentityFact, StreamEvent } from '@durun-os/claude-link/driver';
+import type { Account, AccountIdentity, AccountLimit, AccountsPatch, AddAccountOptions } from '@durun-os/sdk/sessions';
+import type { Bus } from './bus.ts';
+
+export const ACCOUNTS = 'accounts';
+export const DEFAULT_ACCOUNT = 'default';
+const DEFAULT_ROW: Account = { id: DEFAULT_ACCOUNT, label: '既定', kind: 'default' };
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY, label TEXT NOT NULL, kind TEXT NOT NULL, grp TEXT, identity TEXT, lim TEXT, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversation_accounts (
+  conversation TEXT NOT NULL, account TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL
+);`;
+
+type Raw = Record<string, string | number | null>;
+type RateLimit = Extract<StreamEvent, { kind: 'rateLimit' }>;
+export type IdentityCheck = 'first' | 'same' | 'mismatch';
+
+const accountOf = (r: Raw): Account => ({
+  id: String(r.id),
+  label: String(r.label),
+  kind: String(r.kind) as Account['kind'],
+  ...(r.grp === null ? {} : { group: String(r.grp) }),
+  ...(r.identity === null ? {} : { identity: JSON.parse(String(r.identity)) as AccountIdentity }),
+  ...(r.lim === null ? {} : { limit: JSON.parse(String(r.lim)) as AccountLimit }),
+});
+
+/** 見分けるキーはメールと組織の組。片方しか聞けていなければ、聞けた分だけで比べる。 */
+export const sameIdentity = (a: Omit<AccountIdentity, 'seenAt'>, b: Omit<AccountIdentity, 'seenAt'>): boolean =>
+  (a.email === undefined || b.email === undefined || a.email.toLowerCase() === b.email.toLowerCase()) && (a.organization === undefined || b.organization === undefined || a.organization === b.organization);
+
+/** rate_limit_event を覚える形に写す。rejected だけを上限に達したとみなす。 */
+export const limitOf = (e: RateLimit, now: number): AccountLimit => ({
+  state: e.status === 'rejected' ? 'reached' : e.status === 'allowed_warning' ? 'warning' : 'ok',
+  ...(e.utilization === undefined ? {} : { utilization: e.utilization }),
+  ...(e.resetsAt === undefined ? {} : { resetsAt: e.resetsAt }),
+  ...(e.rateLimitType ? { kind: e.rateLimitType } : {}),
+  seenAt: now,
+});
+
+/** 上限で送信を止める理由。戻る時刻を過ぎていれば止めない（次の知らせで覚え直す）。 */
+export const limitHoldReason = (limit: AccountLimit | undefined, now: number): string | undefined => {
+  if (limit?.state !== 'reached') return undefined;
+  if (limit.resetsAt !== undefined && limit.resetsAt <= now) return undefined;
+  const at = limit.resetsAt === undefined ? '' : `（${new Date(limit.resetsAt).toLocaleString('ja-JP')} に戻ります）`;
+  return `このアカウントは上限に達しています${at}`;
+};
+
+/** 区分をまたぐか。区分の無いアカウントも 1 つの区分として扱い、取り違えを確かめる側に倒す。 */
+export const crossesGroup = (from: Account, to: Account): boolean => (from.group ?? '') !== (to.group ?? '');
+
+type Deps = { path: string; root?: string; bus?: Bus; now?: () => number; newId?: () => string };
+
+/**
+ * path に ':memory:' を渡すとファイルを作らない（テスト用）。root は profile の置き場所の親（データディレクトリの accounts）。
+ * root が無ければ profile は足せない。
+ */
+export const createAccounts = (deps: Deps) => {
+  const now = deps.now ?? Date.now;
+  const newId = deps.newId ?? randomUUID;
+  if (deps.path !== ':memory:') mkdirSync(dirname(deps.path), { recursive: true });
+  const db = new DatabaseSync(deps.path);
+  db.exec(SCHEMA);
+  db.prepare('INSERT OR IGNORE INTO accounts VALUES (?, ?, ?, NULL, NULL, NULL, 0)').run(DEFAULT_ROW.id, DEFAULT_ROW.label, DEFAULT_ROW.kind);
+
+  const get = (id: string): Account | undefined => {
+    const r = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) as Raw | undefined;
+    return r && accountOf(r);
+  };
+  const list = (): Account[] => (db.prepare('SELECT * FROM accounts ORDER BY created_at, rowid').all() as Raw[]).map(accountOf);
+  const publish = (patch: AccountsPatch): void => void deps.bus?.publish(ACCOUNTS, patch);
+  const changed = (id: string): void => {
+    const a = get(id);
+    if (a) publish({ upsert: [a], remove: [] });
+  };
+  deps.bus?.defineResource(ACCOUNTS, list);
+
+  const dirOf = (id: string): string | undefined => (deps.root ? join(deps.root, id) : undefined);
+
+  return {
+    list,
+    get,
+    add: (opts: AddAccountOptions): Account => {
+      const id = newId();
+      const dir = dirOf(id);
+      if (!dir) throw new Error('アカウントの置き場所がありません');
+      // 中身は Claude Code が /login で書く。durun-os は空のディレクトリを作るだけ。
+      mkdirSync(dir, { recursive: true });
+      db.prepare('INSERT INTO accounts VALUES (?, ?, ?, ?, NULL, NULL, ?)').run(id, opts.label, opts.kind, opts.group ?? null, now());
+      changed(id);
+      return get(id) as Account;
+    },
+    /** 既定は消さない。置き場所は先に人間が /logout してから消す決まりなので、ディレクトリも消す。 */
+    remove: (id: string): boolean => {
+      if (id === DEFAULT_ACCOUNT || !get(id)) return false;
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+      const dir = dirOf(id);
+      if (dir) rmSync(dir, { recursive: true, force: true });
+      publish({ upsert: [], remove: [id] });
+      return true;
+    },
+    /** 起動の環境に渡す分。起動できないアカウントなら理由を返し、代わりに既定で起動しない。 */
+    launchEnv: (id: string): AccountEnv | { error: string } => {
+      const a = get(id);
+      if (!a) return { error: 'そのアカウントはもうありません' };
+      if (a.kind === 'default') return { kind: 'default' };
+      if (a.kind === 'apiKey') return { error: 'API キーの保管庫はまだありません' };
+      const dir = dirOf(a.id);
+      return dir ? { kind: 'profile', dir } : { error: 'アカウントの置き場所がありません' };
+    },
+    /** 会話が今使っているアカウント。記録が無ければ既定。 */
+    accountOf: (conversation: string): string => {
+      const r = db.prepare('SELECT account FROM conversation_accounts WHERE conversation = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(conversation) as Raw | undefined;
+      return r ? String(r.account) : DEFAULT_ACCOUNT;
+    },
+    assign: (conversation: string, account: string, by: 'start' | 'switch'): void => {
+      db.prepare('INSERT INTO conversation_accounts VALUES (?, ?, ?, ?)').run(conversation, account, now(), by);
+    },
+    /** 届いた身元を照らす。初めてなら覚え、同じなら見た時刻を進め、違えば覚えずに mismatch を返す。 */
+    observeIdentity: (id: string, fact: Omit<IdentityFact, 'kind'>): IdentityCheck => {
+      const a = get(id);
+      if (!a) return 'same';
+      const seen: AccountIdentity = { ...fact, seenAt: now() };
+      if (a.identity && !sameIdentity(a.identity, seen)) return 'mismatch';
+      db.prepare('UPDATE accounts SET identity = ? WHERE id = ?').run(JSON.stringify({ ...a.identity, ...seen }), id);
+      changed(id);
+      return a.identity ? 'same' : 'first';
+    },
+    /** 人間が確かめた新しい身元を覚え直す。 */
+    acceptIdentity: (id: string, fact: Omit<IdentityFact, 'kind'>): void => {
+      db.prepare('UPDATE accounts SET identity = ? WHERE id = ?').run(JSON.stringify({ ...fact, seenAt: now() }), id);
+      changed(id);
+    },
+    observeLimit: (id: string, e: RateLimit): void => {
+      db.prepare('UPDATE accounts SET lim = ? WHERE id = ?').run(JSON.stringify(limitOf(e, now())), id);
+      changed(id);
+    },
+    holdReason: (id: string): string | undefined => limitHoldReason(get(id)?.limit, now()),
+    close: (): void => db.close(),
+  };
+};
+
+export type Accounts = ReturnType<typeof createAccounts>;

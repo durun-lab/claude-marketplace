@@ -20,9 +20,9 @@ import {
   sessionRecordsDir,
   stripParentSessionEnv,
   transcriptPathFor,
+  isolationProblem,
   waitExitCommand,
   waitForExit,
-  withAccountEnv,
 } from '../src/platform.ts';
 
 const win: PlatformEnv = { os: 'win32', env: { PATH: 'C:\\Windows;C:\\Users\\me\\.local\\bin' }, home: 'C:\\Users\\me' };
@@ -111,12 +111,23 @@ test('木ごとの停止: Windows は taskkill /T /F、Mac はプロセスグル
   assert.deepEqual(kills, [[-7, 'SIGKILL']]);
 });
 
-test('起動の環境: アカウントの置き場所を足し、親のセッションの値を外す', () => {
+test('起動の環境: 親のセッションの値を外す', () => {
   const base = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' };
-  const kept = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' };
-  assert.deepEqual(withAccountEnv(base, '/acc/1'), { ...kept, CLAUDE_SECURESTORAGE_CONFIG_DIR: '/acc/1' });
-  assert.deepEqual(withAccountEnv(base), kept);
   assert.deepEqual(stripParentSessionEnv(base), { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' });
+});
+
+test('テストの隔離: 2 つの変数が一時ディレクトリを指していれば通し、本物を指していれば止める', () => {
+  const both = { CLAUDE_CONFIG_DIR: '/tmp/t/c', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/tmp/t/s' };
+  assert.equal(isolationProblem({ ...mac, env: both }), undefined);
+  assert.match(isolationProblem({ ...mac, env: { CLAUDE_CONFIG_DIR: '/tmp/t/c' } }) ?? '', /CLAUDE_SECURESTORAGE_CONFIG_DIR/);
+  assert.match(isolationProblem({ ...mac, env: { ...both, CLAUDE_CONFIG_DIR: '/Users/me/.claude' } }) ?? '', /本物/);
+  assert.match(isolationProblem({ ...mac, env: { ...both, CLAUDE_SECURESTORAGE_CONFIG_DIR: '/Users/me/.claude/x' } }) ?? '', /本物/);
+  // Windows は大文字小文字を区別しない。
+  const winIso: PlatformEnv = { os: 'win32', env: { CLAUDE_CONFIG_DIR: 'C:\\USERS\\A\\.Claude', CLAUDE_SECURESTORAGE_CONFIG_DIR: 'C:\\t\\s' }, home: 'C:\\Users\\a' };
+  assert.match(isolationProblem(winIso) ?? '', /本物/);
+  // リンクで本物を指していても見抜く。
+  const link = (x: string): string => (x === '/tmp/link' ? '/Users/me/.claude' : x);
+  assert.match(isolationProblem({ ...mac, env: { ...both, CLAUDE_CONFIG_DIR: '/tmp/link' } }, link) ?? '', /本物/);
 });
 
 test('セッション記録: Windows は procStart（FILETIME）、Mac は startedAt を開始時刻にする。形が違えば読まない', () => {
