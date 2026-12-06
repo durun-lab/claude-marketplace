@@ -2,7 +2,7 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppManifest, SettingValue } from '@durun-os/sdk';
-import { collectSchemas, IMAGE_TYPES, isImageName, migrateSettings, resetSetting, type SettingsDoc, writeSetting } from '@durun-os/system/settings';
+import { collectSchemas, IMAGE_TYPES, isImageName, migrateSettings, resetSetting, type SettingsDoc, valueOf, writeSetting } from '@durun-os/system/settings';
 import { readJson, writeJson } from './persist.ts';
 
 /** 受ける画像の大きさの上限（バイト）。壁紙が起動のたびに読まれるので、巨大なファイルを置かせない。 */
@@ -40,6 +40,8 @@ export const createSettings = (dir: string) => {
 
   return {
     doc: (): SettingsDoc => doc,
+    /** 未設定なら既定値。 */
+    get: (key: string): SettingValue | undefined => valueOf(schemas, doc.values, key),
     declare: (apps: Pick<AppManifest, 'id' | 'settings'>[]): void => {
       schemas = collectSchemas(apps).schemas;
     },

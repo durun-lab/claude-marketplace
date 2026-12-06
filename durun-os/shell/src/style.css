@@ -112,3 +112,6 @@ svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; tex
 .tray-btn.on { background: rgba(0, 0, 0, 0.2); }
 .server.connected::before { content: "● "; color: #2c2; }
 .server.unsupported::before, .server.no-token::before, .server.offline::before { content: "● "; color: #e90; }
+
+/* ─── 機器からの呼び出しの確認 ─── */
+.confirm-layer { position: fixed; inset: 0; z-index: 3500; display: flex; align-items: center; justify-content: center; }

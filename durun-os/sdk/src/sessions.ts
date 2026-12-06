@@ -11,9 +11,31 @@ export type ResourceWatcher<V, P> = {
 export type ConversationId = string;
 export type ItemId = string;
 export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
-export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release';
+export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount';
 /** その会話に今できること。できないときは理由を持つ。 */
 export type Can = Record<Op, true | { no: string }>;
+
+/** アカウントの id。既定のアカウント（端末のいつものログイン）は 'default'。 */
+export type AccountId = string;
+/** Claude Code に聞いた身元。見分けるキーは email と organization の組。 */
+export type AccountIdentity = { email?: string; organization?: string; plan?: string; seenAt: number };
+/** ストリームに出た上限の知らせ。動いていないアカウントは最後に見た値。resetsAt は epoch ms。 */
+export type AccountLimit = { state: 'ok' | 'warning' | 'reached'; utilization?: number; resetsAt?: number; kind?: string; seenAt: number };
+/** durun-os が持つアカウントの表の 1 行。トークンも置き場所のパスも持たない。 */
+export type Account = {
+  id: AccountId;
+  label: string;
+  /** default は環境変数を渡さない。profile は durun-os の置き場所を指す。apiKey は保管庫の API キーを渡す。 */
+  kind: 'default' | 'profile' | 'apiKey';
+  /** 仕事・個人などの区分。区分をまたぐ切り替えは人間に確かめる。 */
+  group?: string;
+  identity?: AccountIdentity;
+  limit?: AccountLimit;
+};
+export type AccountsPatch = { upsert: Account[]; remove: AccountId[] };
+export type AddAccountOptions = { label: string; kind: 'profile'; group?: string };
+/** 別のアカウントで続けた結果。confirm が付いていれば、人間に確かめてから confirm: true で呼び直す。 */
+export type SwitchAccountResult = { ok: true } | { ok: false; reason: string; confirm?: 'crossGroup' | 'identity' };
 
 /** 人間の答えを待っているもの。照合のキーは toolUseId の 1 つだけ。中身は単位 C で決める。 */
 export type Question = { question: string; options?: { label: string; description?: string }[]; multiSelect?: boolean };
@@ -25,10 +47,17 @@ export type HookCount = { expected: number; received: number; failed: number; la
 export type HookHealth = { state: 'ok' | 'degraded' | 'silent' | 'off'; byEvent: Record<string, HookCount> };
 export type HookEvent = { conversation: ConversationId; name: string; at: number; payload: unknown; from: 'callback' | 'stream' | 'http' };
 
+/** 会話の会話ログに今書いてよいプロセス。sdk は持つセッション、terminal は durun-os の端末の TUI、none は止まっている。 */
+export type Writer = 'sdk' | 'terminal' | 'none';
+
 export type Conversation = {
   id: ConversationId;
   ownership: 'owned' | 'observed';
   state: ConversationState;
+  /** 書き手。durun-os が見ていない端末や OS の端末で動いているときは none。 */
+  writer: Writer;
+  /** durun-os の端末で続けているときの端末の id。 */
+  terminal?: string;
   /** 今の Claude Code の session id。同定には使わず、表示と「端末で続ける」に使う。 */
   claudeSessionId: string;
   cwd: string;
@@ -40,6 +69,8 @@ export type Conversation = {
   pending: Pending[];
   can: Can;
   hooks: HookHealth;
+  /** 今使っているアカウント。resume は最後に使ったアカウントで起動する。 */
+  account: AccountId;
   /** 止まった理由など、state だけでは伝わらないこと。 */
   reason?: string;
   updatedAt: number;
@@ -60,7 +91,7 @@ export type Item = {
   id: ItemId;
   /** 表示している枝の中の通し番号。ページ送りの位置に使う。 */
   seq: number;
-  kind: 'user' | 'assistant' | 'tool' | 'compact' | 'clear' | 'notice' | 'unknown';
+  kind: 'user' | 'assistant' | 'tool' | 'compact' | 'clear' | 'notice' | 'account' | 'unknown';
   at: number;
   sender?: Sender;
   parts: Part[];
@@ -82,7 +113,7 @@ export type DeliveriesPatch = { upsert: Delivery[] };
 export type ConversationsResource = 'conversations';
 export type ConversationResource = `conversation/${ConversationId}`;
 
-export type StartOptions = { cwd: string; prompt?: string; model?: string; permissionMode?: string };
+export type StartOptions = { cwd: string; prompt?: string; model?: string; permissionMode?: string; account?: AccountId };
 export type SendMessage = { clientId: string; text: string; attachments?: Attachment[] };
 export type PageOptions = { before?: number; limit?: number; leaf?: ItemId };
 export type Command = { name: string; description: string; argumentHint?: string };
@@ -100,6 +131,30 @@ export type SessionsHost = {
   /** 起きたフックを受ける。受けるだけで、Claude Code の動きは変えない。 */
   hooks: { on: (name: string, fn: (e: HookEvent) => void) => void };
   label: (id: ConversationId, key: string, value: string | undefined) => Promise<void>;
+  /** アカウントの表。身元と上限は起動のついでに覚えた値で、読むために起動しない。 */
+  accounts: { list: () => Promise<Account[]>; watch: (w: ResourceWatcher<Account[], AccountsPatch>) => void };
+};
+
+/** durun-os の端末。プロセスはサーバーが持ち、葉を閉じても生きている。 */
+export type PtyInfo = { id: string; title: string; conversation?: ConversationId; cwd: string; alive: boolean; exitCode?: number };
+export type PtyListener = {
+  data: (chunk: string) => void;
+  exit: (code: number) => void;
+  /** 続きを渡せず、覚えている末尾から流し直す直前に呼ぶ。端末の画面を消してから受け直す。 */
+  reset?: () => void;
+};
+
+/** capability pty。宣言できるのは端末のアプリだけ（任意のコマンドを実行できるため）。 */
+export type PtyHost = {
+  list: () => Promise<PtyInfo[]>;
+  /** conversation を渡すと、その会話を端末で続ける。省くとシェルを開く。 */
+  open: (opts: { conversation?: ConversationId; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
+  /** 覚えている出力の末尾を先に流し、続きを渡す。解除は dispose のときにシステムがする。 */
+  attach: (id: string, on: PtyListener) => void;
+  write: (id: string, data: string) => void;
+  resize: (id: string, cols: number, rows: number) => void;
+  /** 動いていれば止め、止まっていれば一覧から外す。 */
+  kill: (id: string) => Promise<void>;
 };
 
 /** capability sessions.control。起動を伴う操作はこちらにだけ置く。 */
@@ -125,4 +180,9 @@ export type SessionsControl = {
   release: (id: ConversationId, opts: { to: 'terminal' | 'external' }) => Promise<void>;
   setModel: (id: ConversationId, model: string) => Promise<void>;
   setPermissionMode: (id: ConversationId, mode: string) => Promise<void>;
+  /** 別のアカウントで続ける。人間の操作でだけ呼ぶ。止まり終えてから、同じ id を別のアカウントで resume する。 */
+  switchAccount: (id: ConversationId, account: AccountId, opts?: { confirm?: boolean }) => Promise<SwitchAccountResult>;
+  /** profile を足すと置き場所を作る。サインインは人間が durun-os の端末で /login する。読む口の accounts と名前を分け、重ねたときに消し合わない。 */
+  addAccount: (opts: AddAccountOptions) => Promise<Account>;
+  removeAccount: (id: AccountId) => Promise<void>;
 };

@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp } from '@durun-os/sdk';
-import { useConversations, useHistory } from './hooks.ts';
+import { useAccounts, useConversations, useHistory } from './hooks.ts';
 import { ownerLabel, stateLabel } from './model.ts';
 import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
@@ -73,9 +73,10 @@ const Log = ({ ctx, id }: { ctx: Ctx; id: string }) => {
 
 const Pane = ({ ctx, c }: { ctx: Ctx; c: Conversation }) => {
   const [error, setError] = useState('');
+  const accounts = useAccounts(ctx.host.sessions);
   return (
     <>
-      <Head c={c} />
+      <Head c={c} accounts={accounts} />
       <Ops c={c} sessions={ctx.host.sessions} fail={setError} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} id={c.id} />

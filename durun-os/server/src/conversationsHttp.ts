@@ -2,16 +2,20 @@
 import { statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { Driver } from '@durun-os/claude-link/driver';
-import type { PlatformEnv } from '@durun-os/claude-link/platform';
-import type { PageOptions, PendingAnswer, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { Driver, TerminalCommand, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
+import type { AddAccountOptions, PageOptions, PendingAnswer, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import { createHooks, type Hooks } from './hooks.ts';
 import { createConversationStore } from './conversationStore.ts';
-import { createConversationsControl, NoPending, NotFound, NotRunning } from './conversationsControl.ts';
-import { createConversationList, createHistory, historyIdOf } from './conversationsRead.ts';
+import { BadAccount, createConversationsControl, type Handover, NoPending, NotFound, NotRunning, Refused } from './conversationsControl.ts';
+import { createObserved, type ObservedSources } from './conversationsObserved.ts';
+import { CONVERSATIONS, createConversationList, createHistory, historyIdOf, isReleased } from './conversationsRead.ts';
 import { deliveriesIdOf } from './deliveryQueue.ts';
-import { CONVERSATION_PATHS } from './protocol.ts';
+import { ACCOUNT_PATHS, CONVERSATION_PATHS, PTY_PATHS } from './protocol.ts';
+import { createPtyRoutes, sizeOf } from './ptyHttp.ts';
+import type { Terminals } from './terminals.ts';
 
 type Reply = { status: number; body?: unknown };
 
@@ -26,7 +30,34 @@ const isDir = (path: string): boolean => {
 const parseStart = (body: unknown): StartOptions | undefined => {
   const b = body as Partial<StartOptions>;
   if (typeof b?.cwd !== 'string' || !isDir(b.cwd)) return undefined;
-  return { cwd: b.cwd, ...(typeof b.prompt === 'string' ? { prompt: b.prompt } : {}), ...(typeof b.model === 'string' && b.model ? { model: b.model } : {}), ...(typeof b.permissionMode === 'string' && b.permissionMode ? { permissionMode: b.permissionMode } : {}) };
+  const str = (v: unknown): v is string => typeof v === 'string' && v !== '';
+  return {
+    cwd: b.cwd,
+    ...(typeof b.prompt === 'string' ? { prompt: b.prompt } : {}),
+    ...(str(b.model) ? { model: b.model } : {}),
+    ...(str(b.permissionMode) ? { permissionMode: b.permissionMode } : {}),
+    ...(str(b.account) ? { account: b.account } : {}),
+  };
+};
+
+const parseAddAccount = (body: unknown): AddAccountOptions | undefined => {
+  const b = body as Partial<AddAccountOptions>;
+  if (typeof b?.label !== 'string' || !b.label.trim() || b.kind !== 'profile') return undefined;
+  return { label: b.label.trim(), kind: 'profile', ...(typeof b.group === 'string' && b.group.trim() ? { group: b.group.trim() } : {}) };
+};
+
+/** アカウントの表の道。会話の道でなければ undefined。 */
+const handleAccounts = async (accounts: Accounts, method: string, path: string, body: () => Promise<unknown>): Promise<Reply | undefined> => {
+  if (path === ACCOUNT_PATHS.root) {
+    if (method === 'GET') return { status: 200, body: accounts.list() };
+    if (method !== 'POST') return undefined;
+    const opts = parseAddAccount(await body());
+    return opts ? { status: 200, body: accounts.add(opts) } : { status: 400, body: { error: 'label と kind: profile が要ります' } };
+  }
+  if (method !== 'POST' || !path.startsWith(ACCOUNT_PATHS.prefix)) return undefined;
+  const [id, op] = path.slice(ACCOUNT_PATHS.prefix.length).split('/').map(decodeURIComponent);
+  if (op !== 'remove') return undefined;
+  return accounts.remove(id) ? { status: 200 } : { status: 409, body: { error: '消せないアカウントです' } };
 };
 
 const parseSend = (body: unknown): SendMessage | undefined => {
@@ -47,25 +78,89 @@ const parsePage = (q: URLSearchParams): PageOptions => {
   return { ...(before === undefined ? {} : { before }), ...(limit === undefined ? {} : { limit }) };
 };
 
+type Options = {
+  dataDir: string;
+  bus: Bus;
+  driver: Driver;
+  platform: PlatformEnv;
+  titleOf?: (claudeSessionId: string) => Promise<string | undefined>;
+  holdReason?: (id: string) => string | undefined;
+  hooks?: Hooks;
+  /** 見るだけの一覧の読む元。省くと SDK の一覧とセッション記録を読む。 */
+  observed?: ObservedSources;
+  handover?: Handover;
+  /** セッション記録が変わったら呼ぶ口を登録し、外す関数を返す。省くと、一覧を読むときだけ読み直す。 */
+  watchRecords?: (onChange: () => void) => () => void;
+  /** durun-os の端末。省くと「durun-os の端末で続ける」と端末の道を断る。 */
+  terminals?: Terminals;
+  terminalCommand?: (opts: TerminalLaunchOptions) => TerminalCommand | undefined;
+  /** 起こし直したとき、表の書き手の PID が生きているか。省くとシグナル 0 で問う。 */
+  writerAlive?: (pid: number) => Promise<boolean>;
+};
+
 /** dataDir に ':memory:' を渡すと、表をファイルに書かない（テスト用）。 */
-export const createConversations = (opts: { dataDir: string; bus: Bus; driver: Driver; platform: PlatformEnv; titleOf?: (claudeSessionId: string) => Promise<string | undefined>; holdReason?: (id: string) => string | undefined; hooks?: Hooks }) => {
+export const createConversations = (opts: Options) => {
   const hooks = opts.hooks ?? createHooks();
-  const store = createConversationStore(opts.dataDir === ':memory:' ? ':memory:' : join(opts.dataDir, 'conversations.db'));
-  const history = createHistory({ store, bus: opts.bus, platform: opts.platform });
-  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, hooks, ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
-  const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf });
+  const memory = opts.dataDir === ':memory:';
+  const store = createConversationStore(memory ? ':memory:' : join(opts.dataDir, 'conversations.db'));
+  // 足したアカウントの置き場所は、人間が使っている退避先と分けてデータディレクトリの下に置く。
+  const accounts = createAccounts({ path: memory ? ':memory:' : join(opts.dataDir, 'accounts.db'), ...(memory ? {} : { root: join(opts.dataDir, 'accounts') }), bus: opts.bus });
+  const observed = createObserved({ store, platform: opts.platform, ...opts.observed });
+  const isObservedId = (id: string): boolean => {
+    const row = store.get(id);
+    return row ? isReleased(store, row) : observed.get(id) !== undefined;
+  };
+  const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
+  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), ...(opts.handover ? { handover: opts.handover } : {}), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
+  const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, terminalOf: control.terminalOf });
   control.bindList(list);
-  // 起動のたびに、途中だった送信を会話ログと突き合わせる。
-  const reconciled = control.reconcile().catch(() => undefined);
+  // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
+  const reconciled = control
+    .recoverWriters(opts.writerAlive ?? ((pid) => Promise.resolve(isPidAlive(pid))))
+    .catch(() => undefined)
+    .then(() => control.reconcile())
+    .catch(() => undefined);
+  const ptys = opts.terminals ? createPtyRoutes({ terminals: opts.terminals, platform: opts.platform, release: control.release }) : undefined;
+
+  /** 見るだけの一覧を読み直して差分を流し、開いている履歴は端末が書いた分を読み足す。 */
+  const refreshObserved = async (): Promise<void> => {
+    const c = await observed.refresh();
+    list.publishObserved(c);
+    const released = store.all().filter((r) => c.liveChanged.includes(r.claudeSessionId)).map((r) => r.id);
+    await Promise.all([...c.changed, ...released].map((id) => history.reload(id)));
+  };
+  const observedReady = refreshObserved().catch(() => undefined);
+  const unwatch = opts.watchRecords?.(() => void refreshObserved().catch(() => undefined));
 
   /** method と path と本文から答えを作る。会話の道でなければ undefined。 */
   const handle = async (method: string, url: URL, body: () => Promise<unknown>): Promise<Reply | undefined> => {
     const path = url.pathname;
+    if (ptys && (path === PTY_PATHS.root || path.startsWith(PTY_PATHS.prefix))) {
+      try {
+        return await ptys.handle(method, path, body);
+      } catch (e) {
+        if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
+        if (e instanceof BadAccount) return { status: 400, body: { error: e.message } };
+        if (e instanceof Refused) return { status: 409, body: { error: e.message } };
+        throw e;
+      }
+    }
+    const acc = await handleAccounts(accounts, method, path, body);
+    if (acc) return acc;
     if (path === CONVERSATION_PATHS.root) {
-      if (method === 'GET') return { status: 200, body: list.list() };
+      if (method === 'GET') {
+        await refreshObserved().catch(() => undefined);
+        return { status: 200, body: list.list() };
+      }
       if (method !== 'POST') return undefined;
       const start = parseStart(await body());
-      return start ? { status: 200, body: control.start(start) } : { status: 400, body: { error: 'cwd に、あるディレクトリを渡してください' } };
+      if (!start) return { status: 400, body: { error: 'cwd に、あるディレクトリを渡してください' } };
+      try {
+        return { status: 200, body: control.start(start) };
+      } catch (e) {
+        if (e instanceof BadAccount) return { status: 400, body: { error: e.message } };
+        throw e;
+      }
     }
     if (!path.startsWith(CONVERSATION_PATHS.prefix)) return undefined;
     const [id, op] = path.slice(CONVERSATION_PATHS.prefix.length).split('/').map(decodeURIComponent);
@@ -80,17 +175,32 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
         control.answer(id, b.pendingId, b.answer);
         return { status: 200 };
       }
+      if (method === 'POST' && op === 'account') {
+        const b = (await body()) as { account?: unknown; confirm?: unknown };
+        if (typeof b?.account !== 'string') return { status: 400, body: { error: 'account が要ります' } };
+        return { status: 200, body: await control.switchAccount(id, b.account, { confirm: b.confirm === true }) };
+      }
       if (method === 'POST' && op === 'interrupt') {
         await control.interrupt(id);
         return { status: 200 };
+      }
+      if (method === 'POST' && op === 'adopt') return { status: 200, body: await control.adopt(id) };
+      if (method === 'POST' && op === 'release') {
+        const b = (await body()) as { to?: unknown; cols?: unknown; rows?: unknown } | undefined;
+        const to = b?.to;
+        if (to !== 'terminal' && to !== 'external') return { status: 400, body: { error: 'to は terminal か external です' } };
+        const info = await control.release(id, to, sizeOf(b));
+        return info ? { status: 200, body: info } : { status: 200 };
       }
       if (method !== 'POST' || op !== 'send') return undefined;
       const msg = parseSend(await body());
       return msg ? { status: 200, body: control.send(id, msg) } : { status: 400, body: { error: 'clientId と text が要ります' } };
     } catch (e) {
       if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
+      if (e instanceof Refused) return { status: 409, body: { error: e.message } };
       if (e instanceof NotRunning) return { status: 409, body: { error: '動いていません' } };
       if (e instanceof NoPending) return { status: 409, body: { error: '答えを待っているものがありません' } };
+      if (e instanceof BadAccount) return { status: 400, body: { error: e.message } };
       throw e;
     }
   };
@@ -106,15 +216,20 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
     /** アプリが起きたフックを受ける口（SessionsHost.hooks）。 */
     hooks,
     /** 資源 conversation/<id> を読む前に、その会話を開いて資源に登録する。 */
+    /** 見るだけの一覧を読み直す（テストと、記録の見張りの無いとき）。 */
+    refreshObserved,
     prepareResource: async (resource: string): Promise<void> => {
+      if (resource === CONVERSATIONS) await observedReady;
       const id = historyIdOf(resource);
       if (id) await history.open(id);
       const deliveriesId = deliveriesIdOf(resource);
       if (deliveriesId) control.ensureDeliveries(deliveriesId);
     },
     close: (): void => {
+      unwatch?.();
       control.closeAll();
       store.close();
+      accounts.close();
     },
   };
 };

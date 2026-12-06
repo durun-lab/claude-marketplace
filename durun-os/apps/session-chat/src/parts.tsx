@@ -2,7 +2,7 @@
 import type { Item, Part } from '@durun-os/sdk';
 import { inputSummary } from './model.ts';
 
-const WHO: Record<Item['kind'], string> = { user: 'あなた', assistant: 'Claude', tool: 'ツール', compact: '要約', clear: '区切り', notice: '知らせ', unknown: '読めない行' };
+const WHO: Record<Item['kind'], string> = { user: 'あなた', assistant: 'Claude', tool: 'ツール', compact: '要約', clear: '区切り', notice: '知らせ', account: 'アカウント', unknown: '読めない行' };
 
 const SENDER: Record<string, string> = { app: 'アプリ', agent: 'エージェント', workflow: 'ワークフロー' };
 
