@@ -1,0 +1,92 @@
+// システムのコマンドと、既定の割り当て表。メニューとキーが同じコマンドを呼ぶ。
+import { activeWorkspace } from './layout.ts';
+import { type Binding, type Command, registerCommand } from './commands.ts';
+import type { ContainerLayout, LayoutAction, LayoutDoc, SplitProps } from './types.ts';
+
+/** コマンドが木を読み書きするための窓口。画面側が渡す。 */
+export type SystemCtx = {
+  doc: () => LayoutDoc;
+  dispatch: (a: LayoutAction) => void;
+  /** デスクトップの切り替えを押した時刻を記録する（切り替えにかかった時間を測るため）。 */
+  markSwitch: () => void;
+};
+
+/** 新しいデスクトップの名前。空いている番号で付ける。 */
+export const nextDesktopName = (doc: LayoutDoc): string => {
+  const used = new Set(doc.workspaces.map((w) => w.name));
+  let i = doc.workspaces.length + 1;
+  while (used.has(`デスクトップ ${i}`)) i++;
+  return `デスクトップ ${i}`;
+};
+
+const switchTo = (ctx: SystemCtx, index: number): boolean => {
+  const doc = ctx.doc();
+  const ws = doc.workspaces[index];
+  if (!ws || ws.id === activeWorkspace(doc).id) return false;
+  ctx.markSwitch();
+  ctx.dispatch({ type: 'ws/switch', id: ws.id });
+  return true;
+};
+
+const activeIndex = (doc: LayoutDoc): number => doc.workspaces.findIndex((w) => w.id === activeWorkspace(doc).id);
+
+const LAYOUTS: readonly ContainerLayout[] = ['split', 'tabs', 'grid', 'free'];
+
+const str = (name: string) => ({ name, type: 'string' as const });
+const num = (name: string) => ({ name, type: 'number' as const });
+const bool = (name: string) => ({ name, type: 'boolean' as const });
+
+const COMMANDS: Command<SystemCtx>[] = [
+  { id: 'edit.undo', title: '元に戻す', args: [], run: (_a, c) => c.dispatch({ type: 'undo' }) },
+  { id: 'edit.redo', title: 'やり直す', args: [], run: (_a, c) => c.dispatch({ type: 'redo' }) },
+  { id: 'desktop.next', title: '次のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) + 1) },
+  { id: 'desktop.previous', title: '前のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) - 1) },
+  { id: 'desktop.goto', title: 'デスクトップへ切り替える', args: [{ ...num('n'), range: [1, 9] }], run: (a, c) => switchTo(c, (a.n as number) - 1) },
+  {
+    id: 'desktop.add',
+    title: '新しいデスクトップ',
+    args: [{ ...str('name'), optional: true }],
+    run: (a, c) => {
+      c.markSwitch();
+      c.dispatch({ type: 'ws/add', name: (a.name as string | undefined) ?? nextDesktopName(c.doc()) });
+    },
+  },
+  { id: 'desktop.duplicate', title: 'デスクトップを複製', args: [str('id')], run: (a, c) => c.dispatch({ type: 'ws/duplicate', id: a.id as string }) },
+  { id: 'desktop.remove', title: 'デスクトップを削除', args: [str('id')], run: (a, c) => c.dispatch({ type: 'ws/remove', id: a.id as string }) },
+  { id: 'window.sendToDesktop', title: 'ほかのデスクトップへ送る', args: [str('node'), str('id')], run: (a, c) => c.dispatch({ type: 'ws/send', node: a.node as string, id: a.id as string }) },
+  { id: 'window.close', title: '閉じる', args: [str('node')], run: (a, c) => c.dispatch({ type: 'close', node: a.node as string }) },
+  { id: 'window.maximize', title: '最大化', args: [str('parent'), str('child'), bool('on')], run: (a, c) => c.dispatch({ type: 'maximize', parent: a.parent as string, child: a.child as string, on: a.on as boolean }) },
+  { id: 'window.minimize', title: '最小化', args: [str('parent'), str('child'), bool('on')], run: (a, c) => c.dispatch({ type: 'minimize', parent: a.parent as string, child: a.child as string, on: a.on as boolean }) },
+  {
+    id: 'window.relayout',
+    title: '並べ方を替える',
+    args: [str('node'), { ...str('layout'), enum: LAYOUTS }, { ...str('dir'), enum: ['row', 'column'], optional: true }],
+    run: (a, c) => c.dispatch({ type: 'relayout', node: a.node as string, layout: a.layout as ContainerLayout, dir: a.dir as SplitProps['dir'] | undefined }),
+  },
+  { id: 'window.gridCols', title: 'グリッドの列の数', args: [str('parent'), { ...num('cols'), range: [1, 6] }], run: (a, c) => c.dispatch({ type: 'gridCols', parent: a.parent as string, cols: a.cols as number }) },
+  {
+    id: 'window.tile',
+    title: '並べて表示',
+    args: [str('parent'), { ...str('how'), enum: ['cascade', 'align'] }, num('width'), num('height')],
+    run: (a, c) => c.dispatch({ type: 'tile', parent: a.parent as string, how: a.how as 'cascade' | 'align', area: { x: 0, y: 0, width: a.width as number, height: a.height as number } }),
+  },
+];
+
+export const registerSystemCommands = (): void => {
+  for (const c of COMMANDS) registerCommand(c as Command);
+};
+
+/** 入力欄にいる間は、文字の入力を奪わないようにどれも効かせない。 */
+const NOT_TYPING = '!inputFocus';
+
+const key = (k: string, command: string, args?: Record<string, unknown>): Binding => ({ input: { kind: 'key', key: k }, command, args, when: NOT_TYPING });
+
+/** 既定の割り当て。Windows の仮想デスクトップは Ctrl+Win+←→ だが、Win キーは OS が取るので Ctrl+Alt にする。 */
+export const DEFAULT_BINDINGS: readonly Binding[] = [
+  key('ctrl+z', 'edit.undo'),
+  key('ctrl+shift+z', 'edit.redo'),
+  key('ctrl+y', 'edit.redo'),
+  key('ctrl+alt+right', 'desktop.next'),
+  key('ctrl+alt+left', 'desktop.previous'),
+  ...Array.from({ length: 9 }, (_, i) => key(`ctrl+alt+${i + 1}`, 'desktop.goto', { n: i + 1 })),
+];

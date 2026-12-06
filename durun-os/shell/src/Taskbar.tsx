@@ -4,7 +4,8 @@ import { StartButton, StartMenu, TaskButton } from '@durun-os/sdk';
 import { activeWorkspace, apps, type ContainerNode, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
 import { dispatch, iconOf, isLocked, markSwitch, setLocked, titleOf } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
-import { addDesktop, frameMenu, workspaceMenu } from './menus.ts';
+import { run } from './commands.ts';
+import { frameMenu, workspaceMenu } from './menus.ts';
 
 const SERVER_LABEL: Record<ServerStatus['state'], string> = { connected: 'サーバー: 貸し出し可', 'no-token': 'サーバー: トークン無し', unsupported: 'サーバー: 貸し出しに未対応', offline: 'サーバー: 未接続' };
 const OPEN_OFFSET = 40;
@@ -87,7 +88,7 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
         class="ui-task ws ws-add"
         title="デスクトップを足す"
         onClick={() => {
-          addDesktop(doc);
+          run('desktop.add');
         }}
       >
         +
