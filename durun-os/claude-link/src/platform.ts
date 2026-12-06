@@ -1,7 +1,7 @@
 // OS の差をここに閉じ込める。ほかのファイルは process.platform を見ない。
 // どの関数も OS と環境を引数で受けるので、Mac の実装も Windows の上でテストできる。
-import { execFile } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 
@@ -86,11 +86,13 @@ export const resolveTranscriptPath = (
 };
 
 /** コマンドを非同期に実行して標準出力を返す。execFile は待たずに戻るので、呼んだスレッドを止めない。 */
-export type RunCommand = (file: string, args: string[]) => Promise<string>;
+export type RunCommand = (file: string, args: string[], opts?: { timeoutMs?: number }) => Promise<string>;
 
-export const runCommand: RunCommand = (file, args) =>
+const RUN_TIMEOUT_MS = 10_000;
+
+export const runCommand: RunCommand = (file, args, opts) =>
   new Promise((resolve, reject) => {
-    execFile(file, args, { windowsHide: true, timeout: 10_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    execFile(file, args, { windowsHide: true, timeout: opts?.timeoutMs ?? RUN_TIMEOUT_MS }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
   });
 
 export type ProcessIdentity = { pid: number; startedAtMs: number };
@@ -151,3 +153,136 @@ const PARENT_SESSION_VARS = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_COD
 /** 親のセッションに結び付く環境変数を外す。設計書に定めが無いので、子へは渡さない方針にしている。 */
 export const stripParentSessionEnv = (env: Record<string, string | undefined>): Record<string, string | undefined> =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !PARENT_SESSION_VARS.includes(key)));
+
+// ─── 見るだけのセッション: セッション記録、生死、止まり終え、OS の端末 ─────────────
+
+/** Claude Code が動いている間だけ置くセッション記録（CLAUDE_CONFIG_DIR/sessions/<pid>.json）のうち、使う分。 */
+export type SessionRecord = { pid: number; sessionId: string; cwd: string; status?: string; kind?: string; entrypoint?: string; name?: string; startedAtMs?: number; updatedAt: number };
+
+// Windows の procStart は FILETIME（1601 年からの 100 ナノ秒）で、OS のプロセスの開始時刻そのもの。
+const FILETIME_EPOCH_MS = 11_644_473_600_000;
+const FILETIME_PER_MS = 10_000n;
+
+const startOfRecord = (p: PlatformEnv, r: Record<string, unknown>): number | undefined => {
+  if (p.os === 'win32' && typeof r.procStart === 'string' && /^\d+$/.test(r.procStart)) return Number(BigInt(r.procStart) / FILETIME_PER_MS) - FILETIME_EPOCH_MS;
+  return typeof r.startedAt === 'number' ? r.startedAt : undefined;
+};
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/** セッション記録を読む。形が違えば undefined。 */
+export const parseSessionRecord = (p: PlatformEnv, raw: unknown): SessionRecord | undefined => {
+  const r = raw as Record<string, unknown> | null;
+  if (typeof r?.sessionId !== 'string' || typeof r.pid !== 'number' || typeof r.cwd !== 'string') return undefined;
+  return {
+    pid: r.pid,
+    sessionId: r.sessionId,
+    cwd: r.cwd,
+    status: str(r.status),
+    kind: str(r.kind),
+    entrypoint: str(r.entrypoint),
+    name: str(r.name),
+    startedAtMs: startOfRecord(p, r),
+    updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : 0,
+  };
+};
+
+export const sessionRecordsDir = (p: PlatformEnv): string => pathOf(p.os).join(claudeConfigDir(p), 'sessions');
+
+/** セッション記録を全部読む。生きているかは見ない（isPidAlive か isRecordAlive で確かめる）。 */
+export const readSessionRecords = (p: PlatformEnv, list: (dir: string) => string[] = safeList, read: (path: string) => string = (f) => readFileSync(f, 'utf8')): SessionRecord[] => {
+  const dir = sessionRecordsDir(p);
+  return list(dir)
+    .filter((f) => f.endsWith('.json'))
+    .flatMap((f) => {
+      try {
+        const r = parseSessionRecord(p, JSON.parse(read(pathOf(p.os).join(dir, f))));
+        return r ? [r] : [];
+      } catch {
+        return [];
+      }
+    });
+};
+
+/** PID が居るか。シグナル 0 はどの OS でも送らずに確かめるだけになる。権限が無くて送れないのも居るということ。 */
+export const isPidAlive = (pid: number, kill: (pid: number, signal: 0) => void = process.kill): boolean => {
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+// 記録の開始時刻は OS の値と少しずれうる（Mac は Claude Code が書いた時刻）。PID の再利用を見分けるには十分な幅にする。
+const RECORD_START_TOLERANCE_MS = 10_000;
+
+/** 記録のプロセスがまだ動いているか。開始時刻が分かれば、PID の再利用を止まったものとして扱う。 */
+export const isRecordAlive = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, run: RunCommand = runCommand, now: () => number = Date.now): Promise<boolean> => {
+  const started = await processStartTime(p, r.pid, run, now);
+  if (started === undefined) return false;
+  return r.startedAtMs === undefined || Math.abs(started - r.startedAtMs) <= RECORD_START_TOLERANCE_MS;
+};
+
+/** プロセスの終わりを OS に待たせるコマンド。時刻で問い合わせを繰り返さず、終わった時点で戻る。 */
+export const waitExitCommand = (p: PlatformEnv, pid: number, timeoutMs: number): { file: string; args: string[] } => {
+  if (p.os === 'win32') return { file: 'powershell', args: ['-NoProfile', '-NonInteractive', '-Command', `Wait-Process -Id ${pid} -Timeout ${Math.max(1, Math.ceil(timeoutMs / 1000))} -ErrorAction SilentlyContinue`] };
+  if (p.os === 'darwin') return { file: 'caffeinate', args: ['-w', String(pid)] };
+  return { file: 'tail', args: [`--pid=${pid}`, '-f', '/dev/null'] };
+};
+
+// 待つコマンド自体の起動にかかる分。Wait-Process の時間切れより先に execFile が切らないための余裕。
+const WAIT_SLACK_MS = 5_000;
+
+/** 記録のプロセスが止まり終えるまで、timeoutMs まで待つ。止まり終えたら true。 */
+export const waitForExit = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, timeoutMs: number, run: RunCommand = runCommand, now: () => number = Date.now): Promise<boolean> => {
+  if (!(await isRecordAlive(p, r, run, now))) return true;
+  const cmd = waitExitCommand(p, r.pid, timeoutMs);
+  // 時間切れでコマンドが切られても、最後の確かめで決める。
+  await run(cmd.file, cmd.args, { timeoutMs: p.os === 'win32' ? timeoutMs + WAIT_SLACK_MS : timeoutMs }).catch(() => undefined);
+  return !(await isRecordAlive(p, r, run, now));
+};
+
+/** sh の 1 語にする。 */
+const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+/** AppleScript の文字列にする。 */
+const appleQuote = (s: string): string => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+export type TerminalCommand = { file: string; args: string[]; cwd: string };
+
+/** OS の端末で `claude --resume <id>` を開くコマンド。扱えない OS なら undefined。 */
+export const osTerminalCommand = (p: PlatformEnv, opts: { cwd: string; claudeSessionId: string }, exists: (path: string) => boolean = existsSync): TerminalCommand | undefined => {
+  const claude = resolveClaudeExecutable(p, exists) ?? 'claude';
+  if (p.os === 'win32') {
+    const dirs = [...(p.env.PATH ?? p.env.Path ?? '').split(';').filter(Boolean), ...(p.env.LOCALAPPDATA ? [win32.join(p.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps')] : [])];
+    const wt = dirs.map((d) => win32.join(d, 'wt.exe')).find((f) => exists(f));
+    if (wt) return { file: wt, args: ['-d', opts.cwd, claude, '--resume', opts.claudeSessionId], cwd: opts.cwd };
+    // Windows Terminal が無ければ、cmd の start で新しいコンソールを開く。
+    return { file: 'cmd.exe', args: ['/c', 'start', '/D', opts.cwd, claude, '--resume', opts.claudeSessionId], cwd: opts.cwd };
+  }
+  if (p.os === 'darwin') {
+    const line = `cd ${shellQuote(opts.cwd)} && ${shellQuote(claude)} --resume ${shellQuote(opts.claudeSessionId)}`;
+    return { file: 'osascript', args: ['-e', `tell application "Terminal" to do script ${appleQuote(line)}`, '-e', 'tell application "Terminal" to activate'], cwd: opts.cwd };
+  }
+  return undefined;
+};
+
+export type Spawner = (file: string, args: string[], opts: { cwd: string; env: Record<string, string | undefined> }) => Promise<void>;
+
+/** 切り離して起動する。durun-os のサーバーが止まっても、端末は残る。 */
+const spawnDetached: Spawner = (file, args, opts) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+
+/** OS の端末で会話を続ける。親のセッションに結び付く環境変数は渡さない。 */
+export const openOsTerminal = async (p: PlatformEnv, opts: { cwd: string; claudeSessionId: string }, deps: { spawn?: Spawner; exists?: (path: string) => boolean } = {}): Promise<void> => {
+  const cmd = osTerminalCommand(p, opts, deps.exists);
+  if (!cmd) throw new Error('この OS の端末はまだ扱えません');
+  await (deps.spawn ?? spawnDetached)(cmd.file, cmd.args, { cwd: cmd.cwd, env: stripParentSessionEnv(p.env) });
+};
