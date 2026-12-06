@@ -100,7 +100,11 @@ export const frameMenu = (doc: LayoutDoc, parent: ContainerNode, child: string):
   ];
   if (n?.kind === 'container') items.push({ label: '並べ方', icon: '▦', items: layoutItems(n) });
   else if (n?.kind === 'leaf') items.push({ label: 'アプリを替える', icon: leafTitle(n.app).icon, items: appItems((app) => dispatch({ type: 'setApp', leaf: child, app, intent: intentFor(app) })) });
-  items.push(...splitItems(child), 'sep', { label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, child) }, 'sep', { label: '閉じる', icon: '✕', onSelect: () => run('window.close', { node: child }) });
+  items.push(...splitItems(child), 'sep');
+  // 外へ出した窓のただ 1 つの枠は、ホストの窓へ戻せる（VS Code の「メイン ウィンドウに移動」）。
+  const outer = doc.outer?.find((o) => o.rootId === parent.id);
+  if (outer) items.push({ label: '元の窓に戻す', icon: '↩', onSelect: () => dispatch({ type: 'outer/rejoin', id: outer.id }) });
+  items.push({ label: '別のデスクトップへ', icon: '⇄', items: sendItems(doc, child) }, 'sep', { label: '閉じる', icon: '✕', onSelect: () => run('window.close', { node: child }) });
   return items;
 };
 

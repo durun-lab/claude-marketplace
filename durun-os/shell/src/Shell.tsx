@@ -8,7 +8,7 @@ import { leafFailureView } from './LeafFailure.tsx';
 import { keptRoots, onPreview, outerWin, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
-import { onDocArrivedAfterDrop, setDragging, showTileHint } from './drag.ts';
+import { onDocArrivedAfterDrop, onOuterDrag, setDragging, showTileHint } from './drag.ts';
 import { MenuLayer } from './Menu.tsx';
 import { onDocArrived } from './menus.ts';
 import { Node } from './Node.tsx';
@@ -37,6 +37,7 @@ const Shell = () => {
       shellState.boot.states[leafId] = { version, value };
     });
     window.shell.win.onHint(showTileHint);
+    window.shell.win.onOuterDrag(onOuterDrag);
     window.addEventListener('keydown', (e) => {
       if (handleKey(e)) e.preventDefault();
     });

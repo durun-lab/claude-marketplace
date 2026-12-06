@@ -2,7 +2,7 @@
 // どこへ置くかは regions.ts が、掴んでいる窓が無いとしたときの配置で決める。
 // 窓がこの画面の外へ大きくはみ出したら、その場で OS の窓として切り離し、離すまでポインタに付いて動かす（Chrome のタブを引き抜くのと同じ）。
 import type { Rect } from '@durun-os/sdk';
-import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
+import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, type OuterDrag, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
 import { dispatch, rootOf, setPreview, shellState } from './ctx.ts';
 import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot, tileShapes } from './regions.ts';
 
@@ -123,7 +123,7 @@ const tearOffRatio = (): number => Number(setting('windows.tearOffRatio'));
 const TEAR_BACK = 0.3;
 const newWinId = (): string => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** 外へ出した窓の見出しを掴んで、OS の窓そのものを動かす。ほかの外の窓の上で離すと、その窓のペインかタブになる。 */
+/** 外へ出した窓の見出しを掴んで、OS の窓そのものを動かす。ほかの外の窓の上で離すと、その窓のペインかタブになり、ホストの窓の上で離すとホストへ戻る。 */
 export const dragOuter = (e: PointerEvent, id: string): void => {
   const ox = e.clientX;
   const oy = e.clientY;
@@ -135,7 +135,7 @@ export const dragOuter = (e: PointerEvent, id: string): void => {
       window.shell.win.drag(id, ev.screenX, ev.screenY, ox, oy);
     },
     (_dx, _dy, ev) => {
-      if (moved) window.shell.win.drop(id, ev.screenX, ev.screenY);
+      if (moved) window.shell.win.drop(id, ev.screenX, ev.screenY, ox, oy);
     },
   );
 };
@@ -162,6 +162,17 @@ const grabOf = (base: LayoutDoc, node: string, from: HTMLElement | undefined, x:
   const h = r?.height ? r.height + FRAME_CHROME_H : DEFAULT_FLOAT[1];
   const ox = r ? Math.min(Math.max(x - r.left, GRAB_MIN_X), w - GRAB_W) : GRAB_MIN_X;
   return { w, h, ox, oy: TITLE_H / 2 };
+};
+
+/** ポインタの下の行き先を決め、塗り分けと、離したときと同じ配置を描く。ホストの中のドラッグと、外の窓を戻すドラッグで共有する。 */
+const liveStep = (base: LayoutDoc, snap: Snapshot, node: string, grab: Grab, x: number, y: number, prev: LayoutAction | undefined): { action: LayoutAction | undefined; ws: string | undefined } => {
+  const region = regionAt(base, snap, node, x, y);
+  const ws = region?.kind === 'ws' ? region.id : undefined;
+  markWs(region?.kind === 'ws' ? region.el : undefined);
+  const action = region && region.kind !== 'ws' ? actionFor(base, snap, node, region, grab, x, y) : prev;
+  showShapes(region && region.kind !== 'ws' ? regionShapes(region, snap) : []);
+  setPreview(action && !ws ? reduce(base, action, newPreviewId) : base);
+  return { action, ws };
 };
 
 let previewId = 0;
@@ -252,12 +263,7 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       // 葉とタブの列の位置は、組み替える前（掴んだ瞬間）の画面から取っておく。
       snap ??= takeSnapshot(base, node);
       if (!snap) return;
-      const region = regionAt(base, snap, node, ev.clientX, ev.clientY);
-      ws = region?.kind === 'ws' ? region.id : undefined;
-      markWs(region?.kind === 'ws' ? region.el : undefined);
-      if (region && region.kind !== 'ws') action = actionFor(base, snap, node, region, grab, ev.clientX, ev.clientY);
-      showShapes(region && region.kind !== 'ws' ? regionShapes(region, snap) : []);
-      setPreview(action && !ws ? reduce(base, action, newPreviewId) : base);
+      ({ action, ws } = liveStep(base, snap, node, grab, ev.clientX, ev.clientY, action));
     },
     (_dx, _dy, ev) => {
       markWs(undefined);
@@ -266,7 +272,7 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       if (torn) {
         // 離した後も、木が届くまでは切り離した後の木を描き続ける。
         dropped = true;
-        return window.shell.win.drop(torn, ev.screenX, ev.screenY);
+        return window.shell.win.drop(torn, ev.screenX, ev.screenY, grab?.ox ?? 0, grab?.oy ?? 0);
       }
       const final: LayoutAction | undefined = ws ? { type: 'ws/send', node, id: ws } : action;
       if (!final) return setPreview(undefined);
@@ -274,4 +280,38 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       dispatch(final);
     },
   );
+};
+
+/** 外の窓をホストの窓の上へ持ってきている間の、行き先の判定。 */
+let fromOuter: { id: string; snap?: Snapshot; action?: LayoutAction; ws?: string } | undefined;
+
+/**
+ * 外の窓の見出しがホストの窓の上を動いている（メインが位置を中継する）。ホストの中で掴んだときと同じ 9 領域で行き先を決めて描き、離したら入れる。
+ * 外の窓の中身（ペインやタブを含む 1 組のタイル）をまとめて 1 つの窓として扱う。
+ */
+export const onOuterDrag = (d: OuterDrag | undefined): void => {
+  if (!d) {
+    if (!fromOuter) return;
+    fromOuter = undefined;
+    markWs(undefined);
+    showShapes([]);
+    setDragging(false);
+    setPreview(undefined);
+    return;
+  }
+  const base = shellState.doc;
+  if (fromOuter?.id !== d.id) fromOuter = { id: d.id };
+  setDragging(true);
+  fromOuter.snap ??= takeSnapshot(base, d.node);
+  const grab: Grab = { w: d.w, h: d.h, ox: d.ox, oy: d.oy };
+  if (fromOuter.snap) Object.assign(fromOuter, liveStep(base, fromOuter.snap, d.node, grab, d.x, d.y, fromOuter.action));
+  if (!d.drop) return;
+  const { ws, action } = fromOuter;
+  fromOuter = undefined;
+  markWs(undefined);
+  showShapes([]);
+  setDragging(false);
+  dropped = true;
+  // 行き先が決まらなかったときも、外の窓の今の位置でホストへ戻す。
+  dispatch(ws ? { type: 'ws/send', node: d.node, id: ws } : (action ?? { type: 'outer/rejoin', id: d.id }));
 };

@@ -42,7 +42,7 @@ pnpm sandbox
 | スキンと部品 | `ui/src/`（`base.css`、`skins/xp.css`・`skins/98.css`、部品の `*.tsx`）、見本は `apps/ui-gallery/` |
 | シェル | `shell/src/drag.ts`、`regions.ts`、`Frame.tsx`・`Node.tsx`・`Leaf.tsx`・`Taskbar.tsx`・`menus.ts` |
 | undo・redo | `hosts/electron/src/main/main.ts` の `apply` |
-| 外へ出した窓 | `hosts/electron/src/main/outer.ts`、`shell/src/drag.ts` の `tearOff`・`dragOuter` |
+| 外へ出した窓 | `hosts/electron/src/main/outer.ts`、`shell/src/drag.ts` の `tearOff`・`dragOuter`・`onOuterDrag`（ホストへ戻す） |
 | ブラウザペイン | `hosts/electron/src/main/panes.ts`（CDP の許可リスト、最小化中に預ける窓、休ませるときに閉じる） |
 
 ## 人間が決めたこと
@@ -80,7 +80,7 @@ pnpm sandbox
 
 - タブの列やグリッドそのもの（枝）を掴んで動かす手段が無い。ペインどうしの入れ替えも無い。
 - ブラウザの道具の列が、狭い葉ではみ出して隣の窓に重なる。
-- 外の窓: ホストの窓の上で離してもホストへは戻らない（戻すのは右クリックの「別のデスクトップへ」）。右クリックのメニューの最大化・最小化は効かない。外の窓の画面でスクリプトを動かす手段が無く、見出しのドラッグと外の窓の最小化は合成の操作で試していない。
+- 外の窓: 右クリックのメニューの最大化・最小化は効かない。外の窓の最小化は合成の操作で試していない。ホストへ戻すドラッグ（自由配置・ペイン・タブ・別の窓）は `DURUN_OS_EVAL_OUTER` の合成の操作で確かめたが、本物のマウスで、透明に近くした外の窓がポインタを受け続けるかは人間が確かめる。
 - スキン: 98 のフォントは MS Sans Serif ではなく Tahoma と MS UI Gothic。XP のメニューとタブの影、XP のスタートメニューの 2 列の形、98 のタスクバーの区切りの線とつまみが無い。壁紙の Bliss はグラデーション。
 - エージェントのアプリのコマンドは、本物のセッションからはまだ試していない（つなぐ方法が未定）。キーのほうは、外へ出した窓の葉へは届かないまま。
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。

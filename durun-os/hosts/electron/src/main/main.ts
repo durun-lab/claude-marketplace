@@ -91,7 +91,10 @@ const apply = (action: LayoutAction): void => {
   else if (action.type === 'redo') next = travel(future, past);
   else next = reduce(doc, action, newId);
   // 当てられなかったときも送り返す。画面はドラッグ中の仮の値を、木が届いたときに捨てる。
-  if (!next || next === doc) return sendLayout();
+  if (!next || next === doc) {
+    outers.sync();
+    return sendLayout();
+  }
   if (UNDOABLE(action)) {
     past.push(doc);
     if (past.length > HISTORY_LIMIT) past.shift();
@@ -129,9 +132,13 @@ const outers = createOuters({
     prepareShell(w);
     // 掴んだまま出てくる窓なので、手前に出しても入力は奪わない。
     w.once('ready-to-show', () => w.showInactive());
+    // 外の窓の画面の操作を試す。見出しのドラッグなど、外の窓の中から始まる操作の代わり。
+    const evalOuter = process.env.DURUN_OS_EVAL_OUTER;
+    if (evalOuter) w.webContents.once('did-finish-load', () => void w.webContents.executeJavaScript(evalOuter).catch((e: Error) => console.error(e.message)));
     void w.loadURL(`${SHELL_ORIGIN}/index.html`);
     return w;
   },
+  host: () => win,
   release: (w) => panes.release(w),
 });
 
@@ -184,8 +191,9 @@ const registerIpc = (): void => {
     // 葉が別の窓へ移ったとき、移った先の画面が今の中身で開けるよう、ほかの画面にも知らせる。
     for (const w of [win, ...outers.all()]) if (w && !w.isDestroyed() && w.webContents !== e.sender) w.webContents.send('state', leafId, version, value);
   });
-  ipcMain.on('win:drag', (_e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy));
-  ipcMain.on('win:drop', (_e, id: string, x: number, y: number) => outers.drop(id, x, y));
+  // ホストの画面から来たドラッグ（引き抜いた直後）は、ホストの画面が自分で戻す判定をするので中継しない。
+  ipcMain.on('win:drag', (e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy, e.sender !== win?.webContents));
+  ipcMain.on('win:drop', (e, id: string, x: number, y: number, ox: number, oy: number) => outers.drop(id, x, y, ox, oy, e.sender !== win?.webContents));
   ipcMain.on('win:op', (_e, id: string, op: 'minimize' | 'maximize') => outers.op(id, op));
   ipcMain.handle('sessions', () => link.sessions());
   ipcMain.handle('conversations:list', () => link.conversations('GET', CONVERSATION_PATHS.root));
