@@ -66,14 +66,20 @@ const api: ShellApi = {
     onChange: (fn) => on('settings', fn),
   },
   win: {
-    drag: (id, x, y, ox, oy) => ipcRenderer.send('win:drag', id, x, y, ox, oy),
-    drop: (id, x, y) => ipcRenderer.send('win:drop', id, x, y),
+    drag: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drag', id, x, y, ox, oy, plain),
+    drop: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drop', id, x, y, ox, oy, plain),
     op: (id, op) => ipcRenderer.send('win:op', id, op),
     onHint: (fn) => on('drop:hint', fn),
+    onOuterDrag: (fn) => on('outer:drag', fn),
   },
   commands: {
     declare: (apps) => ipcRenderer.send('commands:declare', apps),
     onCall: (fn) => on<AgentCommandCall & { id: string }>('command:call', ({ id, ...call }) => ipcRenderer.send('command:reply', id, fn(call))),
+  },
+  dev: {
+    info: () => ipcRenderer.invoke('dev:info'),
+    onAppBuilt: (fn) => on('dev:app-built', fn),
+    recycle: () => ipcRenderer.send('dev:recycle'),
   },
   pane: {
     place: (id, rect) => ipcRenderer.send('pane:place', id, rect),

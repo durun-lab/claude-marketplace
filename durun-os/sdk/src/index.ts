@@ -45,8 +45,10 @@ export type SettingValue = string | number | boolean;
 type SettingBase = {
   /** 「範囲.名前」の形。アプリが足す項目は「アプリの id.」で始める。 */
   key: string;
+  /** 項目名。文にせず、機能の名前（名詞）にする。時間・回数・割合は値の側に `unit` で出す。 */
   title: string;
-  description?: string;
+  /** コントロールパネルの左の欄に、この項目を操作しているときだけ出す説明。1〜2 文で、何が起きるかを書く。 */
+  help?: string;
   /** 並べるカテゴリの id。アプリの項目で省くと、そのアプリのカテゴリに入る。 */
   category?: string;
 };
@@ -56,7 +58,7 @@ export type SettingOption = { value: string; label: string; description?: string
 export type SettingSchema =
   | (SettingBase & { type: 'enum'; default: string; options: readonly SettingOption[] })
   | (SettingBase & { type: 'boolean'; default: boolean })
-  | (SettingBase & { type: 'number'; default: number; min?: number; max?: number; step?: number })
+  | (SettingBase & { type: 'number'; default: number; min?: number; max?: number; step?: number; /** 値の後ろに出す単位（'分'、'回'、'%'）。 */ unit?: string })
   | (SettingBase & { type: 'string'; default: string })
   /** 画像のファイル。値は保存した画像の名前で、空なら画像なし。画像はメインが預かる。 */
   | (SettingBase & { type: 'image'; default: string });

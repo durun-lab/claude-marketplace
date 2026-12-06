@@ -1,5 +1,5 @@
 // 設定の項目 1 つを、スキーマの型から部品にする。項目を足しても、ここを書き足さずに画面に出る。
-// XP のプロパティのダイアログと同じく、名前と部品を 1 行に並べるだけにする。
+// XP のプロパティのダイアログと同じく、名前と部品を 1 行に並べるだけにする。説明は行に書かず、操作した項目を onActive で知らせて左の欄に出す。
 import { useRef, useState } from 'preact/hooks';
 import { Button, Checkbox, Radio, type SettingSchema, type SettingsHost, type SettingValue, Slider, TextInput } from '@durun-os/sdk';
 
@@ -18,7 +18,10 @@ const EnumField = ({ schema, value, set }: FieldProps & { schema: { type: 'enum'
 const NumberField = ({ schema, value, set }: FieldProps & { schema: { type: 'number' } }) => (
   <div class="control-panel-number">
     <Slider min={schema.min} max={schema.max} step={schema.step ?? 1} value={Number(value)} onInput={set} />
-    <output>{String(value)}</output>
+    <output>
+      {String(value)}
+      {schema.unit && <span class="control-panel-unit"> {schema.unit}</span>}
+    </output>
   </div>
 );
 
@@ -55,19 +58,30 @@ const ImageField = ({ schema, settings }: { schema: SettingSchema; settings: Set
   );
 };
 
-/** 項目 1 つ。真偽はチェックボックスの文字が名前を兼ね、ほかは名前の後ろに部品を置く。 */
-export const Field = ({ schema, settings }: { schema: SettingSchema; settings: SettingsHost }) => {
+type Props = { schema: SettingSchema; settings: SettingsHost; onActive: (key: string | undefined) => void };
+
+/** 項目 1 つ。真偽はチェックボックスの文字が名前を兼ね、ほかは名前の後ろに部品を置く。フォーカスが入るか押すと、その項目を操作中として知らせる。 */
+export const Field = ({ schema, settings, onActive }: Props) => {
   const value = settings.get(schema.key);
   const set = (v: SettingValue): void => settings.set(schema.key, v);
+  const row = {
+    class: 'control-panel-row',
+    'data-key': schema.key,
+    onFocusIn: () => onActive(schema.key),
+    onPointerDown: () => onActive(schema.key),
+    onFocusOut: (e: FocusEvent) => {
+      if (!e.currentTarget || !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) onActive(undefined);
+    },
+  };
   if (schema.type === 'boolean') {
     return (
-      <div class="control-panel-row" data-key={schema.key}>
+      <div {...row}>
         <Checkbox label={schema.title} checked={value === true} onChange={set} />
       </div>
     );
   }
   return (
-    <div class="control-panel-row" data-key={schema.key}>
+    <div {...row}>
       <span class="control-panel-label">{schema.title}</span>
       {schema.type === 'enum' && <EnumField schema={schema} value={value} set={set} />}
       {schema.type === 'number' && <NumberField schema={schema} value={value} set={set} />}

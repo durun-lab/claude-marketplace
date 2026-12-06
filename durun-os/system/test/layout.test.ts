@@ -171,3 +171,34 @@ test('デスクトップの大きさに合わせると、整列した枠を伸�
   assert.deepEqual((box(wide, 'desk').props as FreeProps).rects.notes, { x: 800, y: 0, width: 800, height: 800 });
   assert.equal(reduce(wide, { type: 'fit', parent: 'desk', area: { width: 1600, height: 800 } }, newId), wide, '同じ大きさなら木を変えない');
 });
+
+test('外の窓を元の窓に戻すと、中のペインごと今のデスクトップへ、外の窓の今の位置で浮かぶ', () => {
+  const two = run(defaultDoc(), { type: 'outer/open', node: 'notes', id: 'w1', bounds: BOUNDS }, { type: 'outer/open', node: 'pane1', id: 'w2', bounds: BOUNDS });
+  const merged = run(two, { type: 'relocate', node: 'pane1', to: { kind: 'dock', target: 'notes', zone: 'right' } });
+  const tile = box(merged, merged.outer?.[0]?.rootId ?? '').children[0] ?? '';
+  const back = run(merged, { type: 'outer/rejoin', id: 'w1' });
+  assert.equal(back.outer?.length, 0);
+  assert.ok(box(back, 'desk').children.includes(tile));
+  assert.deepEqual(box(back, tile).children, ['notes', 'pane1'], 'ペインはまとめて戻る');
+  const host = back.windows[0]?.bounds ?? BOUNDS;
+  assert.deepEqual((box(back, 'desk').props as FreeProps).rects[tile], { x: BOUNDS.x - host.x, y: BOUNDS.y - host.y, width: 500, height: 400 });
+});
+
+test('元の窓に戻すとき、デスクトップの大きさが分かっていれば見出しが中に残るよう寄せる', () => {
+  const d = run(defaultDoc(), { type: 'fit', parent: 'desk', area: { width: 1000, height: 700 } }, { type: 'outer/open', node: 'notes', id: 'w1', bounds: BOUNDS });
+  const back = run(d, { type: 'outer/rejoin', id: 'w1' });
+  assert.deepEqual((box(back, 'desk').props as FreeProps).rects.notes, { x: 880, y: 40, width: 500, height: 400 });
+  const at = run(d, { type: 'outer/rejoin', id: 'w1', rect: { x: 10, y: 20, width: 300, height: 200 } });
+  assert.deepEqual((box(at, 'desk').props as FreeProps).rects.notes, { x: 10, y: 20, width: 300, height: 200 });
+  assert.equal(reduce(d, { type: 'outer/rejoin', id: 'nope' }, newId), d, '無い外の窓は木を変えない');
+});
+
+test('外の窓をホストの窓のペインやタブとして戻すと、外の窓は閉じる', () => {
+  const d = run(defaultDoc(), { type: 'outer/open', node: 'notes', id: 'w1', bounds: BOUNDS });
+  const pane = run(d, { type: 'relocate', node: 'notes', to: { kind: 'dock', target: 'chat', zone: 'bottom' } });
+  assert.equal(pane.outer?.length, 0);
+  assert.equal(parentOf(pane, 'notes')?.layout, 'split');
+  const tab = run(d, { type: 'relocate', node: 'notes', to: { kind: 'dock', target: 'chat', zone: 'center' } });
+  assert.equal(tab.outer?.length, 0);
+  assert.equal(parentOf(tab, 'notes')?.layout, 'tabs');
+});

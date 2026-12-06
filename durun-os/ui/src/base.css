@@ -110,9 +110,20 @@ input:focus-visible + .ui-check-box + span, input:focus-visible + .ui-radio-box 
 .ui-task-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ui-tray { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 0 10px; white-space: nowrap; }
 .ui-startmenu { position: fixed; left: 0; bottom: var(--bar-h); z-index: 1600; display: flex; min-width: 240px; }
-.ui-startmenu-list { flex: 1; display: flex; flex-direction: column; padding: 2px 0; }
+.ui-startmenu-brand, .ui-startmenu-avatar { display: none; }
+.ui-startmenu-body { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.ui-startmenu-cols { flex: 1; display: flex; min-width: 0; }
+.ui-startmenu-left, .ui-startmenu-right { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }
+.ui-startmenu-fill { flex: 1; }
+.ui-startmenu-group { display: flex; flex-direction: column; }
 .ui-startmenu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 2px 12px 2px 8px; border: 0; background: transparent; text-align: left; white-space: nowrap; cursor: default; }
-.ui-startmenu-icon { width: 24px; font-size: 20px; line-height: 1; text-align: center; }
+.ui-startmenu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-startmenu-icon { flex: 0 0 auto; width: 24px; font-size: 20px; line-height: 1; text-align: center; }
+.ui-startmenu-item.is-programs { justify-content: space-between; }
+.ui-startmenu-arrow { flex: 0 0 auto; width: 8px; height: 8px; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); transform: scale(0.5, 0.875); }
+.ui-startmenu-foot { display: flex; justify-content: flex-end; align-items: center; }
+.ui-startmenu-exit { display: flex; align-items: center; gap: 4px; border: 0; background: transparent; cursor: default; }
+.ui-startmenu-sub { position: absolute; left: 100%; display: flex; flex-direction: column; min-width: 200px; max-height: calc(100vh - var(--bar-h)); overflow-y: auto; }
 
 /* ─── スクロールバー（全体に効かせ、アプリの中も同じ見た目にする） ─── */
 ::-webkit-scrollbar { width: var(--sb-size); height: var(--sb-size); }
@@ -131,6 +142,7 @@ input:focus-visible + .ui-check-box + span, input:focus-visible + .ui-radio-box 
 .ui-viewpane { flex: 1; min-width: 0; padding: 12px 18px; overflow: auto; background: var(--window); }
 .ui-taskbox { margin-bottom: 10px; overflow: hidden; }
 .ui-taskbox-head { padding: 4px 8px; font-weight: 700; }
+.ui-taskbox-text { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .ui-taskbox-body { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 4px 8px 8px; }
 .ui-link { padding: 0; border: 0; background: none; text-align: left; cursor: default; }
 .ui-link:hover:not(:disabled) { text-decoration: underline; }

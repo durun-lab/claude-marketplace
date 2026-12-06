@@ -9,5 +9,6 @@
 .control-panel-image { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .control-panel-preview { width: 96px; height: 72px; border: 1px solid var(--sep-dark); background: var(--desktop) center / cover no-repeat; }
 .control-panel-number { display: flex; align-items: center; gap: 8px; max-width: 360px; }
+.control-panel-number output { min-width: 4.5em; }
 .control-panel-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .control-panel-url { flex-basis: 100%; display: flex; align-items: center; gap: 8px; }

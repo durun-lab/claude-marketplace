@@ -6,7 +6,7 @@ import { drag, dragLive, type Size } from './drag.ts';
 import { Frame } from './Frame.tsx';
 
 import { LeafHost } from './Leaf.tsx';
-import { onContext, openMenu } from './Menu.tsx';
+import { type MenuItem, onContext, openMenu } from './Menu.tsx';
 import { appItems, containerMenu, desktopMenu, leafMenu } from './menus.ts';
 
 /** 枝の子を描く。葉には、枠の見出しが無いときだけ細い見出しを付ける。 */
@@ -103,6 +103,7 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
     markSwitch();
     dispatch({ type: 'activeTab', parent: node.id, child: c });
   };
+  const tabMenu = (c: string): MenuItem[] => (doc.nodes[c]?.kind === 'leaf' ? leafMenu(doc, c) : containerMenu(doc, doc.nodes[c] as ContainerNode));
   return (
     <div class="ui-tabs tabs">
       <div class="ui-tablist tabstrip" role="tablist" data-drop="tabbar" data-node={node.id} onContextMenu={onContext(() => containerMenu(doc, node))}>
@@ -114,9 +115,9 @@ const Tabs = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
               class="ui-tab tab"
               role="tab"
               aria-selected={c === active}
-              onPointerDown={(e) => dragLive(e, c, () => select(c), (e.currentTarget as HTMLElement).closest('.tabs')?.querySelector<HTMLElement>('.tab-body') ?? undefined)}
+              onPointerDown={(e) => dragLive(e, c, () => select(c), (e.currentTarget as HTMLElement).closest('.tabs')?.querySelector<HTMLElement>('.tab-body') ?? undefined, { menu: () => tabMenu(c) })}
               onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', node: c })}
-              onContextMenu={onContext(() => (doc.nodes[c]?.kind === 'leaf' ? leafMenu(doc, c) : containerMenu(doc, doc.nodes[c] as ContainerNode)))}
+              onContextMenu={onContext(() => tabMenu(c))}
             >
               <span class="tab-label">{label}</span>
               <button type="button" class="tab-close" title="閉じる" onPointerDown={(e) => e.stopPropagation()} onClick={() => dispatch({ type: 'close', node: c })}>
