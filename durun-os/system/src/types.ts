@@ -1,6 +1,9 @@
 // システム層とホストの間の約束。アプリには見せない。
 import type { AppManifest, Intent, PaneView, Rect, SessionLite, SettingValue } from '@durun-os/sdk';
+import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
+
+export type AgentCommandCall = { sessionId: string; command: string; args: Record<string, unknown> };
 
 export type ContainerLayout = 'free' | 'split' | 'tabs' | 'grid';
 /** free の子の矩形と重なり順。order は奥から手前の順。 */
@@ -163,6 +166,13 @@ export type ShellApi = {
     op: (id: string, op: 'minimize' | 'maximize') => void;
     /** 外の窓がドラッグされてきたとき、この窓のどこに入るか。undefined で消す。 */
     onHint: (fn: (zone: Zone | undefined) => void) => void;
+  };
+  /** エージェントが MCP で呼ぶアプリのコマンド。ホストの窓の画面だけが受ける。 */
+  commands: {
+    /** 載せたアプリとそのコマンドを、ホストを通してサーバーへ知らせる。サーバーはこれで命令の表と help を作る。 */
+    declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
+    /** command は「<アプリの id>.<id>」。fn の答えを、ホストがサーバーへ返す。 */
+    onCall: (fn: (call: AgentCommandCall) => CommandOutcome) => void;
   };
   pane: {
     place: (paneId: string, rect: Rect) => void;

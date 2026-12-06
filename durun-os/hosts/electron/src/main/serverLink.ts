@@ -1,7 +1,7 @@
-// サーバーとの道。起動ごとのトークンをファイルから読み、SSE でエージェントの呼び出しを受け、HTTP で答える。
+// サーバーとの道。起動ごとのトークンをファイルから読み、SSE でエージェントの呼び出し（ペイン、アプリのコマンド、OS の問い）を受け、HTTP で答える。
 import { readFileSync } from 'node:fs';
 import type { SessionLite } from '@durun-os/sdk';
-import { type LiveSession, type PaneCall, type PaneLease, type PaneReply, PATHS, TOKEN_HEADER } from '@durun-os/server/protocol';
+import { type AppCommands, type HostCall, type HostReply, type LiveSession, type PaneLease, PATHS, TOKEN_HEADER } from '@durun-os/server/protocol';
 import type { ServerStatus } from '@durun-os/system/types';
 import { readSse } from './sse.ts';
 
@@ -11,13 +11,14 @@ const FETCH_TIMEOUT_MS = 3000;
 type Options = {
   base: string;
   tokenFile: string;
-  onCall: (call: PaneCall) => Promise<PaneReply>;
+  onCall: (call: HostCall) => Promise<HostReply>;
   onStatus: (s: ServerStatus) => void;
 };
 
 export const linkServer = (opts: Options) => {
   let token = '';
   let leases: PaneLease[] = [];
+  let apps: AppCommands[] | undefined;
   const headers = (): Record<string, string> => ({ [TOKEN_HEADER]: token, 'content-type': 'application/json' });
 
   const post = (path: string, body: unknown): Promise<Response | undefined> => fetch(`${opts.base}${path}`, { method: 'POST', headers: headers(), body: JSON.stringify(body) }).catch(() => undefined);
@@ -26,11 +27,19 @@ export const linkServer = (opts: Options) => {
     if (token) void post(PATHS.leases, { leases });
   };
 
+  // サーバーは切れると表の写しを捨てるので、つなぐたびに送り直す。
+  const pushCommands = (): void => {
+    if (token && apps) void post(PATHS.commands, { apps });
+  };
+
   const status = (state: ServerStatus['state']): void => opts.onStatus({ base: opts.base, state });
 
   const handle = (data: string): void => {
-    const call = JSON.parse(data) as PaneCall;
-    void opts.onCall(call).then((reply) => post(`${PATHS.reply}${call.id}`, reply));
+    const call = JSON.parse(data) as HostCall;
+    void opts
+      .onCall(call)
+      .catch((e: unknown): HostReply => ({ error: (e as Error).message }))
+      .then((reply) => post(`${PATHS.reply}${call.id}`, reply));
   };
 
   // サーバーは起動し直すたびにトークンを作り直すので、つなぐたびに読み直す。
@@ -49,6 +58,7 @@ export const linkServer = (opts: Options) => {
       }
       status('connected');
       pushLeases();
+      pushCommands();
       await readSse(res.body, handle);
     } catch {
       // 落ちたら下でつなぎ直す。
@@ -59,6 +69,10 @@ export const linkServer = (opts: Options) => {
 
   void connect();
   return {
+    setCommands: (rows: AppCommands[]): void => {
+      apps = rows;
+      pushCommands();
+    },
     setLeases: (rows: PaneLease[]): void => {
       leases = rows;
       pushLeases();

@@ -170,8 +170,11 @@ export type AppContext<M extends AppManifest, S> = {
   fail: (error: unknown) => void;
 };
 
-/** アプリのコマンドの実行。キーは宣言の id。false を返すと効かなかったものとして扱い、キーは OS やページへ返る。 */
-export type CommandHandlers = Record<string, (args: Record<string, unknown>) => boolean | void>;
+/**
+ * アプリのコマンドの実行。キーは宣言の id。false を返すと効かなかったものとして扱い、キーは OS やページへ返る。
+ * 文字列を返すと効いたものとして扱い、エージェントが MCP で呼んだときはその文字列を結果として渡す。
+ */
+export type CommandHandlers = Record<string, (args: Record<string, unknown>) => boolean | string | void>;
 
 export type Mounted<S> = { suspend: () => S | undefined; dispose?: () => void; commands?: CommandHandlers };
 

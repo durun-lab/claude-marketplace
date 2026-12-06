@@ -1,5 +1,5 @@
 // シェルからコマンドを呼ぶ窓口と、キーボードの入力を割り当て表へ通す入口。
-import { activeWorkspace, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, frontLeaves, resolveBinding, findCommand, runCommand, type SystemCtx } from '@durun-os/system';
+import { activeWorkspace, appOf, apps, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, frontLeaves, invokeCommand, resolveBinding, findCommand, runCommand, type SystemCtx } from '@durun-os/system';
 import { dispatch, markSwitch, outerWin, shellState } from './ctx.ts';
 
 const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc) };
@@ -29,4 +29,18 @@ const contextKeys = (e: KeyboardEvent): ContextKeys => {
 export const handleKey = (e: KeyboardEvent): boolean => {
   const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeys(e), findCommand);
   return !!hit && runCommand(hit.command, hit.args, systemCtx, HUMAN);
+};
+
+/**
+ * エージェントが MCP で呼ぶアプリのコマンドを受ける。ホストの窓の画面だけが受け、外へ出した窓の画面は受けない
+ * （同じ呼び出しを 2 つの画面が実行しないため）。外へ出した窓の葉はキーと同じく、いまは送り先にならない。
+ */
+export const startAgentCommands = (): void => {
+  if (outerWin() !== undefined) return;
+  window.shell.commands.onCall((c) => {
+    // 受けるのはアプリのコマンドだけ。システムのコマンド（edit.undo など）は MCP から呼ばせない。
+    if (!appOf(c.command.split('.')[0] ?? '')) return { ok: false, reason: `コマンド ${c.command} はありません。` };
+    return invokeCommand(c.command, c.args, systemCtx, { kind: 'agent', id: c.sessionId });
+  });
+  window.shell.commands.declare(apps().map((a) => ({ id: a.manifest.id, title: a.manifest.title, commands: a.manifest.commands })));
 };

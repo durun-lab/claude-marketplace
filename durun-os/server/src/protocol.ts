@@ -8,13 +8,32 @@ export const PATHS = {
   leases: '/api/host/leases',
   reply: '/api/host/reply/',
   sessions: '/api/host/sessions',
+  commands: '/api/host/commands',
 } as const;
 
 export type PaneLease = { paneId: string; sessionId: string; expiresAt: number; url: string; title: string };
 export type PaneMethod = 'snapshot' | 'navigate' | 'click' | 'type' | 'scroll' | 'screenshot';
-/** サーバーからホストへ送る、エージェントの呼び出し。 */
-export type PaneCall = { id: string; paneId: string; sessionId: string; method: PaneMethod; params: Record<string, unknown> };
-export type PaneReply = { text?: string; image?: string; error?: string };
+/** 貸したペインの操作。 */
+export type PaneCall = { type: 'pane'; id: string; paneId: string; sessionId: string; method: PaneMethod; params: Record<string, unknown> };
+/** アプリのコマンド。command は「<アプリの id>.<id>」。ホストは画面へ渡し、画面のシステム層が起きている葉へ届ける。 */
+export type CommandCall = { type: 'command'; id: string; sessionId: string; command: string; args: Record<string, unknown> };
+export type OsMethod = 'windows';
+/** OS 全体の問い。ホストのメインが木から答える。 */
+export type OsCall = { type: 'os'; id: string; sessionId: string; method: OsMethod };
+/** サーバーからホストへ送る、エージェントの呼び出し。ホストは同じ id で reply へ答えを POST する。 */
+export type HostCall = PaneCall | CommandCall | OsCall;
+export type HostReply = { text?: string; image?: string; error?: string };
+export type PaneReply = HostReply;
+
+/** アプリがマニフェストに宣言したコマンド。sdk の CommandDecl のうち、サーバーが命令の表と help に使う分。 */
+export type CommandSpec = {
+  id: string;
+  title: string;
+  args: readonly { name: string; type: 'number' | 'string' | 'boolean'; range?: readonly [number, number]; enum?: readonly string[]; optional?: boolean }[];
+  confirm?: boolean;
+};
+/** 画面に載っているアプリ。コマンドを持たないアプリも含める。 */
+export type AppCommands = { id: string; title: string; commands?: readonly CommandSpec[] };
 export type LiveSession = { id: string; name: string; status: string };
 
 // ─── アプリをまたぐイベントと、資源の差分 ─────────────────────────────────────

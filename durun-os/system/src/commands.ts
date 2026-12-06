@@ -5,7 +5,7 @@ import type { CommandArg, CommandDecl } from '@durun-os/sdk';
 export type Caller = { kind: 'human' | 'device' | 'agent' | 'workflow'; id?: string };
 
 /** run が false を返したら、効かなかったものとして扱う（キーを OS やページに返すため）。 */
-export type Command<C = unknown> = CommandDecl & { run?: (args: Record<string, unknown>, ctx: C, caller: Caller) => boolean | void };
+export type Command<C = unknown> = CommandDecl & { run?: (args: Record<string, unknown>, ctx: C, caller: Caller) => boolean | string | void };
 
 // ─── 引数 ───────────────────────────────────────────────────────────────
 
@@ -235,7 +235,7 @@ const appKeys = new Map<string, Binding>();
  * アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。run は、起きている葉へ届ける配送（apps.ts）を渡す。
  * 宣言に key があれば、入力欄にいない間だけ効く既定の割り当てとして持つ。
  */
-export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: (localId: string, args: Record<string, unknown>, ctx: never) => boolean): void => {
+export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: (localId: string, args: Record<string, unknown>, ctx: never) => boolean | string): void => {
   for (const d of decls ?? []) {
     const id = `${appId}.${d.id}`;
     commands.set(id, { ...d, id, run: run && ((args, ctx) => run(d.id, args, ctx as never)) });
@@ -247,12 +247,32 @@ export const registerAppCommands = (appId: string, decls: readonly CommandDecl[]
 export const findCommand = (id: string): Command | undefined => commands.get(id);
 export const allCommands = (): Command[] => [...commands.values()];
 
-/** コマンドを呼ぶ。未登録、引数の不一致、run の無いコマンド、run が false を返したときは false。 */
-export const runCommand = <C>(id: string, args: Record<string, unknown>, ctx: C, caller: Caller): boolean => {
+/** 効いたら text にコマンドが返した文字列を、効かなければ reason に呼び手へ返す理由を持つ。 */
+export type CommandOutcome = { ok: true; text?: string } | { ok: false; reason: string };
+
+/**
+ * コマンドを呼び、結果を返す。confirm のコマンドは、人間の確認の画面ができるまで、人間以外の呼び手には断る。
+ * run の例外は、人間以外の呼び手には理由として返す。人間の操作では投げ直し、画面のエラーとして見えるようにする。
+ */
+export const invokeCommand = <C>(id: string, args: Record<string, unknown>, ctx: C, caller: Caller): CommandOutcome => {
   const c = commands.get(id) as Command<C> | undefined;
-  if (!c?.run || checkArgs(c.args, args)) return false;
-  return c.run(args, ctx, caller) !== false;
+  if (!c) return { ok: false, reason: `コマンド ${id} はありません。` };
+  if (!c.run) return { ok: false, reason: `コマンド ${id} は、いまは呼べません。` };
+  const bad = checkArgs(c.args, args);
+  if (bad) return { ok: false, reason: bad };
+  if (c.confirm && caller.kind !== 'human') return { ok: false, reason: `コマンド ${id} は人間の確認が要ります。人間に操作してもらってください。` };
+  try {
+    const r = c.run(args, ctx, caller);
+    if (r === false) return { ok: false, reason: `コマンド ${id} は効きませんでした。そのアプリの窓が開いていないか、休んでいます。` };
+    return typeof r === 'string' ? { ok: true, text: r } : { ok: true };
+  } catch (e) {
+    if (caller.kind === 'human') throw e;
+    return { ok: false, reason: `コマンド ${id} が失敗しました: ${(e as Error).message}` };
+  }
 };
+
+/** コマンドを呼ぶ。効いたら真。キーやメニューのように、効いたかだけを知りたい呼び手が使う。 */
+export const runCommand = <C>(id: string, args: Record<string, unknown>, ctx: C, caller: Caller): boolean => invokeCommand(id, args, ctx, caller).ok;
 
 // ─── 割り当て表 ─────────────────────────────────────────────────────────
 
