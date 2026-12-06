@@ -35,6 +35,9 @@ export type Workspace = { id: string; name: string; rootId: string };
  */
 export type OuterWindow = { id: string; rootId: string; bounds: Rect };
 
+/** ホストの窓の上を動く外の窓。x と y はホストの画面の座標、w・h・ox・oy は窓の大きさと掴んだ位置。drop で離した。 */
+export type OuterDrag = { id: string; node: string; x: number; y: number; w: number; h: number; ox: number; oy: number; drop?: boolean };
+
 export type LayoutDoc = {
   version: 2;
   /** OS のウィンドウ。どのデスクトップを出しているかを持つ。 */
@@ -81,6 +84,8 @@ export type LayoutAction =
   | { type: 'outer/open'; node: string; id: string; bounds: Rect }
   | { type: 'outer/close'; id: string }
   | { type: 'outer/bounds'; id: string; bounds: Rect }
+  /** 外の窓の中身をまとめて、ホストの窓の今のデスクトップへ戻す。rect を省くと、外の窓が今ある位置に置く。 */
+  | { type: 'outer/rejoin'; id: string; rect?: Rect }
   | { type: 'ws/add'; name: string }
   | { type: 'ws/switch'; id: string }
   | { type: 'ws/rename'; id: string; name: string }
@@ -208,11 +213,13 @@ export type ShellApi = {
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
   win: {
     drag: (id: string, x: number, y: number, ox: number, oy: number) => void;
-    /** 離した。ほかの外の窓の上ならペインかタブとして入る。 */
-    drop: (id: string, x: number, y: number) => void;
+    /** 離した。ほかの外の窓の上ならペインかタブとして入り、ホストの窓の上ならホストへ戻る。 */
+    drop: (id: string, x: number, y: number, ox: number, oy: number) => void;
     op: (id: string, op: 'minimize' | 'maximize') => void;
     /** 外の窓がドラッグされてきたとき、この窓のどこに入るか。undefined で消す。 */
     onHint: (fn: (zone: Zone | undefined) => void) => void;
+    /** ホストの窓の上へ外の窓の見出しがドラッグされてきた。行き先はホストの画面が決める。undefined で離れた。 */
+    onOuterDrag: (fn: (d: OuterDrag | undefined) => void) => void;
   };
   /** エージェントが MCP で呼ぶアプリのコマンド。メインが窓の画面へ 1 つずつ渡す。 */
   commands: {
