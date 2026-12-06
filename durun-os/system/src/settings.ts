@@ -9,7 +9,7 @@ export const emptySettings = (): SettingsDoc => ({ version: 1, values: {} });
 export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'appearance', title: '画面', icon: '🎨' },
   { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
-  { id: 'debug', title: 'デバッグ', icon: '🐞' },
+  { id: 'debug', title: 'デバッグ', icon: '⚙️' },
 ];
 
 // 名前は XP のプロパティのダイアログと同じく短い項目名にする。説明が要る項目は名前を直す。
