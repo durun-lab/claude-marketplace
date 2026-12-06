@@ -139,7 +139,15 @@ const PartsSample = () => (
       <div class="gallery-scroll">{'スクロールバーの見本。'.repeat(40)}</div>
     </div>
     <div class="gallery-startmenu">
-      <StartMenu title="durun" items={[{ id: 'a', label: 'メモ', icon: '📝' }, { id: 'b', label: 'ブラウザ', icon: '🌐' }, { id: 'c', label: '部品の見本', icon: '🧩' }]} />
+      <StartMenu
+        user="Durun"
+        brand={['Durun', 'OS']}
+        pinned={[{ id: 'b', label: 'ブラウザ', icon: '🌐' }, { id: 'n', label: 'メモ', icon: '📝' }]}
+        recent={[{ id: 'g', label: '部品の見本', icon: '🧩' }]}
+        programs={{ lead: 'すべての', label: 'プログラム', items: [{ id: 'b', label: 'ブラウザ', icon: '🌐' }, { id: 'n', label: 'メモ', icon: '📝' }, { id: 'g', label: '部品の見本', icon: '🧩' }] }}
+        places={[[{ id: 'c', label: 'コントロール パネル', icon: '🛠️' }], [{ id: 'd1', label: 'デスクトップ 1', icon: '🖥️', checked: true }, { id: 'd2', label: 'デスクトップ 2', icon: '🖥️' }]]}
+        exit={{ label: '終了', onSelect: () => undefined }}
+      />
     </div>
     <Taskbar className="gallery-taskbar">
       <StartButton />
