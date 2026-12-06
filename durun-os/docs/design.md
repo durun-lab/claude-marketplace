@@ -432,6 +432,7 @@ flowchart LR
   - **効かなかったとき**: 起きている葉がない、コマンドを持たない、関数が `false` を返す、関数が例外を投げる（その葉は `fail` で止める）のどれかなら `run` は `false` を返し、キーは OS やページへ返る。複数の葉へは配らない（受けた 1 枚で止める）。
   - **既定のキー**: 宣言の `key` は、`when: !inputFocus` の既定の割り当てとして、システムの既定の表と人の上書きの間に入る。人は上書きの表で替える（VS Code の `contributes.keybindings` と同じ並びに置く）。
   - 例: メモの `notes.focus-input`（新しいメモの入力欄へ移る、`ctrl+alt+n`）。
+- **マウスの進む・戻る**: 入力 `mouse`（`back`・`forward`）を割り当て表に足し、既定で `nav.back`・`nav.forward` に割り当てる（`when` なし。入力欄にいても効かせる。Chrome・VS Code と同じ）。コマンドは、マウスの下の葉があればその葉だけ（`back`・`forward` を持たなければ何もしない）、無ければ手前の葉から数えて最初に持つ葉のアプリの `back`・`forward` を呼ぶ。受けるのはブラウザ（履歴）とコントロールパネル（`back` で分野からトップへ）。ボタンは、画面の `mouseup`（`button` 3・4）、Windows の `app-command`、ブラウザペイン（別の webContents）の `input-event` から入り、250ms 以内の同じボタンは 1 回にする。合成での確かめは `DURUN_OS_APPCMD`（README）。`sendInputEvent` は back・forward を送れない。
 
 ### 認証情報
 

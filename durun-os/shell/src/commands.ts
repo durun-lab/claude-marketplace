@@ -1,8 +1,11 @@
 // シェルからコマンドを呼ぶ窓口と、キーボードの入力を割り当て表へ通す入口。
-import { activeWorkspace, appOf, apps, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, frontLeaves, invokeCommand, resolveBinding, findCommand, runCommand, type SystemCtx } from '@durun-os/system';
+import { activeWorkspace, appOf, apps, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, frontLeaves, invokeCommand, resolveBinding, findCommand, runCommand, type MouseButton, type SystemCtx } from '@durun-os/system';
 import { dispatch, markSwitch, outerWin, shellState } from './ctx.ts';
 
-const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc) };
+/** マウスの進む・戻るを処理している間だけ、マウスの下の葉を持つ。 */
+let pointer: string | undefined;
+
+const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc), pointerLeaf: () => pointer };
 
 const HUMAN: Caller = { kind: 'human' };
 
@@ -15,10 +18,10 @@ const editing = (t: EventTarget | null): boolean => {
 };
 
 /** when 句から見える場面。 */
-const contextKeys = (e: KeyboardEvent): ContextKeys => {
+const contextKeys = (target: EventTarget | null): ContextKeys => {
   const doc = shellState.doc;
   return {
-    inputFocus: editing(e.target),
+    inputFocus: editing(target),
     outerWindow: outerWin() !== undefined,
     desktopCount: doc.workspaces.length,
     desktopIndex: doc.workspaces.findIndex((w) => w.id === activeWorkspace(doc).id) + 1,
@@ -27,8 +30,40 @@ const contextKeys = (e: KeyboardEvent): ContextKeys => {
 
 /** キーを割り当て表で引いてコマンドを呼ぶ。効いたら真（呼び元が既定の動きを止める）。 */
 export const handleKey = (e: KeyboardEvent): boolean => {
-  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeys(e), findCommand);
+  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeys(e.target), findCommand);
   return !!hit && runCommand(hit.command, hit.args, systemCtx, HUMAN);
+};
+
+/** Windows は app-command とページへのボタンの両方が届くことがあるので、この間隔に同じボタンが続いたら 1 回とみなす。 */
+const MOUSE_DEDUPE_MS = 250;
+let lastMouse = { button: '', at: 0 };
+
+/** マウスの進む・戻るを割り当て表で引いてコマンドを呼ぶ。leafId は押した場所の葉（無ければ手前の葉）。 */
+export const handleMouse = (button: MouseButton, leafId: string | undefined, target: EventTarget | null = null): boolean => {
+  const now = Date.now();
+  const dup = lastMouse.button === button && now - lastMouse.at < MOUSE_DEDUPE_MS;
+  lastMouse = { button, at: now };
+  if (dup) return true;
+  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'mouse', button }, contextKeys(target), findCommand);
+  if (!hit) return false;
+  pointer = leafId;
+  try {
+    return runCommand(hit.command, hit.args, systemCtx, HUMAN);
+  } finally {
+    pointer = undefined;
+  }
+};
+
+/** ボタン 4・5 の mouseup（button 3・4）と、ホストが拾ったボタンを受ける。 */
+export const startMouseNav = (): void => {
+  const buttonOf = (n: number): MouseButton | undefined => (n === 3 ? 'back' : n === 4 ? 'forward' : undefined);
+  window.addEventListener('mouseup', (e) => {
+    const button = buttonOf(e.button);
+    if (!button) return;
+    const leaf = (e.target as Element | null)?.closest?.('[data-drop="leaf"]')?.getAttribute('data-node') ?? undefined;
+    if (handleMouse(button, leaf, e.target)) e.preventDefault();
+  });
+  window.shell.onMouseButton((button, paneId) => void handleMouse(button, paneId));
 };
 
 /**

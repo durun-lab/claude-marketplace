@@ -168,6 +168,12 @@ export const createPanes = (opts: Options) => {
       publish(p);
     });
     wc.on('did-navigate-in-page', () => publish(p));
+    // ペインの上で押されたボタンはホストの画面に届かないので、ここで拾って持ち主の画面へ渡す。
+    wc.on('input-event', (_e, ev) => {
+      // 型定義の button は left・middle・right だけだが、実行時は back・forward も届く。
+      const button = (ev as { button?: string }).button;
+      if (ev.type === 'mouseUp' && (button === 'back' || button === 'forward') && !p.owner.isDestroyed()) p.owner.webContents.send('mouse:button', button, paneId);
+    });
     v.setVisible(false);
     opts.win.contentView.addChildView(v);
     // 休みから開き直すのが最小化の間でも、描画が続くよう預ける。

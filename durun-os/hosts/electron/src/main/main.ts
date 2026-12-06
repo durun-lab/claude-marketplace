@@ -238,6 +238,11 @@ const autoLend = (): void => {
   // ホストの窓の大きさを変えたときの追従を試す。DURUN_OS_RESIZE=ミリ秒:幅:高さ。
   const [after, rw, rh] = (process.env.DURUN_OS_RESIZE ?? '').split(':').map(Number);
   if (after && rw && rh) setTimeout(() => win?.setSize(rw, rh), after);
+  // Windows のブラウザの戻る・進むを模擬して試す。DURUN_OS_APPCMD=ミリ秒:back|forward,…（本物のマウスは動かさない）。
+  for (const step of (process.env.DURUN_OS_APPCMD ?? '').split(',').filter(Boolean)) {
+    const [after, dir] = step.split(':');
+    setTimeout(() => win?.emit('app-command', {}, dir === 'back' ? 'browser-backward' : 'browser-forward'), Number(after));
+  }
   // 画面の操作を試す。人間のクリックの代わりに、シェルの中でスクリプトを動かす。
   if (process.env.DURUN_OS_EVAL && win) console.log(`content ${JSON.stringify(screen.dipToScreenRect(win, win.getContentBounds()))} scale ${screen.getDisplayMatching(win.getBounds()).scaleFactor}`);
   if (process.env.DURUN_OS_EVAL) void win?.webContents.executeJavaScript(process.env.DURUN_OS_EVAL).catch((e: Error) => console.error(e.message));
@@ -290,6 +295,11 @@ function prepareShell(w: BrowserWindow): void {
     if (!url.startsWith(SHELL_ORIGIN)) e.preventDefault();
   });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Windows のマウスの進む・戻るボタン（と、キーボードのブラウザキー）。位置は分からないので手前の葉へ届く。
+  w.on('app-command', (_e, cmd) => {
+    if (cmd === 'browser-backward') w.webContents.send('mouse:button', 'back');
+    else if (cmd === 'browser-forward') w.webContents.send('mouse:button', 'forward');
+  });
 }
 
 const createWindow = (): void => {

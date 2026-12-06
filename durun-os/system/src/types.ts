@@ -146,6 +146,8 @@ export type ConversationsLink = {
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
 export type ShellApi = {
+  /** ホストが拾ったマウスの進む・戻る（Windows の app-command と、ブラウザペインの上のボタン）。paneId はペインの上で押されたときの葉。 */
+  onMouseButton: (fn: (button: 'back' | 'forward', paneId?: string) => void) => void;
   boot: () => Promise<Boot>;
   dispatch: (action: LayoutAction) => void;
   onLayout: (fn: (doc: LayoutDoc, history: History) => void) => void;

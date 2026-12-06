@@ -185,3 +185,78 @@ test('引数が合わなければ理由を返し、例外はエージェント�
   assert.match(String((invokeCommand('test.boom', {}, undefined, AGENT) as { reason: string }).reason), /boom/);
   assert.throws(() => invokeCommand('test.boom', {}, undefined, { kind: 'human' }), /boom/);
 });
+
+// ─── マウスの進む・戻る ──────────────────────────────────────────────────
+
+// 履歴を持つアプリ。back・forward を受けた葉の id を記録する。
+const pagerManifest: AppManifest = {
+  id: 'pager',
+  title: 'pager',
+  icon: '',
+  capabilities: ['storage'],
+  stateVersion: 1,
+  defaultSize: [100, 100],
+  commands: [
+    { id: 'back', title: '戻る', args: [] },
+    { id: 'forward', title: '進む', args: [] },
+  ],
+};
+sys.registerApp({
+  manifest: pagerManifest,
+  mount: (_el: unknown, ctx: { leafId: string }) => ({ suspend: () => undefined, commands: { back: () => (calls.push(`back:${ctx.leafId}`), true), forward: () => (calls.push(`forward:${ctx.leafId}`), true) } }),
+} as unknown as AppModule);
+
+const openPager = (leafId: string): HTMLElement => {
+  const s = slot();
+  sys.showLeaf(s, leafId, 'pager', { action: 'view', type: 'pager' }, boot(), () => undefined);
+  return s;
+};
+
+/** シェルの handleMouse と同じ道筋（割り当て表 → コマンド）。pointer はマウスの下の葉。 */
+const mouse = (doc: LayoutDoc, button: 'back' | 'forward', pointer?: string): boolean => {
+  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'mouse', button }, { inputFocus: true }, findCommand);
+  const ctx = { doc: () => doc, dispatch: () => undefined, markSwitch: () => undefined, frontLeaves: () => frontLeaves(doc), pointerLeaf: () => pointer };
+  return !!hit && runCommand(hit.command, hit.args, ctx, { kind: 'human' });
+};
+
+test('マウスの戻る・進むは、入力欄にいても手前の葉のアプリの back・forward へ届く', () => {
+  openPager('a');
+  assert.equal(mouse(docWith(['a']), 'back'), true);
+  assert.equal(mouse(docWith(['a']), 'forward'), true);
+  assert.deepEqual(calls, ['back:a', 'forward:a']);
+});
+
+test('マウスの下に葉があれば、手前の葉でなくその葉が受ける', () => {
+  openPager('a');
+  openPager('b');
+  mouse(docWith(['a', 'b', 'c']), 'back', 'a');
+  assert.deepEqual(calls, ['back:a']);
+});
+
+test('マウスの下の葉が back を持たなければ、手前のページャーへ回さず何もしない', () => {
+  openPager('a');
+  open('b');
+  assert.equal(mouse(docWith(['a', 'b']), 'back', 'b'), false);
+  assert.deepEqual(calls, []);
+});
+
+test('手前の葉が back を持たなければ、手前から数えて back を持つ葉が受ける', () => {
+  openPager('a');
+  open('b');
+  assert.equal(mouse(docWith(['a', 'b']), 'back'), true);
+  assert.deepEqual(calls, ['back:a']);
+});
+
+test('受ける葉が無ければ何もせず、エージェントの呼び出しには noTarget を返す', () => {
+  open('a');
+  assert.equal(mouse(docWith(['a']), 'forward'), false);
+  const r = invokeCommand('nav.forward', {}, ctxOf(docWith(['a'])), AGENT);
+  assert.equal(r.ok ? undefined : r.noTarget, true);
+});
+
+test('既定の割り当ては mouse の back・forward で、割り当て表の上書きで外せる', () => {
+  const find = (button: 'back' | 'forward', table = bindingTable(DEFAULT_BINDINGS)) => resolveBinding(table, { kind: 'mouse', button }, {}, findCommand)?.command;
+  assert.equal(find('back'), 'nav.back');
+  assert.equal(find('forward'), 'nav.forward');
+  assert.equal(find('back', [...DEFAULT_BINDINGS, { input: { kind: 'mouse', button: 'back' }, command: '-nav.back' }]), undefined);
+});

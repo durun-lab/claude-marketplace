@@ -78,6 +78,7 @@ DURUN_OS_EVAL="document.documentElement.dataset.skin='98'" DURUN_OS_SHOT=C:/tmp/
 | `DURUN_OS_AUTOLEND=id:分` | 起動時に最初のペインを貸す |
 | `DURUN_OS_HIDE=minimize\|freeze` | 窓を最小化するか、ペインを画像に替えて、隠れた間の操作を試す |
 | `DURUN_OS_EVAL` | シェルの中でスクリプトを動かす（クリックの代わり） |
+| `DURUN_OS_APPCMD=ミリ秒:back\|forward,…` | 起動してから、Windows の戻る・進む（app-command）を模擬する。ホストの画面のマウスボタンの代わり |
 | `DURUN_OS_SHOT=path` / `DURUN_OS_QUIT_AFTER_SHOT=1` | 起動 4 秒後に画面を撮る（切り離した窓も入る） / 撮ったら終える |
 | `DURUN_OS_SHOT_DELAY=ミリ秒` | 撮るまでの待ちを延ばす |
 | `DURUN_OS_SUSPEND_AFTER=ミリ秒` | 裏に回った葉を suspended に落とすまでの時間。コントロールパネルの「裏に回った窓を休ませるまでの分」（既定 5 分）より勝つ |

@@ -3,7 +3,7 @@ import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
 import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
-import { handleKey, startAgentCommands } from './commands.ts';
+import { handleKey, startAgentCommands, startMouseNav } from './commands.ts';
 import { leafFailureView } from './LeafFailure.tsx';
 import { keptRoots, onPreview, outerWin, rootOf, shellState, switchClock } from './ctx.ts';
 
@@ -40,6 +40,7 @@ const Shell = () => {
     window.addEventListener('keydown', (e) => {
       if (handleKey(e)) e.preventDefault();
     });
+    startMouseNav();
     requestAnimationFrame(() => requestAnimationFrame(() => window.shell.ready()));
   }, []);
   useLayoutEffect(() => {

@@ -6,6 +6,7 @@ const on = <T>(channel: string, fn: (v: T) => void): void => {
 };
 
 const api: ShellApi = {
+  onMouseButton: (fn) => ipcRenderer.on('mouse:button', (_e, button: 'back' | 'forward', paneId?: string) => fn(button, paneId)),
   boot: () => ipcRenderer.invoke('boot'),
   dispatch: (a) => ipcRenderer.send('dispatch', a),
   onLayout: (fn) => on<{ doc: LayoutDoc; history: History }>('layout', (v) => fn(v.doc, v.history)),
