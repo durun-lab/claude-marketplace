@@ -15,7 +15,10 @@ import {
   processStartTime,
   projectDirName,
   readSessionRecords,
+  readSessionRecordsDetailed,
   resolveClaudeExecutable,
+  resumersCommand,
+  resumingPids,
   resolveTranscriptPath,
   runCommand,
   sessionRecordsDir,
@@ -164,15 +167,58 @@ test('PID が居るかはシグナル 0 で確かめ、EPERM も居るとみな�
 test('記録のプロセスの生死: 開始時刻が大きくずれていれば PID の再利用として止まったとみなす', async () => {
   const t = Date.parse('2026-12-06T01:00:00Z');
   const run = async () => '2026-12-06T01:00:03.0000000Z';
-  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t }, run), true);
-  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t - 60_000 }, run), false);
-  assert.equal(await isRecordAlive(win, { pid: 9 }, run), true);
+  const here = () => undefined;
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t }, run, Date.now, here), true);
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t - 60_000 }, run, Date.now, here), false);
+  assert.equal(await isRecordAlive(win, { pid: 9 }, run, Date.now, here), true);
+});
+
+test('記録のプロセスの生死: 居ないと言えるのはシグナル 0 の ESRCH だけ。開始時刻の問い合わせの失敗は動いているとみなす', async () => {
+  const here = () => undefined;
+  const gone = () => {
+    throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  const fails = async (): Promise<string> => {
+    throw new Error('PowerShell が時間切れ');
+  };
+  // 混んだ PC で Get-Process が失敗しても、止まったとはみなさない（引き取りで書き手を 2 つにしない）。
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: 1 }, fails, Date.now, here), true);
+  const ran: string[] = [];
+  assert.equal(await isRecordAlive(win, { pid: 9 }, async (f) => (ran.push(f), ''), Date.now, gone), false);
+  assert.deepEqual(ran, []);
+});
+
+test('--resume で会話を開いている claude を、記録に頼らずプロセスの引数から探す', async () => {
+  const id = '9c07ac10-c0c7-4fbc-975c-67be5a0ab975';
+  const w = resumersCommand(win, id);
+  assert.equal(w.file, 'powershell');
+  assert.match(w.args.at(-1) ?? '', /Win32_Process -Filter "CommandLine like '%--resume 9c07ac10-c0c7-4fbc-975c-67be5a0ab975%'"/);
+  // PowerShell 自身と Windows Terminal の窓は、同じ文字を引数に持っても数えない。
+  const winOut = `101 claude.exe\r\n202 powershell.exe\r\n303 WindowsTerminal.exe\r\n404 node.exe\r\n`;
+  assert.deepEqual(await resumingPids(win, id, async () => winOut, 1), [101, 404]);
+  assert.deepEqual(resumersCommand(mac, id), { file: 'ps', args: ['-axo', 'pid=,args='] });
+  const macOut = [`  11 /Users/me/.local/bin/claude --resume ${id}`, `  12 /usr/bin/grep --resume ${id}`, `  13 node /opt/claude/cli.js --resume ${id}x`, `  14 node /opt/claude/cli.js --resume=${id}`, `  15 /bin/zsh`].join('\n');
+  assert.deepEqual(await resumingPids(mac, id, async () => macOut, 1), [11, 14]);
+  // 自分自身は数えない。問い合わせの失敗は undefined（動いているかもしれない）。
+  assert.deepEqual(await resumingPids(mac, id, async () => macOut, 11), [14]);
   assert.equal(
-    await isRecordAlive(win, { pid: 9 }, async () => {
-      throw new Error('none');
+    await resumingPids(win, id, async () => {
+      throw new Error('時間切れ');
     }),
-    false,
+    undefined,
   );
+  assert.deepEqual(await resumingPids(win, "x' or 1=1", async () => winOut), []);
+});
+
+test('セッション記録の読みは、書き途中で読めないファイルを数える。消えたファイルは数えない', () => {
+  const read = (f: string): string => {
+    if (f.endsWith('2.json')) return '{"pid":2,"sess';
+    if (f.endsWith('3.json')) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    return JSON.stringify({ pid: 1, sessionId: 'a', cwd: '/w' });
+  };
+  const got = readSessionRecordsDetailed(mac, () => ['1.json', '2.json', '3.json'], read);
+  assert.deepEqual(got.records.map((r) => r.sessionId), ['a']);
+  assert.equal(got.unreadable, 1);
 });
 
 test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度確かめる', async () => {
@@ -193,8 +239,11 @@ test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度
     if (!alive) throw new Error('gone');
     return '2026-12-06T01:00:00.0000000Z';
   };
-  assert.equal(await waitForExit(win, { pid: 9 }, 5_000, winRun), true);
-  assert.deepEqual(calls, ['powershell (Get-Process', 'powershell Wait-Process 10000', 'powershell (Get-Process']);
+  const signal = () => {
+    if (!alive) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  assert.equal(await waitForExit(win, { pid: 9 }, 5_000, winRun, Date.now, signal), true);
+  assert.deepEqual(calls, ['powershell (Get-Process', 'powershell Wait-Process 10000']);
 
   // Mac: caffeinate が時間切れで切られ、まだ生きていれば false。
   const nowMs = Date.parse('2026-12-06T10:00:00Z');
@@ -202,17 +251,15 @@ test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度
     if (file === 'caffeinate') throw new Error('timeout');
     return '60\n';
   };
-  assert.equal(await waitForExit(mac, { pid: 9, startedAtMs: nowMs - 60_000 }, 1_000, macRun, () => nowMs), false);
-  // 初めから居なければ、待つコマンドを起動しない。
+  const here = () => undefined;
+  assert.equal(await waitForExit(mac, { pid: 9, startedAtMs: nowMs - 60_000 }, 1_000, macRun, () => nowMs, here), false);
+  // 初めから居なければ、待つコマンドも開始時刻の問い合わせも起動しない。
   const none: string[] = [];
-  assert.equal(
-    await waitForExit(mac, { pid: 9 }, 1_000, async (f) => {
-      none.push(f);
-      throw new Error('none');
-    }),
-    true,
-  );
-  assert.deepEqual(none, ['ps']);
+  const gone = () => {
+    throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  assert.equal(await waitForExit(mac, { pid: 9 }, 1_000, async (f) => (none.push(f), ''), Date.now, gone), true);
+  assert.deepEqual(none, []);
 });
 
 test('OS の端末で続けるコマンド: Windows は Windows Terminal、無ければ cmd の start。Mac は Terminal.app', () => {

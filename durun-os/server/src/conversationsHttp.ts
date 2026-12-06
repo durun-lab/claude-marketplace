@@ -93,6 +93,8 @@ type Options = {
   /** 見るだけの一覧の読む元。省くと SDK の一覧とセッション記録を読む。 */
   observed?: ObservedSources;
   handover?: Handover;
+  /** OS の端末へ渡してから、端末の claude の記録を待つ上限（ミリ秒）。テストは縮める。 */
+  terminalStartMs?: number;
   /** セッション記録が変わったら呼ぶ口を登録し、外す関数を返す。省くと、一覧を読むときだけ読み直す。 */
   watchRecords?: (onChange: () => void) => () => void;
   /** durun-os の端末。省くと「durun-os の端末で続ける」と端末の道を断る。 */
@@ -115,8 +117,8 @@ export const createConversations = (opts: Options) => {
     return row ? isReleased(store, row) : observed.get(id) !== undefined;
   };
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
-  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), ...(opts.handover ? { handover: opts.handover } : {}), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
-  const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, terminalOf: control.terminalOf });
+  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), ...(opts.handover ? { handover: opts.handover } : {}), ...(opts.terminalStartMs === undefined ? {} : { terminalStartMs: opts.terminalStartMs }), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
+  const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, terminalOf: control.terminalOf, openingTerminal: control.openingTerminal });
   control.bindList(list);
   const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control });
   // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
@@ -130,6 +132,8 @@ export const createConversations = (opts: Options) => {
   /** 見るだけの一覧を読み直して差分を流し、開いている履歴は端末が書いた分を読み足す。 */
   const refreshObserved = async (): Promise<void> => {
     const c = await observed.refresh();
+    // 端末の claude の記録が現れたら、端末を待つ間は終わる。以後に記録が消えれば止まったとみなす。
+    for (const sid of c.liveChanged) if (observed.liveOf(sid)) control.terminalSeen(sid);
     list.publishObserved(c);
     const released = store.all().filter((r) => c.liveChanged.includes(r.claudeSessionId)).map((r) => r.id);
     await Promise.all([...c.changed, ...released].map((id) => history.reload(id)));

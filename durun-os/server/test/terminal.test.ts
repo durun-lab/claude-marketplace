@@ -157,7 +157,7 @@ const setup = (o: { dataDir?: string; writerAlive?: boolean; gone?: boolean } = 
   const terminals = createTerminals({ bus, spawn: pty.spawn, flushMs: 1 });
   const commands: TerminalLaunchOptions[] = [];
   const state = { gone: o.gone ?? true };
-  const handover: Handover = { records: () => [], waitForExit: async () => state.gone, openTerminal: async () => undefined };
+  const handover: Handover = { records: () => ({ records: [], unreadable: 0 }), resumers: async () => [], waitForExit: async () => state.gone, openTerminal: async () => undefined };
   const service = createConversations({
     dataDir: o.dataDir ?? join(dir, 'data'),
     bus,

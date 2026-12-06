@@ -201,20 +201,29 @@ export const parseSessionRecord = (p: PlatformEnv, raw: unknown): SessionRecord 
 
 export const sessionRecordsDir = (p: PlatformEnv): string => pathOf(p.os).join(claudeConfigDir(p), 'sessions');
 
-/** セッション記録を全部読む。生きているかは見ない（isPidAlive か isRecordAlive で確かめる）。 */
-export const readSessionRecords = (p: PlatformEnv, list: (dir: string) => string[] = safeList, read: (path: string) => string = (f) => readFileSync(f, 'utf8')): SessionRecord[] => {
+/**
+ * セッション記録を全部読み、読めなかったファイルの数を添える。生きているかは見ない（isPidAlive か isRecordAlive で確かめる）。
+ * Claude Code は動いている間も記録を書き直すので、書き途中のファイルは読めない。引き取りはそれを止まったとみなさない。
+ */
+export const readSessionRecordsDetailed = (p: PlatformEnv, list: (dir: string) => string[] = safeList, read: (path: string) => string = (f) => readFileSync(f, 'utf8')): { records: SessionRecord[]; unreadable: number } => {
   const dir = sessionRecordsDir(p);
-  return list(dir)
-    .filter((f) => f.endsWith('.json'))
-    .flatMap((f) => {
-      try {
-        const r = parseSessionRecord(p, JSON.parse(read(pathOf(p.os).join(dir, f))));
-        return r ? [r] : [];
-      } catch {
-        return [];
-      }
-    });
+  const records: SessionRecord[] = [];
+  let unreadable = 0;
+  for (const f of list(dir).filter((x) => x.endsWith('.json'))) {
+    try {
+      const r = parseSessionRecord(p, JSON.parse(read(pathOf(p.os).join(dir, f))));
+      if (r) records.push(r);
+      else unreadable++;
+    } catch (e) {
+      // 読む間に消えたファイルは、止まったプロセスの記録なので数えない。
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') unreadable++;
+    }
+  }
+  return { records, unreadable };
 };
+
+/** セッション記録を全部読む。読めないファイルは飛ばす（一覧の表示用）。 */
+export const readSessionRecords = (p: PlatformEnv, list?: (dir: string) => string[], read?: (path: string) => string): SessionRecord[] => readSessionRecordsDetailed(p, list, read).records;
 
 /** PID が居るか。シグナル 0 はどの OS でも送らずに確かめるだけになる。権限が無くて送れないのも居るということ。 */
 export const isPidAlive = (pid: number, kill: (pid: number, signal: 0) => void = process.kill): boolean => {
@@ -229,11 +238,57 @@ export const isPidAlive = (pid: number, kill: (pid: number, signal: 0) => void =
 // 記録の開始時刻は OS の値と少しずれうる（Mac は Claude Code が書いた時刻）。PID の再利用を見分けるには十分な幅にする。
 const RECORD_START_TOLERANCE_MS = 10_000;
 
-/** 記録のプロセスがまだ動いているか。開始時刻が分かれば、PID の再利用を止まったものとして扱う。 */
-export const isRecordAlive = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, run: RunCommand = runCommand, now: () => number = Date.now): Promise<boolean> => {
+type Kill = (pid: number, signal: 0) => void;
+
+/**
+ * 記録のプロセスがまだ動いているか。居ないと言えるのはシグナル 0 が ESRCH を返したときと、開始時刻が違う（PID の再利用）ときだけ。
+ * 開始時刻の問い合わせが失敗しても（混んだ PC の PowerShell の時間切れなど）、止まったとはみなさない。引き取りで書き手を 2 つにしないため。
+ */
+export const isRecordAlive = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, run: RunCommand = runCommand, now: () => number = Date.now, kill: Kill = process.kill): Promise<boolean> => {
+  if (!isPidAlive(r.pid, kill)) return false;
   const started = await processStartTime(p, r.pid, run, now);
-  if (started === undefined) return false;
+  if (started === undefined) return true;
   return r.startedAtMs === undefined || Math.abs(started - r.startedAtMs) <= RECORD_START_TOLERANCE_MS;
+};
+
+// UUID の文字だけ。コマンドの引数に埋め込むので、ほかの文字を含む id では問い合わせない。
+const SESSION_ID = /^[0-9a-fA-F-]+$/;
+// 端末の claude の実体。Windows Terminal の窓のプロセスも同じ引数を持つことがあるので、claude を動かす実行ファイルに絞る。
+const CLAUDE_PROCESS = /(^|[\\/])(claude|node|bun)(\.exe)?$/i;
+
+/** その session id を `--resume` で開いているプロセスの PID を数える問い合わせ。 */
+export const resumersCommand = (p: PlatformEnv, claudeSessionId: string): { file: string; args: string[] } => {
+  if (p.os === 'win32') {
+    const script = `Get-CimInstance Win32_Process -Filter "CommandLine like '%--resume ${claudeSessionId}%'" | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`;
+    return { file: 'powershell', args: ['-NoProfile', '-NonInteractive', '-Command', script] };
+  }
+  return { file: 'ps', args: ['-axo', 'pid=,args='] };
+};
+
+/**
+ * その session id を `--resume` で開いている claude の PID。端末が記録を書く前や書き直している間も、プロセスそのものから見つける。
+ * 問い合わせに失敗したら undefined（呼び手は動いているかもしれないとみなす）。
+ */
+export const resumingPids = async (p: PlatformEnv, claudeSessionId: string, run: RunCommand = runCommand, self: number = process.pid): Promise<number[] | undefined> => {
+  if (!SESSION_ID.test(claudeSessionId)) return [];
+  const cmd = resumersCommand(p, claudeSessionId);
+  let out: string;
+  try {
+    out = await run(cmd.file, cmd.args);
+  } catch {
+    return undefined;
+  }
+  const pids: number[] = [];
+  for (const line of out.split(/\r?\n/)) {
+    const m = line.trim().match(/^(\d+)\s+(.*)$/);
+    if (!m) continue;
+    const [pid, rest] = [Number(m[1]), m[2]];
+    const exe = p.os === 'win32' ? rest.trim() : (rest.split(/\s+/)[0] ?? '');
+    if (pid === self || !CLAUDE_PROCESS.test(exe)) continue;
+    if (p.os !== 'win32' && !new RegExp(`--resume[ =]${claudeSessionId}(\\s|$)`).test(rest)) continue;
+    pids.push(pid);
+  }
+  return pids;
 };
 
 /** プロセスの終わりを OS に待たせるコマンド。時刻で問い合わせを繰り返さず、終わった時点で戻る。 */
@@ -247,12 +302,12 @@ export const waitExitCommand = (p: PlatformEnv, pid: number, timeoutMs: number):
 const WAIT_SLACK_MS = 5_000;
 
 /** 記録のプロセスが止まり終えるまで、timeoutMs まで待つ。止まり終えたら true。 */
-export const waitForExit = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, timeoutMs: number, run: RunCommand = runCommand, now: () => number = Date.now): Promise<boolean> => {
-  if (!(await isRecordAlive(p, r, run, now))) return true;
+export const waitForExit = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, timeoutMs: number, run: RunCommand = runCommand, now: () => number = Date.now, kill: Kill = process.kill): Promise<boolean> => {
+  if (!(await isRecordAlive(p, r, run, now, kill))) return true;
   const cmd = waitExitCommand(p, r.pid, timeoutMs);
   // 時間切れでコマンドが切られても、最後の確かめで決める。
   await run(cmd.file, cmd.args, { timeoutMs: p.os === 'win32' ? timeoutMs + WAIT_SLACK_MS : timeoutMs }).catch(() => undefined);
-  return !(await isRecordAlive(p, r, run, now));
+  return !(await isRecordAlive(p, r, run, now, kill));
 };
 
 /** sh の 1 語にする。 */

@@ -286,14 +286,22 @@ const handoverFlow = async (s) => {
   await s.waitFor('最初のターンの終わり', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.turn);
   if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
   await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' });
+  const released = Date.now();
+  const since = () => `${((Date.now() - released) / 1000).toFixed(1)} 秒`;
   await s.waitFor('見るだけになる', () => s.latest.get(c.id)?.ownership === 'observed', 15_000);
-  // 端末の claude がセッション記録を書くと、サーバーの見張りが一覧を読み直して状態が変わる。
-  await s.waitFor('端末の claude が動き出す', () => s.latest.get(c.id)?.state !== 'stopped', LIMIT.human);
-  const refused = await s.call('POST', `/api/host/conversations/${c.id}/adopt`).then(
-    () => undefined,
-    (e) => e.message,
-  );
-  if (!refused) throw new Error('端末で動いている間の引き取りが通りました');
+  console.log('　　OS の端末が開きます。信頼の確認が出たら答えてください。/exit はまだ打たないでください');
+  // 端末へ渡した直後は starting（端末の claude の記録を待つ間）。記録が現れると idle などに変わる。
+  const adoptRefusal = () =>
+    s.call('POST', `/api/host/conversations/${c.id}/adopt`).then(
+      () => undefined,
+      (e) => e.message,
+    );
+  const whileOpening = await adoptRefusal();
+  if (!whileOpening) throw new Error('端末の起動を待つ間の引き取りが通りました');
+  await s.waitFor('端末の claude が動き出す', () => !['stopped', 'starting'].includes(s.latest.get(c.id)?.state), LIMIT.human);
+  const started = since();
+  const refused = await adoptRefusal();
+  if (!refused) throw new Error(`端末で動いている間の引き取りが通りました（端末の claude を見たのは渡して ${started} 後）`);
   console.log('　　開いた端末で /exit を打ってください（3 分待ちます）');
   await s.waitFor('端末の終了', () => s.latest.get(c.id)?.state === 'stopped', LIMIT.human);
   const adopted = await s.call('POST', `/api/host/conversations/${c.id}/adopt`);
@@ -306,7 +314,7 @@ const handoverFlow = async (s) => {
   const items = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).items;
   const users = items.filter((i) => i.kind === 'user').length;
   if (users < 2) throw new Error(`履歴の発言が ${users} 件（端末の前と引き取った後の 2 件以上のはず）`);
-  return `断った理由「${refused}」。id ${c.claudeSessionId.slice(0, 8)} のまま、履歴 ${items.length} 件`;
+  return `端末の claude を見たのは渡して ${started} 後。断った理由「${whileOpening}」「${refused}」。id ${c.claudeSessionId.slice(0, 8)} のまま、履歴 ${items.length} 件`;
 };
 
 /** 端末の出力から色や位置の指示を外す。TUI の画面の文字を探すため。 */

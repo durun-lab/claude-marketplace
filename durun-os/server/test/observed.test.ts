@@ -49,7 +49,7 @@ const writeLog = (claude: string, cwd: string, sid: string, entrypoint: string):
 
 const info = (sessionId: string, cwd: string, summary: string): SDKSessionInfo => ({ sessionId, cwd, summary, lastModified: 1_000 });
 
-const setup = (o: { infos?: SDKSessionInfo[]; gone?: boolean; openFails?: boolean } = {}) => {
+const setup = (o: { infos?: SDKSessionInfo[]; gone?: boolean; openFails?: boolean; terminalStartMs?: number } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'observed-'));
   const claude = join(dir, 'claude');
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: claude }, home: dir };
@@ -58,10 +58,11 @@ const setup = (o: { infos?: SDKSessionInfo[]; gone?: boolean; openFails?: boolea
   bus.connect((m) => void got.push(m));
   const log: Log = [];
   const fake = fakeDriver(log);
-  const state = { records: [] as SessionRecord[], gone: o.gone ?? true, sessionsCalls: 0 };
+  const state = { records: [] as SessionRecord[], unreadable: 0, resumers: [] as number[] | undefined, gone: o.gone ?? true, sessionsCalls: 0 };
   const opened: { cwd: string; claudeSessionId: string }[] = [];
   const handover: Handover = {
-    records: () => state.records,
+    records: () => ({ records: state.records, unreadable: state.unreadable }),
+    resumers: async () => state.resumers,
     waitForExit: async (r) => (log.push(`wait ${r.pid}`), state.gone),
     openTerminal: async (opts) => {
       log.push('open');
@@ -81,6 +82,7 @@ const setup = (o: { infos?: SDKSessionInfo[]; gone?: boolean; openFails?: boolea
       alive: () => true,
     },
     handover,
+    ...(o.terminalStartMs === undefined ? {} : { terminalStartMs: o.terminalStartMs }),
   });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
   const list = async () => (await call('GET', '/api/host/conversations')).body as Conversation[];
@@ -187,6 +189,11 @@ test('端末で続ける: 作業中は断り、止まり終えてから端末を
   assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k2', text: 'y' })).status, 409);
   assert.deepEqual((await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' })).body, { error: 'もう端末で続けています' });
 
+  // 端末の claude が記録を書き、/exit で消すまでを再現する。
+  s.state.records = [record(c.claudeSessionId, s.dir, 'idle')];
+  await s.service.refreshObserved();
+  s.state.records = [];
+  await s.service.refreshObserved();
   const back = await s.call('POST', `/api/host/conversations/${c.id}/adopt`);
   assert.equal(back.status, 200);
   assert.equal((back.body as Conversation).ownership, 'owned');
@@ -200,5 +207,62 @@ test('端末で続ける: 端末を開けなければ、持つ会話のまま理
   const r = await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' });
   assert.deepEqual(r.body, { error: '端末を開けませんでした: wt が無い' });
   assert.equal((await s.list())[0].ownership, 'owned');
+  s.service.close();
+});
+
+test('引き取りの競り合い: 端末へ渡した直後、端末の claude の記録ができるまでは starting と出し、引き取りを断る', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  writeLog(s.claude, s.dir, c.claudeSessionId, 'sdk-ts');
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' })).status, 200);
+  const waiting = (await s.list()).find((x) => x.id === c.id)!;
+  assert.equal(waiting.state, 'starting');
+  assert.deepEqual(waiting.can.adopt, { no: '端末の起動を待っています。端末を閉じたら少し待ってから引き取ってください' });
+  assert.deepEqual((await s.call('POST', `/api/host/conversations/${c.id}/adopt`)).body, { error: '端末の起動を待っています。端末を閉じたら少し待ってから引き取ってください' });
+  // 記録が現れると端末で動いていると出し、待ちは終わる。
+  s.state.records = [record(c.claudeSessionId, s.dir, 'idle')];
+  await s.service.refreshObserved();
+  assert.equal((await s.list()).find((x) => x.id === c.id)!.state, 'idle');
+  s.service.close();
+});
+
+test('引き取りの競り合い: 記録が無くても、その id を --resume で開いているプロセスが動いていれば断る', async () => {
+  const s = setup({ gone: false });
+  writeLog(s.claude, s.dir, 'term', 'cli');
+  s.state.records = [record('term', s.dir, 'idle')];
+  await s.list();
+  // 端末の claude が記録を書き直している最中で、記録が読めない。
+  s.state.records = [];
+  s.state.resumers = [777];
+  assert.deepEqual((await s.call('POST', '/api/host/conversations/term/adopt')).body, { error: '端末で動いています。終了すると引き取れます' });
+  assert.deepEqual(s.log, ['wait 777']);
+  s.state.resumers = undefined;
+  assert.deepEqual((await s.call('POST', '/api/host/conversations/term/adopt')).body, { error: '端末のプロセスを確かめられませんでした' });
+  assert.equal(s.launches.length, 0);
+  s.service.close();
+});
+
+test('引き取りの競り合い: 読めないセッション記録が残る間は、止まったとみなさず断る', async () => {
+  const s = setup();
+  writeLog(s.claude, s.dir, 'term', 'cli');
+  s.state.records = [record('term', s.dir, 'idle')];
+  await s.list();
+  s.state.records = [];
+  s.state.unreadable = 1;
+  assert.deepEqual((await s.call('POST', '/api/host/conversations/term/adopt')).body, { error: '読めないセッション記録があります。少し待ってから引き取ってください' });
+  s.state.unreadable = 0;
+  assert.equal((await s.call('POST', '/api/host/conversations/term/adopt')).status, 200);
+  s.service.close();
+});
+
+test('引き取りの競り合い: 端末が記録を書かないまま待ちの上限を過ぎたら、引き取れる', async () => {
+  const s = setup({ terminalStartMs: 30 });
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  writeLog(s.claude, s.dir, c.claudeSessionId, 'sdk-ts');
+  await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' });
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/adopt`)).status, 409);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal((await s.list()).find((x) => x.id === c.id)!.state, 'stopped');
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/adopt`)).status, 200);
   s.service.close();
 });

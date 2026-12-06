@@ -55,11 +55,15 @@ export const canOf = (live: Live | undefined, facts: Facts): Can => {
 const RUNNING_IN_TERMINAL = '端末で動いています。終了すると引き取れます';
 export const IN_DURUN_TERMINAL = '端末で操作中です。権限の確認にも端末で答えます';
 const BACK_FROM_DURUN_TERMINAL = 'durun-os の端末で操作中です。端末を終えると持つ会話に戻ります';
+export const AWAITING_TERMINAL = '端末の起動を待っています。端末を閉じたら少し待ってから引き取ってください';
 
-/** 端末に書き手がいる会話。送ると会話が 2 つの枝に分かれるので、引き取るまでは読むだけにする。 */
-const observedCan = (rec: SessionRecord | undefined, inDurunTerminal: boolean): Can => {
-  const no = { no: inDurunTerminal ? IN_DURUN_TERMINAL : rec ? RUNNING_IN_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
-  const adopt = inDurunTerminal ? { no: BACK_FROM_DURUN_TERMINAL } : rec ? { no: RUNNING_IN_TERMINAL } : true;
+/**
+ * 端末に書き手がいる会話。送ると会話が 2 つの枝に分かれるので、引き取るまでは読むだけにする。
+ * opening は OS の端末へ渡したが、端末の claude の記録をまだ見ていない間。記録が無くても止まったとはみなさない。
+ */
+const observedCan = (rec: SessionRecord | undefined, inDurunTerminal: boolean, opening = false): Can => {
+  const no = { no: inDurunTerminal ? IN_DURUN_TERMINAL : rec ? RUNNING_IN_TERMINAL : opening ? AWAITING_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
+  const adopt = inDurunTerminal ? { no: BACK_FROM_DURUN_TERMINAL } : rec ? { no: RUNNING_IN_TERMINAL } : opening ? { no: AWAITING_TERMINAL } : true;
   return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' }, switchAccount: no };
 };
 
@@ -70,13 +74,13 @@ const stateOfRecord = (rec: SessionRecord | undefined): ConversationState => {
 };
 
 /** 見るだけの会話。rec はその会話を今動かしている端末のプロセスの記録、terminal は durun-os の端末で続けているときの端末の id。 */
-export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined, terminal?: string, account = 'default'): Conversation => ({
+export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined, terminal?: string, account = 'default', opening = false): Conversation => ({
   id: row.id,
   ownership: 'observed',
   // 外の端末のプロセスは durun-os がアカウントを選んで起動したものではないので既定と出す。durun-os の端末は持つ会話のアカウントで開く。
   account,
   // durun-os の端末は TUI がセッション記録を書くまで記録が無いので、止まったとは出さない。
-  state: terminal && !rec ? 'unknown' : stateOfRecord(rec),
+  state: terminal && !rec ? 'unknown' : opening && !rec ? 'starting' : stateOfRecord(rec),
   writer: terminal ? 'terminal' : 'none',
   ...(terminal ? { terminal, reason: IN_DURUN_TERMINAL } : {}),
   claudeSessionId: row.claudeSessionId,
@@ -84,7 +88,7 @@ export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined,
   title: row.title,
   labels: row.labels,
   pending: [],
-  can: observedCan(rec, terminal !== undefined),
+  can: observedCan(rec, terminal !== undefined, opening),
   hooks: { state: 'off', byEvent: {} },
   updatedAt: Math.max(row.updatedAt, rec?.updatedAt ?? 0),
 });
@@ -171,12 +175,21 @@ export const readConversation = async (store: ConversationStore, platform: Platf
 type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined; observed: Observed; accountOf: (id: string) => string };
 
 /** 一覧の資源。持つ会話と見るだけの会話を並べ、変わった会話を upsert で流す。terminalOf は durun-os の端末で続けている会話の端末の id。 */
-export const createConversationList = ({ store, bus, platform, liveOf, observed, accountOf, terminalOf = () => undefined }: Deps & { terminalOf?: (id: string) => string | undefined }) => {
+export const createConversationList = ({
+  store,
+  bus,
+  platform,
+  liveOf,
+  observed,
+  accountOf,
+  terminalOf = () => undefined,
+  openingTerminal = () => false,
+}: Deps & { terminalOf?: (id: string) => string | undefined; openingTerminal?: (id: string) => boolean }) => {
   const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row), accountOf(row.id));
   const fromRow = (row: ConversationRow): Conversation => {
     if (!isReleased(store, row)) return one(row);
     const terminal = terminalOf(row.id);
-    return toObserved(row, observed.liveOf(row.claudeSessionId), terminal, terminal === undefined ? undefined : accountOf(row.id));
+    return toObserved(row, observed.liveOf(row.claudeSessionId), terminal, terminal === undefined ? undefined : accountOf(row.id), openingTerminal(row.id));
   };
   const conversationOf = (id: string): Conversation | undefined => {
     const row = store.get(id);
