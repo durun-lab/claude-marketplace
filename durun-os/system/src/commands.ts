@@ -44,17 +44,22 @@ export const scaleToRange = (value: number, from: readonly [number, number], to:
 
 // ─── 入力 ───────────────────────────────────────────────────────────────
 
+/** マウスの進む・戻るボタン（ボタン 4・5）。VS Code と同じく、キーと同じ割り当て表で扱う。 */
+export type MouseButton = 'back' | 'forward';
+
 /** 割り当て表の左辺。key はキーボード、global は OS 全体のショートカット（同じ書き方でホストが受ける）。 */
 export type InputSpec =
   | { kind: 'key' | 'global'; key: string }
   | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel?: number; device?: string }
-  | { kind: 'osc'; address: string };
+  | { kind: 'osc'; address: string }
+  | { kind: 'mouse'; button: MouseButton };
 
 /** 実際に届いた入力。value はつまみやフェーダーの値で、ボタンやキーには無い。 */
 export type InputEvent =
   | { kind: 'key' | 'global'; key: string }
   | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel: number; value: number; device?: string }
-  | { kind: 'osc'; address: string; value: number };
+  | { kind: 'osc'; address: string; value: number }
+  | { kind: 'mouse'; button: MouseButton };
 
 /** 入力の値の範囲。MIDI は 0〜127、OSC は 0〜1（TouchOSC の既定）。 */
 const INPUT_RANGE = { midi: [0, 127], osc: [0, 1] } as const;
@@ -95,6 +100,7 @@ const inputMatches = (spec: InputSpec, ev: InputEvent): boolean => {
     const named = spec.device === undefined || (ev.device ?? '').toLowerCase().includes(spec.device.toLowerCase());
     return named && spec.msg === ev.msg && spec.number === ev.number && (spec.channel === undefined || spec.channel === ev.channel);
   }
+  if (spec.kind === 'mouse' && ev.kind === 'mouse') return spec.button === ev.button;
   return spec.kind === 'osc' && ev.kind === 'osc' && spec.address === ev.address;
 };
 

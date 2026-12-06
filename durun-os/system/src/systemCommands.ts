@@ -1,6 +1,7 @@
 // システムのコマンドと、既定の割り当て表。メニューとキーが同じコマンドを呼ぶ。
+import { runLeafCommand } from './apps.ts';
 import { activeWorkspace } from './layout.ts';
-import { type Binding, type Command, type CommandState, registerCommand } from './commands.ts';
+import { type Binding, type Command, type CommandState, type MouseButton, registerCommand } from './commands.ts';
 import type { ContainerLayout, LayoutAction, LayoutDoc, SplitProps } from './types.ts';
 
 /** コマンドが木を読み書きするための窓口。画面側が渡す。 */
@@ -11,6 +12,8 @@ export type SystemCtx = {
   markSwitch: () => void;
   /** 手前の葉から並べた葉の id。アプリのコマンドを、手前で選んでいる葉へ届けるのに使う。 */
   frontLeaves: () => string[];
+  /** マウスの下の葉。マウスの進む・戻るは、あれば手前の葉より先にこの葉だけが受ける。 */
+  pointerLeaf?: () => string | undefined;
 };
 
 /** 新しいデスクトップの名前。空いている番号で付ける。 */
@@ -32,6 +35,12 @@ const switchTo = (ctx: SystemCtx, index: number): boolean => {
 
 const activeIndex = (doc: LayoutDoc): number => doc.workspaces.findIndex((w) => w.id === activeWorkspace(doc).id);
 
+/** 進む・戻るを、マウスの下の葉、無ければ手前の葉のアプリのコマンド `back`・`forward` へ届ける。受ける葉が無ければ null。 */
+const navigate = (ctx: SystemCtx, localId: 'back' | 'forward'): boolean | string | null => {
+  const under = ctx.pointerLeaf?.();
+  return runLeafCommand(under ? [under] : ctx.frontLeaves(), localId, {});
+};
+
 const LAYOUTS: readonly ContainerLayout[] = ['split', 'tabs', 'grid', 'free'];
 
 const str = (name: string) => ({ name, type: 'string' as const });
@@ -44,6 +53,8 @@ const lit = (): CommandState => ({ on: true, color: 'white' });
 const COMMANDS: Command<SystemCtx>[] = [
   { id: 'edit.undo', title: '元に戻す', args: [], run: (_a, c) => c.dispatch({ type: 'undo' }), state: lit },
   { id: 'edit.redo', title: 'やり直す', args: [], run: (_a, c) => c.dispatch({ type: 'redo' }), state: lit },
+  { id: 'nav.back', title: '戻る', args: [], run: (_a, c) => navigate(c, 'back'), state: lit },
+  { id: 'nav.forward', title: '進む', args: [], run: (_a, c) => navigate(c, 'forward'), state: lit },
   { id: 'desktop.next', title: '次のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) + 1), state: lit },
   { id: 'desktop.previous', title: '前のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) - 1), state: lit },
   {
@@ -98,6 +109,9 @@ const NOT_TYPING = '!inputFocus';
 
 const key = (k: string, command: string, args?: Record<string, unknown>): Binding => ({ input: { kind: 'key', key: k }, command, args, when: NOT_TYPING });
 
+/** マウスのボタンは、入力欄にいても効かせる（Chrome と同じ）。 */
+const mouse = (button: MouseButton, command: string): Binding => ({ input: { kind: 'mouse', button }, command });
+
 /** 既定の割り当て。Windows の仮想デスクトップは Ctrl+Win+←→ だが、Win キーは OS が取るので Ctrl+Alt にする。 */
 export const DEFAULT_BINDINGS: readonly Binding[] = [
   key('ctrl+z', 'edit.undo'),
@@ -105,6 +119,8 @@ export const DEFAULT_BINDINGS: readonly Binding[] = [
   key('ctrl+y', 'edit.redo'),
   key('ctrl+alt+right', 'desktop.next'),
   key('ctrl+alt+left', 'desktop.previous'),
+  mouse('back', 'nav.back'),
+  mouse('forward', 'nav.forward'),
   ...Array.from({ length: 9 }, (_, i) => key(`ctrl+alt+${i + 1}`, 'desktop.goto', { n: i + 1 })),
 ];
 

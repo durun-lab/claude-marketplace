@@ -317,6 +317,20 @@ export const runAppCommand = (front: readonly string[], appId: string, localId: 
   return null;
 };
 
+/**
+ * 指した葉のうち先に当たる、起きていてコマンドを持つ葉へ届ける。マウスの進む・戻るのように、アプリを問わず同じ名前の操作を受けるときに使う。
+ * 受ける葉が無ければ null。
+ */
+export const runLeafCommand = (leaves: readonly string[], localId: string, args: Record<string, unknown>): boolean | string | null => {
+  for (const leafId of leaves) {
+    const p = pool.get(leafId);
+    if (!p || !life.isAwake(leafId)) continue;
+    const r = p.handle?.command(localId, args);
+    if (r !== undefined) return r;
+  }
+  return null;
+};
+
 /** 起きている葉を持つアプリ。サーバーのバスは、ここに無いアプリへイベントを配らない。 */
 const awakeApps = (): string[] => [...new Set([...pool].filter(([id]) => life.isAwake(id)).map(([, p]) => p.app))].sort();
 

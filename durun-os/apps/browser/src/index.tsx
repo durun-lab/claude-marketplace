@@ -4,7 +4,12 @@ import './style.css';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, defineApp, type PaneView, type SessionLite, TextInput } from '@durun-os/sdk';
 
-const manifest = defineApp({ id: 'browser', title: 'ブラウザ', icon: '🌐', capabilities: ['browserPane', 'liveSessions'], stateVersion: 1, defaultSize: [720, 520] });
+const manifest = defineApp({ id: 'browser', title: 'ブラウザ', icon: '🌐', capabilities: ['browserPane', 'liveSessions'], stateVersion: 1, defaultSize: [720, 520],
+  commands: [
+    { id: 'back', title: '履歴を戻る', args: [] },
+    { id: 'forward', title: '履歴を進む', args: [] },
+  ],
+});
 type Ctx = AppContext<typeof manifest, undefined>;
 
 const DURATIONS = [5, 30];
@@ -108,12 +113,19 @@ const View = ({ ctx }: { ctx: Ctx }) => {
 export const browserApp: AppModule<typeof manifest, undefined> = {
   manifest,
   mount: (el, ctx) => {
+    // マウスの戻る・進むは、ペインの履歴があるときだけ効かせる（無いときは何もしない）。
+    let view: PaneView | undefined;
+    ctx.host.browserPane.onView((v) => (view = v));
+    const go = (op: 'back' | 'forward', can: boolean | undefined): boolean => {
+      if (can) ctx.host.browserPane.history(op);
+      return !!can;
+    };
     render(
       <AppBoundary onError={ctx.fail}>
         <View ctx={ctx} />
       </AppBoundary>,
       el,
     );
-    return { suspend: () => undefined, dispose: () => render(null, el) };
+    return { suspend: () => undefined, dispose: () => render(null, el), commands: { back: () => go('back', view?.canGoBack), forward: () => go('forward', view?.canGoForward) } };
   },
 };

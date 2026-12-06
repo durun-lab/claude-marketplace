@@ -24,7 +24,9 @@ import {
 import { AuthSection } from './auth.tsx';
 import { Field } from './fields.tsx';
 
-const manifest = defineApp({ id: 'control-panel', title: 'コントロール パネル', icon: '🛠️', capabilities: ['settings', 'storage', 'auth', 'auth.manage'], stateVersion: 1, defaultSize: [640, 460] });
+const manifest = defineApp({ id: 'control-panel', title: 'コントロール パネル', icon: '🛠️', capabilities: ['settings', 'storage', 'auth', 'auth.manage'], stateVersion: 1, defaultSize: [640, 460],
+  commands: [{ id: 'back', title: '分野から戻る', args: [] }],
+});
 
 const ROOT = 'コントロール パネル';
 
@@ -183,6 +185,13 @@ export const controlPanelApp: AppModule<typeof manifest, PanelState> = {
   mount: (el, ctx) => {
     const model = createModel(ctx.state ?? { view: 'category' }, ctx.host.storage.save);
     render(<View host={ctx.host} model={model} />, el);
-    return { suspend: () => model.get(), dispose: () => render(null, el) };
+    // 戻るは分野の画面からコントロール パネルのトップへ。トップでは効かせない。
+    const back = (): boolean => {
+      const s = model.get();
+      if (s.view !== 'category' || !s.category) return false;
+      model.home();
+      return true;
+    };
+    return { suspend: () => model.get(), dispose: () => render(null, el), commands: { back } };
   },
 };
