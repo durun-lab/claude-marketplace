@@ -11,7 +11,7 @@ import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
-import { createDevLink, DEFAULT_RELOAD_LIMIT } from './devLink.ts';
+import { createDevLink } from './devLink.ts';
 import { devIndexHtml } from './devAssets.ts';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
@@ -280,7 +280,7 @@ const shot = (file: string): Promise<void> => {
 
 /** 開発のときだけ、アプリの ESM を見張って全部の画面へ知らせる。DURUN_OS_DEV=1 で有効（scripts/dev.mjs が ESM を作る）。 */
 const DEV = process.env.DURUN_OS_DEV === '1';
-const devLink = createDevLink({ dist: __dirname, enabled: DEV, reloadLimit: Number(process.env.DURUN_OS_DEV_RELOAD_LIMIT) || DEFAULT_RELOAD_LIMIT, built: (a) => broadcast('dev:app-built', a) });
+const devLink = createDevLink({ dist: __dirname, enabled: DEV, reloadLimit: Number(process.env.DURUN_OS_DEV_RELOAD_LIMIT) || undefined, built: (a) => broadcast('dev:app-built', a) });
 
 const serveShell = (): void => {
   const root = __dirname;

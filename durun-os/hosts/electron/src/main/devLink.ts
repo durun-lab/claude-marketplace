@@ -3,7 +3,6 @@ import { existsSync, readdirSync, readFileSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import type { DevApp, DevInfo } from '@durun-os/system/types';
 
-export const DEFAULT_RELOAD_LIMIT = 30;
 const DEBOUNCE_MS = 60;
 
 const readBuilt = (dist: string, id: string): DevApp | undefined => {
@@ -18,7 +17,7 @@ const readBuilt = (dist: string, id: string): DevApp | undefined => {
 export type DevLink = { info: () => DevInfo | undefined; stop: () => void };
 
 /** enabled が偽なら何もしない。built は、版が変わったアプリごとに呼ぶ。 */
-export const createDevLink = (o: { dist: string; enabled: boolean; reloadLimit: number; built: (app: DevApp) => void }): DevLink => {
+export const createDevLink = (o: { dist: string; enabled: boolean; reloadLimit: number | undefined; built: (app: DevApp) => void }): DevLink => {
   const dir = join(o.dist, 'apps');
   const seen = new Map<string, string>();
   const apps = (): DevApp[] => (existsSync(dir) ? readdirSync(dir).flatMap((id) => readBuilt(o.dist, id) ?? []) : []);

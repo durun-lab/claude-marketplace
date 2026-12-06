@@ -152,7 +152,8 @@ export type ConversationsLink = {
 
 /** 開発のときだけ、ホストが作った版のアプリ。version が変わるたびに import し直す。 */
 export type DevApp = { id: string; version: string; css: boolean };
-export type DevInfo = { apps: DevApp[]; reloadLimit: number };
+/** reloadLimit は環境変数で決めたときだけ入る。無ければ設定の「デバッグ」の値を使う。 */
+export type DevInfo = { apps: DevApp[]; reloadLimit?: number };
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
 export type ShellApi = {

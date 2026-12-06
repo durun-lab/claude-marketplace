@@ -1,5 +1,6 @@
 // 開発のときだけ。ホストが作り直したアプリの ESM を import し、動いている葉を新しい版へ差し替える。
 import type { AppModule } from '@durun-os/sdk';
+import { setting } from './settingsClient.ts';
 import { appOf, flushLeaves, registerApp, replaceApp } from './apps.ts';
 import type { DevApp, DevInfo, ShellApi } from './types.ts';
 
@@ -66,7 +67,7 @@ export const startDevReload = (dev: ShellApi['dev'], info: DevInfo, deps: DevDep
     if (old && JSON.stringify(old.manifest) !== JSON.stringify(mod.manifest)) return recycle();
     if (old) replaceApp(mod);
     else registerApp(mod);
-    if (swaps >= info.reloadLimit) recycle();
+    if (swaps >= (info.reloadLimit ?? Number(setting('debug.reloadAfterSwaps')))) recycle();
   };
   dev.onAppBuilt((app) => {
     chain = chain.then(() => handle(app));
