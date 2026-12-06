@@ -1,7 +1,8 @@
 // 右クリックのメニュー。開いている間は 1 つだけ。入れ子は横に開く（XP のコンテキストメニュー）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { type MenuEntry, MenuList } from '@durun-os/sdk';
 
-export type MenuItem = { label: string; icon?: string; onSelect?: () => void; items?: MenuItem[]; checked?: boolean; disabled?: boolean } | 'sep';
+export type MenuItem = MenuEntry;
 
 type Open = { x: number; y: number; items: MenuItem[] };
 let setOpen: ((o: Open | undefined) => void) | undefined;
@@ -34,34 +35,23 @@ const List = ({ items, x, y, sub }: { items: MenuItem[]; x: number; y: number; s
     if (nx !== pos.x || ny !== pos.y) setPos({ x: Math.max(MARGIN, nx), y: ny });
   }, [x, y]);
   return (
-    <div class="menu ctx-menu" data-overlay ref={ref} style={{ left: pos.x, top: pos.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
-      {items.map((it, i) =>
-        it === 'sep' ? (
-          <div key={`s${i}`} class="menu-sep" />
-        ) : (
-          <button
-            type="button"
-            key={it.label}
-            class={`menu-item${openAt?.i === i ? ' open' : ''}`}
-            disabled={it.disabled}
-            role="menuitem"
-            onPointerEnter={(e) => {
-              if (!it.items) return setOpenAt(undefined);
-              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              setOpenAt({ i, x: r.right - 2, y: r.top - 3 });
-            }}
-            onClick={() => {
-              if (it.items || it.disabled) return;
-              closeMenu();
-              it.onSelect?.();
-            }}
-          >
-            <span class="menu-check">{it.checked ? '✓' : (it.icon ?? '')}</span>
-            <span class="menu-label">{it.label}</span>
-            {it.items && <span class="menu-arrow">▶</span>}
-          </button>
-        ),
-      )}
+    <div class="ctx-menu" data-overlay ref={ref} style={{ left: pos.x, top: pos.y }} onPointerDown={(e) => e.stopPropagation()}>
+      <MenuList
+        items={items}
+        openIndex={openAt?.i}
+        onHover={(i, el) => {
+          const it = items[i];
+          if (it === 'sep' || !it?.items) return setOpenAt(undefined);
+          const r = el.getBoundingClientRect();
+          setOpenAt({ i, x: r.right - 2, y: r.top - 3 });
+        }}
+        onPick={(i) => {
+          const it = items[i];
+          if (it === 'sep' || !it || it.items || it.disabled) return;
+          closeMenu();
+          it.onSelect?.();
+        }}
+      />
       {openAt && (items[openAt.i] as Exclude<MenuItem, 'sep'>)?.items && <List items={(items[openAt.i] as { items: MenuItem[] }).items} x={openAt.x} y={openAt.y} sub />}
     </div>
   );
