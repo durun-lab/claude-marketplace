@@ -82,7 +82,7 @@ DURUN_OS_EVAL="document.documentElement.dataset.skin='98'" DURUN_OS_SHOT=C:/tmp/
 | 変数 | 働き |
 |---|---|
 | `DURUN_OS_PORT` / `DURUN_OS_DATA_DIR` | サーバーのポート（既定 7340）とデータの置き場所（既定 `~/.durun-os`） |
-| `DURUN_OS_USER_DATA` | ホストの保存先（既定は Electron の userData） |
+| `DURUN_OS_USER_DATA` | ホストの保存先（既定は `DURUN_OS_DATA_DIR` の下の `electron/`。付けるとそちらが勝つ）。`pnpm sandbox` は一時ディレクトリを指す |
 | `DURUN_OS_AUTOLEND=id:分` | 起動時に最初のペインを貸す |
 | `DURUN_OS_HIDE=minimize\|freeze` | 窓を最小化するか、ペインを画像に替えて、隠れた間の操作を試す |
 | `DURUN_OS_EVAL` | シェルの中でスクリプトを動かす（クリックの代わり） |

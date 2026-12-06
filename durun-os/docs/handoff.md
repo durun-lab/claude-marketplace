@@ -35,6 +35,7 @@ pnpm sandbox
 |---|---|
 | 読む範囲の案内 | `durun-os/CLAUDE.md`、アプリは `apps/CLAUDE.md`（起動と試し方は `durun-os/README.md`） |
 | 設計書 | `durun-os/docs/design.md` |
+| 用語集 | `durun-os/docs/glossary.md`（木・葉・デスクトップ・持つセッションなどの言葉と識別子） |
 | 木の操作（素の TS） | `system/src/layout.ts`（アクション、外の窓）、`tree.ts`、`containers.ts`、`arrange.ts`（整列、追従、空き） |
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
 | 設定 | `system/src/settings.ts`（システムの項目のスキーマ）、アプリはマニフェストの `settings`、保存はメイン、画面は `apps/control-panel/` |
@@ -101,7 +102,7 @@ pnpm sandbox
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
 5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。開発中のアプリの差し替えは `DURUN_OS_DEV=1` で動く（`hosts/electron/appBuild.ts`、`system/src/devReload.ts`、設計は design.md の「アプリの差し替え」）。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
-7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: H（環境への足跡）。D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、J（アカウント）、K（durun-os の端末）は main に入っている。残りも main を土台に、別の worktree で作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
+7. セッションの sdk の単位（`docs/session-sdk.md` の「実装の順番」）は、D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、H（環境に置くもの）、J（アカウント）、K（durun-os の端末）まで main に入っている。session-check に足した項目のうち本物で走らせていないものは、人間に走らせてもらう。
 8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。
 
 ## まだ決めていないこと

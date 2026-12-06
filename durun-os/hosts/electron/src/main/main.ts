@@ -20,6 +20,7 @@ import { createStore } from './persist.ts';
 import { linkServer } from './serverLink.ts';
 import { createSecrets } from './secrets.ts';
 import { createSettings } from './settings.ts';
+import { migrateUserData, userDataDir } from './userData.ts';
 
 const PORT = Number(process.env.DURUN_OS_PORT ?? 7340);
 const SERVER = `http://127.0.0.1:${PORT}`;
@@ -31,7 +32,10 @@ const METRICS_MS = 2000;
 /** 起動から撮るまで。試しのスクリプトが長いときは DURUN_OS_SHOT_DELAY で延ばす。 */
 const SHOT_DELAY_MS = Number(process.env.DURUN_OS_SHOT_DELAY) || 4000;
 
-if (process.env.DURUN_OS_USER_DATA) app.setPath('userData', process.env.DURUN_OS_USER_DATA);
+// setPath は app ready より前に呼ぶ。DURUN_OS_USER_DATA を付けたときは持ち越さない（分離のため）。
+const oldUserData = app.getPath('userData');
+app.setPath('userData', userDataDir(process.env, DATA_DIR));
+if (!process.env.DURUN_OS_USER_DATA) migrateUserData(oldUserData, app.getPath('userData'));
 app.setAppUserModelId('dev.durun.os');
 // 人間がほかの窓で作業している間も、貸したペインをエージェントが操作する。窓が隠れたと見て描画を止めると、CDP の入力が返らない。
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
