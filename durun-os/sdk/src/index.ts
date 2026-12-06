@@ -54,7 +54,9 @@ export type SettingSchema =
   | (SettingBase & { type: 'enum'; default: string; options: readonly SettingOption[] })
   | (SettingBase & { type: 'boolean'; default: boolean })
   | (SettingBase & { type: 'number'; default: number; min?: number; max?: number; step?: number })
-  | (SettingBase & { type: 'string'; default: string });
+  | (SettingBase & { type: 'string'; default: string })
+  /** 画像のファイル。値は保存した画像の名前で、空なら画像なし。画像はメインが預かる。 */
+  | (SettingBase & { type: 'image'; default: string });
 
 /** コントロールパネルのカテゴリ（XP のカテゴリの表示に倣う）。 */
 export type SettingCategory = { id: string; title: string; icon: string };
@@ -70,6 +72,10 @@ export type SettingsHost = {
   /** 保存はメインがする。型の合わない値はメインが捨てる。 */
   set: (key: string, value: SettingValue) => void;
   reset: (key: string) => void;
+  /** image 型の項目に画像を渡す。メインが保存し、種類か大きさが合わなければ捨てる。 */
+  setImage: (key: string, file: File) => Promise<void>;
+  /** image 型の項目の値を、画面から読める URL にする。空なら undefined。 */
+  imageUrl: (key: string) => string | undefined;
   /** どれかの値が変わったら呼ぶ。解除は dispose のときにシステムがする。 */
   onChange: (fn: () => void) => void;
 };

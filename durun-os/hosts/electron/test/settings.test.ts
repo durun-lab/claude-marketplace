@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -51,5 +51,36 @@ test('壊れたファイルは空の設定で開き、外したアプリの値�
     const s = createSettings(dir);
     s.set('appearance.skin', '98');
     assert.deepEqual(s.doc().values, { 'gone.app': 1, 'appearance.skin': '98' });
+  });
+});
+
+test('壁紙の画像を置くと値になり、選び直すと前の画像を消し、なしに戻すと全部消える', () => {
+  withDir((dir) => {
+    const s = createSettings(dir);
+    const imgs = join(dir, 'images', 'appearance.wallpaper');
+    assert.equal(s.setImage('appearance.wallpaper', 'image/png', Buffer.from('png')), true);
+    const first = s.doc().values['appearance.wallpaper'] as string;
+    assert.match(first, /^\d+\.png$/);
+    assert.deepEqual(readFileSync(s.imagePath('appearance.wallpaper', first) ?? ''), Buffer.from('png'));
+    // 開き直しても同じ画像を指す。
+    assert.equal(createSettings(dir).doc().values['appearance.wallpaper'], first);
+    // 同じミリ秒に重ならないよう、名前が変わるまで待つ。
+    const until = Date.now() + 2;
+    while (Date.now() < until);
+    assert.equal(s.setImage('appearance.wallpaper', 'image/webp', Buffer.from('webp')), true);
+    assert.deepEqual(readdirSync(imgs), [s.doc().values['appearance.wallpaper']]);
+    assert.equal(s.reset('appearance.wallpaper'), true);
+    assert.deepEqual(readdirSync(imgs), []);
+  });
+});
+
+test('画像は、項目でないキー・種類違い・空・パスをたどる名前を受けない', () => {
+  withDir((dir) => {
+    const s = createSettings(dir);
+    assert.equal(s.setImage('appearance.skin', 'image/png', Buffer.from('x')), false);
+    assert.equal(s.setImage('appearance.wallpaper', 'image/svg+xml', Buffer.from('<svg/>')), false);
+    assert.equal(s.setImage('appearance.wallpaper', 'image/png', Buffer.alloc(0)), false);
+    assert.equal(s.set('appearance.wallpaper', '../settings.json'), false);
+    assert.equal(s.imagePath('appearance.wallpaper', '../settings.json'), undefined);
   });
 });

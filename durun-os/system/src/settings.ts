@@ -13,6 +13,19 @@ export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
 
 // 名前は XP のプロパティのダイアログと同じく短い項目名にする。説明が要る項目は名前を直す。
 export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
+  { key: 'appearance.wallpaper', type: 'image', title: '壁紙', category: 'appearance', default: '' },
+  {
+    key: 'appearance.wallpaperMode',
+    type: 'enum',
+    title: '表示',
+    category: 'appearance',
+    default: 'center',
+    options: [
+      { value: 'center', label: '中央' },
+      { value: 'tile', label: '並べる' },
+      { value: 'stretch', label: '拡大' },
+    ],
+  },
   {
     key: 'appearance.skin',
     type: 'enum',
@@ -53,6 +66,15 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
   },
 ];
 
+/** 壁紙にできる画像の種類と、保存するときの拡張子。SVG は、開かれると中のスクリプトが動くので受けない。 */
+export const IMAGE_TYPES: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+/** 保存した画像の名前。メインが付ける「時刻.拡張子」だけを受ける。パスの区切りを通さないため。 */
+const IMAGE_NAME = new RegExp(String.raw`^\d+\.(${Object.values(IMAGE_TYPES).join('|')})$`);
+export const isImageName = (v: unknown): v is string => typeof v === 'string' && IMAGE_NAME.test(v);
+
+/** 保存した画像を画面から読む URL。名前を変えるたびに URL が変わるので、読み直しが要らない。 */
+export const imageUrlOf = (key: string, name: string): string | undefined => (isImageName(name) ? `app://shell/images/${key}/${name}` : undefined);
+
 const KEY = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
 
 /** 値がスキーマの型と範囲に合うか。 */
@@ -62,6 +84,8 @@ export const fits = (s: SettingSchema, v: unknown): v is SettingValue => {
       return typeof v === 'boolean';
     case 'string':
       return typeof v === 'string';
+    case 'image':
+      return v === '' || isImageName(v);
     case 'enum':
       return typeof v === 'string' && s.options.some((o) => o.value === v);
     case 'number':

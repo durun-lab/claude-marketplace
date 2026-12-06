@@ -175,6 +175,11 @@ const registerIpc = (): void => {
   ipcMain.on('settings:reset', (_e, key: string) => {
     if (settings.reset(key)) broadcast('settings', settings.doc());
   });
+  ipcMain.handle('settings:image', (_e, key: string, type: string, bytes: ArrayBuffer) => {
+    const ok = settings.setImage(key, type, new Uint8Array(bytes));
+    if (ok) broadcast('settings', settings.doc());
+    return ok;
+  });
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
     if (e.sender === win?.webContents) link.setCommands(apps);
@@ -270,6 +275,11 @@ const shot = (file: string): Promise<void> => {
 const serveShell = (): void => {
   const root = __dirname;
   protocol.handle('app', (req) => {
+    const image = /^\/images\/([^/]+)\/([^/]+)$/.exec(new URL(req.url).pathname);
+    if (image) {
+      const file = settings.imagePath(decodeURIComponent(image[1] ?? ''), decodeURIComponent(image[2] ?? ''));
+      return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 });
+    }
     const path = normalize(join(root, decodeURIComponent(new URL(req.url).pathname)));
     if (!path.startsWith(root)) return new Response('forbidden', { status: 403 });
     return net.fetch(pathToFileURL(path).toString());

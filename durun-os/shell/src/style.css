@@ -15,6 +15,11 @@ body { overflow: hidden; }
 /* ─── 自由配置と枠 ─── */
 .free { position: relative; width: 100%; height: 100%; overflow: hidden; }
 .area > .free { background: var(--desktop); }
+/* 壁紙の画像。表示の方法ごとに置き方を変える。画像の外は作業領域の色で埋める。 */
+:root[data-wallpaper] .area > .free { background-color: var(--workspace); background-position: center; }
+:root[data-wallpaper='center'] .area > .free { background-image: var(--wallpaper); background-repeat: no-repeat; }
+:root[data-wallpaper='tile'] .area > .free { background-image: var(--wallpaper); background-repeat: repeat; background-position: left top; }
+:root[data-wallpaper='stretch'] .area > .free { background-image: var(--wallpaper); background-repeat: no-repeat; background-size: cover; }
 .frame-body .free, .cell .free, .tab-body .free { background: var(--workspace); }
 
 .frame { position: absolute; }

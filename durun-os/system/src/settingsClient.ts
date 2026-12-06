@@ -1,6 +1,6 @@
 // 設定の画面側の写し。メインから届いた値を持ち、シェルとアプリに読ませる。書くときはメインへ頼む。
 import type { AppManifest, SettingCategory, SettingSchema, SettingsHost, SettingValue } from '@durun-os/sdk';
-import { categoriesOf, collectSchemas, emptySettings, type SettingsDoc, valueOf } from './settings.ts';
+import { categoriesOf, collectSchemas, emptySettings, imageUrlOf, type SettingsDoc, valueOf } from './settings.ts';
 
 let schemas = new Map<string, SettingSchema>();
 let categories: SettingCategory[] = [];
@@ -29,6 +29,12 @@ export const onSettings = (fn: () => void): (() => void) => {
   return () => void listeners.delete(fn);
 };
 
+/** image 型の項目の画像の URL。画像なしなら undefined。 */
+export const imageUrl = (key: string): string | undefined => {
+  const name = setting(key);
+  return typeof name === 'string' && name ? imageUrlOf(key, name) : undefined;
+};
+
 export const settingsHost = (register: (dispose: () => void) => void): SettingsHost => ({
   schemas: () => [...schemas.values()],
   categories: () => categories,
@@ -36,5 +42,7 @@ export const settingsHost = (register: (dispose: () => void) => void): SettingsH
   changed: (key) => schemas.has(key) && setting(key) !== schemas.get(key)?.default,
   set: (key, value) => window.shell.settings.set(key, value),
   reset: (key) => window.shell.settings.reset(key),
+  setImage: async (key, file) => void (await window.shell.settings.setImage(key, file.type, await file.arrayBuffer())),
+  imageUrl,
   onChange: (fn) => register(onSettings(fn)),
 });
