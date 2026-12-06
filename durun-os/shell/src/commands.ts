@@ -32,15 +32,15 @@ export const handleKey = (e: KeyboardEvent): boolean => {
 };
 
 /**
- * エージェントが MCP で呼ぶアプリのコマンドを受ける。ホストの窓の画面だけが受け、外へ出した窓の画面は受けない
- * （同じ呼び出しを 2 つの画面が実行しないため）。外へ出した窓の葉はキーと同じく、いまは送り先にならない。
+ * エージェントが MCP で呼ぶアプリのコマンドを受ける。どの窓の画面も受け、自分の葉だけへ届ける。
+ * メインがホストの窓、外の窓の順に 1 つずつ渡し、受ける葉が無い（noTarget）ときだけ次へ回す。
+ * アプリの一覧はどの画面も同じなので、宣言はホストの窓の画面だけがする。
  */
 export const startAgentCommands = (): void => {
-  if (outerWin() !== undefined) return;
   window.shell.commands.onCall((c) => {
     // 受けるのはアプリのコマンドだけ。システムのコマンド（edit.undo など）は MCP から呼ばせない。
     if (!appOf(c.command.split('.')[0] ?? '')) return { ok: false, reason: `コマンド ${c.command} はありません。` };
     return invokeCommand(c.command, c.args, systemCtx, { kind: 'agent', id: c.sessionId });
   });
-  window.shell.commands.declare(apps().map((a) => ({ id: a.manifest.id, title: a.manifest.title, commands: a.manifest.commands })));
+  if (outerWin() === undefined) window.shell.commands.declare(apps().map((a) => ({ id: a.manifest.id, title: a.manifest.title, commands: a.manifest.commands })));
 };

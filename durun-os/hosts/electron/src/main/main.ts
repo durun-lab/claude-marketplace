@@ -135,7 +135,7 @@ const outers = createOuters({
   release: (w) => panes.release(w),
 });
 
-const runAgentCommand = createCommandLink(() => win?.webContents);
+const runAgentCommand = createCommandLink(() => [win, ...outers.ordered()].flatMap((w) => (w && !w.isDestroyed() ? [w.webContents] : [])));
 
 const answerAgent = async (c: HostCall): Promise<HostReply> => {
   if (c.type === 'command') return runAgentCommand(c);

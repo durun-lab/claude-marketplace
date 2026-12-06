@@ -167,6 +167,7 @@ test('起きている葉がなければ、エージェントには理由を返�
   const r = invokeCommand('memo.focus-input', {}, ctxOf(docWith(['a'])), AGENT);
   assert.equal(r.ok, false);
   assert.match(r.ok ? '' : r.reason, /休んでいます/);
+  assert.equal(r.ok ? undefined : r.noTarget, true);
 });
 
 test('confirm のコマンドは、人間には効き、エージェントには断る', () => {

@@ -5,7 +5,7 @@ import type { CommandArg, CommandDecl } from '@durun-os/sdk';
 export type Caller = { kind: 'human' | 'device' | 'agent' | 'workflow'; id?: string };
 
 /** run が false を返したら、効かなかったものとして扱う（キーを OS やページに返すため）。 */
-export type Command<C = unknown> = CommandDecl & { run?: (args: Record<string, unknown>, ctx: C, caller: Caller) => boolean | string | void };
+export type Command<C = unknown> = CommandDecl & { run?: (args: Record<string, unknown>, ctx: C, caller: Caller) => boolean | string | null | void };
 
 // ─── 引数 ───────────────────────────────────────────────────────────────
 
@@ -235,7 +235,7 @@ const appKeys = new Map<string, Binding>();
  * アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。run は、起きている葉へ届ける配送（apps.ts）を渡す。
  * 宣言に key があれば、入力欄にいない間だけ効く既定の割り当てとして持つ。
  */
-export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: (localId: string, args: Record<string, unknown>, ctx: never) => boolean | string): void => {
+export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: (localId: string, args: Record<string, unknown>, ctx: never) => boolean | string | null): void => {
   for (const d of decls ?? []) {
     const id = `${appId}.${d.id}`;
     commands.set(id, { ...d, id, run: run && ((args, ctx) => run(d.id, args, ctx as never)) });
@@ -248,7 +248,8 @@ export const findCommand = (id: string): Command | undefined => commands.get(id)
 export const allCommands = (): Command[] => [...commands.values()];
 
 /** 効いたら text にコマンドが返した文字列を、効かなければ reason に呼び手へ返す理由を持つ。 */
-export type CommandOutcome = { ok: true; text?: string } | { ok: false; reason: string };
+/** noTarget は、この画面に受ける葉が無かったこと。ほかの窓の画面なら受けられることがある。 */
+export type CommandOutcome = { ok: true; text?: string } | { ok: false; reason: string; noTarget?: true };
 
 /**
  * コマンドを呼び、結果を返す。confirm のコマンドは、人間の確認の画面ができるまで、人間以外の呼び手には断る。
@@ -263,7 +264,8 @@ export const invokeCommand = <C>(id: string, args: Record<string, unknown>, ctx:
   if (c.confirm && caller.kind !== 'human') return { ok: false, reason: `コマンド ${id} は人間の確認が要ります。人間に操作してもらってください。` };
   try {
     const r = c.run(args, ctx, caller);
-    if (r === false) return { ok: false, reason: `コマンド ${id} は効きませんでした。そのアプリの窓が開いていないか、休んでいます。` };
+    if (r === null) return { ok: false, reason: `コマンド ${id} を受ける窓がありません。そのアプリの窓が開いていないか、休んでいます。`, noTarget: true };
+    if (r === false) return { ok: false, reason: `コマンド ${id} は効きませんでした。` };
     return typeof r === 'string' ? { ok: true, text: r } : { ok: true };
   } catch (e) {
     if (caller.kind === 'human') throw e;

@@ -167,7 +167,7 @@ export type ShellApi = {
     /** 外の窓がドラッグされてきたとき、この窓のどこに入るか。undefined で消す。 */
     onHint: (fn: (zone: Zone | undefined) => void) => void;
   };
-  /** エージェントが MCP で呼ぶアプリのコマンド。ホストの窓の画面だけが受ける。 */
+  /** エージェントが MCP で呼ぶアプリのコマンド。メインが窓の画面へ 1 つずつ渡す。 */
   commands: {
     /** 載せたアプリとそのコマンドを、ホストを通してサーバーへ知らせる。サーバーはこれで命令の表と help を作る。 */
     declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
