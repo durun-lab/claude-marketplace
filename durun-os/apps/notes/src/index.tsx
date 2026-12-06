@@ -14,7 +14,19 @@ const manifest = defineApp({
   defaultSize: [320, 360],
   // アプリも設定の項目を足せる。カテゴリを省いたので、コントロールパネルでは「メモ」の分野に入る。
   commands: [{ id: 'focus-input', title: '新しいメモの入力欄へ移る', args: [], key: 'ctrl+alt+n' }],
-  settings: [{ key: 'notes.newestFirst', type: 'boolean', title: '新しいメモを上にする', default: false }],
+  settings: [
+    {
+      key: 'notes.order',
+      type: 'enum',
+      title: '並び順',
+      help: 'メモを並べる順。新しい順にすると、あとから書いたメモが上に来る。',
+      default: 'oldest',
+      options: [
+        { value: 'newest', label: '新しい順' },
+        { value: 'oldest', label: '古い順' },
+      ],
+    },
+  ],
 });
 
 /** 版 1 は下書きの文字列だけだった。版 2 で、確定したメモの一覧を足した。 */
@@ -40,9 +52,9 @@ type Model = ReturnType<typeof createModel>;
 
 const View = ({ model, settings }: { model: Model; settings: SettingsHost }) => {
   const [s, setS] = useState(model.get());
-  const [newestFirst, setNewestFirst] = useState(settings.get('notes.newestFirst') === true);
+  const [newestFirst, setNewestFirst] = useState(settings.get('notes.order') === 'newest');
   useEffect(() => model.subscribe(() => setS(model.get())), [model]);
-  useEffect(() => settings.onChange(() => setNewestFirst(settings.get('notes.newestFirst') === true)), [settings]);
+  useEffect(() => settings.onChange(() => setNewestFirst(settings.get('notes.order') === 'newest')), [settings]);
   const rows = s.items.map((t, i) => ({ t, i }));
   if (newestFirst) rows.reverse();
   return (

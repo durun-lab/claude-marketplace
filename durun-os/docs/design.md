@@ -396,9 +396,10 @@ flowchart LR
 - キーは「範囲.名前」にし、アプリが足す項目は「アプリの id.」で始める。重なったキーと誤ったスキーマは、起動のときに落として理由をコンソールに出す。アプリがシステムの項目を横取りできない。
 - 値の権威はメインに置き、木と同じく全部の窓の画面へ配る。スキーマを知っているのは画面なので、画面が起動のときにアプリの項目をメインへ知らせ（`settings:declare`）、メインはシステムの項目と合わせて書く値を検証する。知らされるまではシステムの項目だけを書ける。
 - アプリは capability `settings` で読み書きと購読をする。購読の解除は葉を閉じるときにシステムがする。
-- 保存の形は `{ version: 1, values }`。形を変えたら版を上げ、`migrateSettings` で読み替える。
+- 保存の形は `{ version: 2, values }`。形を変えたら版を上げ、`migrateSettings` で読み替える。版 1 の `notes.newestFirst`（真偽）は `notes.order`（`newest` / `oldest`）に、`windows.tearOffRatio`（0.5）は `windows.tearOffThreshold`（50）に移す。
+- 項目名は文にせず、機能の名前（名詞）にする。時間・回数・割合は値の側に `unit`（`分`、`回`、`%`）として出す（先例: iPhone の「自動ロック 1 分」）。説明は項目名に書かず `help` に書き、コントロールパネルの左の欄（XP の作業の欄）に、いま操作している（フォーカスのある、または押した・動かした）項目のものだけを出す。何も操作していないときは出さない。`SettingSchema` の `description` は使われていなかったので `help` に置き換えた。
 
-最初の項目は `appearance.skin`（`xp` / `98`、`<html data-skin>` に当てる）、`windows.fitOnResize`（整列した窓の追従）、`windows.tearOffRatio`（切り離すはみ出しの割合）。アプリの項目の例は `notes.newestFirst`。
+最初の項目は `appearance.skin`（`xp` / `98`、`<html data-skin>` に当てる）、`windows.fitOnResize`（整列した窓の追従）、`windows.tearOffThreshold`（切り離しのしきい値、% の数）。アプリの項目の例は `notes.order`（並び順、enum）。
 
 ### 周辺機器とネットワークからの操作（MIDI・OSC）
 
@@ -650,8 +651,8 @@ sequenceDiagram
 | index.html | 開発のときだけ、メインがその場で import map を差し込み、CSP にそのハッシュだけを足す（inline のスクリプトを広く許さない） |
 | 通知 | メインが `dist/apps` を `fs.watch` し、`built.json` の版が変わったら全部の窓の画面へ `dev:app-built` を送る。画面は版ごとの URL（`?v=`）を import する |
 | 差し替え | `replaceApp`（`system/src/apps.ts`）。起きている葉は suspend → 保存値 → dispose → 新しい版を mount。hidden の葉は古い版を止めて suspended に落とすだけで起こさない。suspended の葉は触らず、見えたときに新しい版で開く。落ちて表示されている葉は、直した版で立ち上げ直す。通知は 1 つずつ順に処理する |
-| 画面の作り直し | 差し替えが設定の回数（コントロールパネル「デバッグ」の「画面を再読み込みするまで（回）」、既定 30。環境変数 `DURUN_OS_DEV_RELOAD_LIMIT` が勝つ）に達したとき、またはマニフェスト（コマンド・設定・イベントの宣言）が変わったとき。全部の葉を `flushLeaves` で保存してから、メインが `webContents.reload()` する。木と保存値はメインが持つので、同じ画面に戻る。宣言は起動のときに 1 度だけサーバーとメインへ送るため、変わった版は差し替えずに作り直す |
-| 設定の名前 | 分野「デバッグ」に項目「画面を再読み込みするまで（回）」。先例は VS Code の「Developer: Reload Window」（再読み込みの語）と、既存の「裏の窓を休ませるまで（分）」の「〜するまで（単位）」の形。開発者向けの設定は VS Code も Chrome の DevTools の設定も常に出すので、DURUN_OS_DEV の有無で出し分けない（効くのは開発モードのときだけ） |
+| 画面の作り直し | 差し替えが設定の回数（コントロールパネル「デバッグ」の「自動再読み込み」、既定 30。環境変数 `DURUN_OS_DEV_RELOAD_LIMIT` が勝つ）に達したとき、またはマニフェスト（コマンド・設定・イベントの宣言）が変わったとき。全部の葉を `flushLeaves` で保存してから、メインが `webContents.reload()` する。木と保存値はメインが持つので、同じ画面に戻る。宣言は起動のときに 1 度だけサーバーとメインへ送るため、変わった版は差し替えずに作り直す |
+| 設定の名前 | 分野「デバッグ」に項目「自動再読み込み」、値の単位は「回」。項目名は名詞、回数は unit で値の側に出す決まり（設定の項目名の節）に揃える。先例は VS Code の「Developer: Reload Window」（再読み込みの語）。開発者向けの設定は VS Code も Chrome の DevTools の設定も常に出すので、DURUN_OS_DEV の有無で出し分けない（効くのは開発モードのときだけ） |
 | 読めない版 | 構文エラーなどで import できない版は捨てて、動いている版を残す |
 
 ## 隔離とメモリ
