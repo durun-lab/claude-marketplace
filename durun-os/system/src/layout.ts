@@ -216,7 +216,7 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       return parentOf(next, id) ? next : doc;
     }
     case 'openIntent':
-      return reduceTree(doc, { type: 'open', app: a.intent.type, intent: a.intent, to: intentPlace(doc, a.intent, a.near) }, newId);
+      return reduceTree(doc, { type: 'open', app: a.intent.type, intent: a.intent, to: intentPlace(doc, a.intent, a.near, a.by) }, newId);
     case 'relocate':
       return relocate(doc, a.node, a.to, newId);
     case 'close':
@@ -342,20 +342,25 @@ const INTENT_RECT: Rect = { x: 48, y: 48, width: 640, height: 480 };
 
 /**
  * Intent で開く葉の置き場所。near の葉があればその右に、無ければ同じコンテキストの葉の右に置く。
- * 同じコンテキストの葉は、見えている手前の葉を先に、続けて今のデスクトップと外の窓の葉から探す。見えないデスクトップには開かない。
+ * 同じコンテキストの葉は、Intent を出した会話（by）を出している葉を先に、続けてほかの葉から探す。
+ * どちらも見えている手前の葉を先に、続けて今のデスクトップと外の窓の葉から探す。見えないデスクトップには開かない。
  * どれも無ければ、今のデスクトップに浮かせる。
  */
-export const intentPlace = (doc: LayoutDoc, intent: Intent, near?: string): Place => {
+export const intentPlace = (doc: LayoutDoc, intent: Intent, near?: string, by?: string): Place => {
   const beside = (target: string): Place => ({ kind: 'dock', target, zone: 'right' });
   if (near && doc.nodes[near]?.kind === 'leaf') return beside(near);
   const ws = activeWorkspace(doc);
   if (intent.context) {
     const visible = [...frontLeaves(doc), ...leavesUnder(doc, [ws.rootId, ...(doc.outer ?? []).map((o) => o.rootId)])];
-    const same = visible.find((id) => {
+    const same = visible.filter((id) => {
       const n = doc.nodes[id];
       return n?.kind === 'leaf' && n.intent.context === intent.context;
     });
-    if (same) return beside(same);
+    const mine = same.find((id) => {
+      const n = doc.nodes[id];
+      return by !== undefined && n?.kind === 'leaf' && n.intent.target === by;
+    });
+    if (mine ?? same[0]) return beside((mine ?? same[0]) as string);
   }
   return { kind: 'float', parent: ws.rootId, rect: INTENT_RECT };
 };

@@ -30,8 +30,8 @@ export type CommandCall = { type: 'command'; id: string; sessionId: string; comm
 export type OsMethod = 'windows';
 /** OS 全体の問い。ホストのメインが木から答える。 */
 export type OsCall = { type: 'os'; id: string; sessionId: string; method: OsMethod };
-/** 会話が出した Intent で葉を開く。ホストのメインが、Intent の context と同じコンテキストの葉の隣に開く。 */
-export type OpenCall = { type: 'open'; id: string; intent: Intent };
+/** 会話が出した Intent で葉を開く。ホストのメインが、Intent の context と同じコンテキストの葉の隣に開き、by の会話を出す葉を先にする。 */
+export type OpenCall = { type: 'open'; id: string; intent: Intent; by?: string };
 /** サーバーからホストへ送る、エージェントの呼び出し。ホストは同じ id で reply へ答えを POST する。 */
 export type HostCall = PaneCall | CommandCall | OsCall | OpenCall;
 export type HostReply = { text?: string; image?: string; error?: string };

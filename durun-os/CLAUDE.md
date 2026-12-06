@@ -35,6 +35,7 @@ pnpm install
 pnpm start      # サーバー（7340）とホストを起動する
 pnpm sandbox    # データと CLAUDE_CONFIG_DIR を一時ディレクトリに分けて起動する（7341）
 pnpm agent      # sandbox の間に、セッションの代わりに MCP から durun-os browser の命令を呼ぶ
+pnpm agent:context  # sandbox の間に、durun-os が起動した会話の代わりに MCP から durun-os context の命令を呼ぶ
 pnpm session-check  # 本物の claude で会話の縦の 1 本を確かめる（人間が走らせる）
 pnpm check      # 型検査と依存の向きの検査
 pnpm test

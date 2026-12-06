@@ -64,7 +64,7 @@ const terminals = createTerminals({ bus, spawn: spawnPty });
 // 持つセッションには、会話の id を入れた URL で durun-os の MCP を渡す。durun-os のツールは OS 自身のものなので、確認なしで使わせる。
 const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'http' as const, url: mcpUrl(PORT, conversation) } }, allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`] });
 const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
-const contextCmds = contextCommands({ contexts: conversations.contexts, open: (intent) => callHost({ type: 'open', intent }), titleOf: conversations.titleOf });
+const contextCmds = contextCommands({ contexts: conversations.contexts, open: (intent, by) => callHost({ type: 'open', intent, by }), titleOf: conversations.titleOf });
 const mcp = createMcp(() => [...OS_COMMANDS, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => (terminals.closeAll(), conversations.close()));

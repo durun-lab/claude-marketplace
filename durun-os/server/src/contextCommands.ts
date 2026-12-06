@@ -11,8 +11,8 @@ const NOT_OWNED = 'durun-os が起動した会話からだけ呼べます。こ�
 
 type Deps = {
   contexts: Contexts;
-  /** 葉を開く。ホストがいなければ error を返す。 */
-  open: (intent: Intent) => Promise<HostReply>;
+  /** 葉を開く。by は Intent を出した会話で、その会話を出す葉の隣を先に探させる。ホストがいなければ error を返す。 */
+  open: (intent: Intent, by: string) => Promise<HostReply>;
   /** 会話の題名。show で会話を並べるのに使う。 */
   titleOf: (conversation: string) => string | undefined;
 };
@@ -44,13 +44,13 @@ const open =
   ({ contexts, open: openLeaf }: Deps) =>
   async (caller: Caller, args: Record<string, unknown>): Promise<ToolResult> => {
     const id = ownContext(contexts, caller);
-    if (!id) return text(NOT_OWNED, true);
+    if (!id || !caller.conversation) return text(NOT_OWNED, true);
     const title = str(args.title);
     const body = typeof args.body === 'string' ? args.body : undefined;
     if (!title || body === undefined) return text('title と body（本文）を渡してください。', true);
     // 資料の列に足してから葉を開く。葉を開けなくても資料は残り、アプリ「コンテキスト」から開き直せる。
     const ref = contexts.addDoc(id, { title: title.trim(), body, addedBy: { kind: 'agent', id: caller.conversation } });
-    const reply = await openLeaf(ref.intent);
+    const reply = await openLeaf(ref.intent, caller.conversation);
     const opened = reply.error ? `葉は開けませんでした（${reply.error}）。アプリ「コンテキスト」の「資料」から開けます。` : '葉を開きました。';
     return text(`資料「${ref.title}」（${ref.id}）をコンテキストに足しました。${opened}`);
   };

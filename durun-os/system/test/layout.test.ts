@@ -213,6 +213,12 @@ test('Intent で開く葉は、near の葉の右、無ければ同じコンテ�
   assert.deepEqual(box(opened, 'work').children, ['chat', leaf.id, 'pane1'], '会話の葉のすぐ右に入る');
   const near = run(base, { type: 'openIntent', intent: doc, near: 'notes' });
   assert.equal(parentOf(near, 'notes')?.layout, 'split', 'near の葉と並べる');
+  // 手前に同じコンテキストのほかの葉があっても、Intent を出した会話の葉の隣を先にする。
+  const front = run(base, { type: 'intent', leaf: 'notes', intent: { action: 'view', type: 'context', context: 'k1' } }, { type: 'raise', parent: 'desk', child: 'notes' });
+  const byChat = run(front, { type: 'openIntent', intent: doc, by: 'c1' });
+  assert.equal(box(byChat, 'work').children.length, 3, '会話の葉のある窓に入る');
+  const noBy = run(front, { type: 'openIntent', intent: doc });
+  assert.equal(parentOf(noBy, 'notes')?.layout, 'split', 'by が無ければ手前の葉の隣');
 });
 
 test('同じコンテキストの葉が今のデスクトップに無ければ、今のデスクトップに浮かせる', () => {

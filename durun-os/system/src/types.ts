@@ -65,8 +65,8 @@ export type LayoutAction =
   | { type: 'raise'; parent: string; child: string }
   | { type: 'ratios'; parent: string; ratios: number[] }
   | { type: 'open'; app: string; intent: Intent; to: Place }
-  /** Intent の type のアプリで開く。置き場所は木が決める（near の葉の隣、無ければ同じコンテキストの葉の隣）。 */
-  | { type: 'openIntent'; intent: Intent; near?: string }
+  /** Intent の type のアプリで開く。置き場所は木が決める（near の葉の隣、無ければ同じコンテキストの葉の隣で、by の会話を出す葉を先にする）。 */
+  | { type: 'openIntent'; intent: Intent; near?: string; by?: string }
   | { type: 'relocate'; node: string; to: Place }
   | { type: 'close'; node: string }
   | { type: 'intent'; leaf: string; intent: Intent }

@@ -160,7 +160,7 @@ const answerAgent = async (c: HostCall): Promise<HostReply> => {
   if (c.type === 'os') return { text: JSON.stringify(describeWindows(doc), null, 2) };
   if (c.type === 'open') {
     const before = new Set(leavesOf(doc));
-    apply({ type: 'openIntent', intent: c.intent });
+    apply({ type: 'openIntent', intent: c.intent, ...(c.by ? { by: c.by } : {}) });
     const opened = leavesOf(doc).find((id) => !before.has(id));
     return opened ? { text: `葉 ${opened} を開きました。` } : { error: '葉を置く場所がありませんでした。' };
   }
