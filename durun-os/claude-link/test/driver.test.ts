@@ -75,6 +75,77 @@ test('発言を uuid 付きで流し、書き途中から確定までを同じ i
   assert.deepEqual(events.at(-1), { kind: 'exit' });
 });
 
+/** init の後、canUseTool を呼んで結果を待ち、その結果を残して終わる偽の query。 */
+const askingQuery = (calls: { tool: string; input: Record<string, unknown>; id: string }[]) => {
+  const results: unknown[] = [];
+  const query: QueryFn = ({ options }) => {
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      yield { type: 'system', subtype: 'init', session_id: 'cs1', model: 'm', claude_code_version: '2' } as unknown as SDKMessage;
+      const ac = new AbortController();
+      const asks = calls.map((c) => options.canUseTool?.(c.tool, c.input, { signal: ac.signal, toolUseID: c.id, requestId: 'r' }));
+      for (const a of asks) results.push(await a);
+    };
+    return Object.assign(gen(), { interrupt: async () => undefined, close: () => undefined });
+  };
+  return { query, results };
+};
+
+const launchArgs = { conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' };
+
+test('確認が来たら ask を流し、答えると canUseTool の Promise が解ける', async () => {
+  const { query, results } = askingQuery([
+    { tool: 'Bash', input: { command: 'ls' }, id: 't1' },
+    { tool: 'AskUserQuestion', input: { questions: [{ question: '色は？' }] }, id: 't2' },
+  ]);
+  const events: DriverEvent[] = [];
+  const proc = createDriver({ query, platform, exists }).launch(launchArgs, (e) => events.push(e));
+  await settle();
+  const asks = events.flatMap((e) => (e.kind === 'ask' ? [e.pending] : []));
+  assert.deepEqual(asks, [
+    { id: 't1', kind: 'permission', tool: 'Bash', input: { command: 'ls' } },
+    { id: 't2', kind: 'question', questions: [{ question: '色は？' }] },
+  ]);
+  assert.equal(proc.answer('t1', { kind: 'permission', allow: true }), true);
+  assert.equal(proc.answer('t1', { kind: 'permission', allow: true }), false);
+  assert.equal(proc.answer('t2', { kind: 'question', answers: { '色は？': '赤' } }), true);
+  await settle();
+  assert.deepEqual(results, [
+    { behavior: 'allow', updatedInput: { command: 'ls' } },
+    { behavior: 'allow', updatedInput: { questions: [{ question: '色は？' }], answers: { '色は？': '赤' } } },
+  ]);
+  assert.deepEqual(events.filter((e) => e.kind === 'askEnd'), [{ kind: 'askEnd', id: 't1' }, { kind: 'askEnd', id: 't2' }]);
+});
+
+test('同じ toolUseID の再呼び出しは二重に配らず、同じ答えを返す', async () => {
+  const { query, results } = askingQuery([
+    { tool: 'Bash', input: {}, id: 't1' },
+    { tool: 'Bash', input: {}, id: 't1' },
+  ]);
+  const events: DriverEvent[] = [];
+  const proc = createDriver({ query, platform, exists }).launch(launchArgs, (e) => events.push(e));
+  await settle();
+  assert.equal(events.filter((e) => e.kind === 'ask').length, 1);
+  proc.answer('t1', { kind: 'permission', allow: false, message: 'だめ' });
+  await settle();
+  assert.deepEqual(results, [{ behavior: 'deny', message: 'だめ' }, { behavior: 'deny', message: 'だめ' }]);
+});
+
+test('プロセスが止まると、待ちを deny で片付けてから exit を流す', async () => {
+  let ask: Promise<unknown> | undefined;
+  const query: QueryFn = ({ options }) => {
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      ask = options.canUseTool?.('Bash', {}, { signal: new AbortController().signal, toolUseID: 't1', requestId: 'r' });
+      throw new Error('落ちた');
+    };
+    return Object.assign(gen(), { interrupt: async () => undefined, close: () => undefined });
+  };
+  const events: DriverEvent[] = [];
+  createDriver({ query, platform, exists }).launch(launchArgs, (e) => events.push(e));
+  await settle();
+  assert.deepEqual(await ask, { behavior: 'deny', message: '落ちた' });
+  assert.deepEqual(events.map((e) => e.kind), ['ask', 'askEnd', 'exit']);
+});
+
 test('PATH に claude が無ければ起動せず、理由つきで終わる', async () => {
   const { query, seen } = fakeQuery();
   const events: DriverEvent[] = [];

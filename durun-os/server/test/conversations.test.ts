@@ -12,12 +12,12 @@ import type { BusMessage } from '../src/protocol.ts';
 
 /** 起動の数と、流した発言を数える偽の driver。emit で好きな事実を返させる。 */
 const fakeDriver = () => {
-  const launches: { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void }[] = [];
+  const launches: { opts: LaunchOptions; sent: OutgoingMessage[]; answers: { id: string; a: unknown }[]; emit: (e: DriverEvent) => void }[] = [];
   const driver: Driver = {
     launch: (opts, on) => {
-      const l = { opts, sent: [] as OutgoingMessage[], emit: on };
+      const l = { opts, sent: [] as OutgoingMessage[], answers: [] as { id: string; a: unknown }[], emit: on };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, close: () => on({ kind: 'exit' }) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: (id, a) => (l.answers.push({ id, a }), true), close: () => on({ kind: 'exit' }) };
     },
   };
   return { driver, launches };
@@ -124,6 +124,43 @@ test('起動に失敗したら failed にして理由を残す', async () => {
   const now = ((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0];
   assert.equal(now.state, 'failed');
   assert.equal(now.reason, 'PATH に claude が見つかりません');
+  s.service.close();
+});
+
+test('確認待ちは pending と waiting と can.answer に出て、答えると消える', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k', text: 'x' });
+  const ask = { id: 't1', kind: 'permission', tool: 'Bash', input: {} } as const;
+  s.launches[0].emit({ kind: 'ask', pending: ask });
+  s.launches[0].emit({ kind: 'ask', pending: ask });
+  const get = async () => ((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0];
+  let now = await get();
+  assert.equal(now.state, 'waiting');
+  assert.deepEqual(now.pending, [ask]);
+  assert.equal(now.can.answer, true);
+  assert.equal(s.service.isAwaitingAnswer(c.id), true);
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/answer`, { pendingId: 'zz', answer: { kind: 'permission', allow: true } })).status, 409);
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/answer`, { pendingId: 't1', answer: { kind: 'permission', allow: true } })).status, 200);
+  assert.deepEqual(s.launches[0].answers, [{ id: 't1', a: { kind: 'permission', allow: true } }]);
+  s.launches[0].emit({ kind: 'askEnd', id: 't1' });
+  now = await get();
+  assert.equal(now.state, 'working');
+  assert.deepEqual(now.pending, []);
+  assert.equal(s.service.isAwaitingAnswer(c.id), false);
+  s.service.close();
+});
+
+test('プロセスが止まると、確認待ちは消える', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k', text: 'x' });
+  s.launches[0].emit({ kind: 'ask', pending: { id: 't1', kind: 'question', questions: [] } });
+  s.launches[0].emit({ kind: 'exit', error: '落ちた' });
+  const now = ((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0];
+  assert.deepEqual(now.pending, []);
+  assert.equal(now.state, 'failed');
+  assert.equal(s.service.isAwaitingAnswer(c.id), false);
   s.service.close();
 });
 
