@@ -2,16 +2,32 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Driver, DriverEvent, LaunchOptions, OwnedProcess } from '@durun-os/claude-link/driver';
-import type { PlatformEnv } from '@durun-os/claude-link/platform';
+import { openOsTerminal, type PlatformEnv, readSessionRecords, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, Delivery, PendingAnswer, Sender, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import type { Hooks } from './hooks.ts';
 import type { ConversationStore } from './conversationStore.ts';
+import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, toDelivery } from './deliveryQueue.ts';
-import { type ConversationList, type History, type Live, toConversation, transcriptOf } from './conversationsRead.ts';
+import { type ConversationList, type History, isBusy, isReleased, type Live, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
+/** 止まり終えを待つ上限。端末で /exit した直後の引き取りも、この間に止まり終えれば通す。 */
+const EXIT_WAIT_MS = 5_000;
+
+/** 引き取りと端末で続けるが使う OS の手続き。テストは偽物を渡す。 */
+export type Handover = {
+  records: () => SessionRecord[];
+  waitForExit: (r: SessionRecord, timeoutMs: number) => Promise<boolean>;
+  openTerminal: (opts: { cwd: string; claudeSessionId: string }) => Promise<void>;
+};
+
+const defaultHandover = (platform: PlatformEnv): Handover => ({
+  records: () => readSessionRecords(platform),
+  waitForExit: (r, ms) => waitForExit(platform, r, ms),
+  openTerminal: (opts) => openOsTerminal(platform, opts),
+});
 
 type Running = Live & { proc: OwnedProcess };
 
@@ -29,6 +45,9 @@ type Deps = {
   holdReason?: (id: string) => string | undefined;
   /** 題名を会話ログから読み直す。テストは差し替える。 */
   titleOf?: (claudeSessionId: string) => Promise<string | undefined>;
+  /** 見るだけの会話の一覧。引き取る相手を探す。 */
+  observed?: Observed;
+  handover?: Handover;
 };
 
 const defaultTitle = async (claudeSessionId: string): Promise<string | undefined> => {
@@ -37,6 +56,8 @@ const defaultTitle = async (claudeSessionId: string): Promise<string | undefined
 };
 
 export class NotFound extends Error {}
+/** 今はできない操作。message が断る理由で、そのまま画面に出す。 */
+export class Refused extends Error {}
 /** 答える相手の待ちが無い（もう答えた、またはプロセスが止まった）。 */
 export class NoPending extends Error {}
 /** 動いていない会話には割り込めない。 */
@@ -54,6 +75,12 @@ export const createConversationsControl = (deps: Deps) => {
   const launchExtras = new Map<string, Pick<StartOptions, 'model' | 'permissionMode'>>();
   const lastExit = new Map<string, string | undefined>();
   let list: ConversationList | undefined;
+  /** プロセスが止まり終えるのを待っている手続き（端末で続ける）。 */
+  const exitWaiters = new Map<string, (() => void)[]>();
+  const exited = (id: string): void => {
+    for (const wake of exitWaiters.get(id) ?? []) wake();
+    exitWaiters.delete(id);
+  };
 
   /** 確認待ちのある会話か。確認待ちに自由文を流すと、答えとして使われてしまう。 */
   const isAwaitingAnswer = (id: string): boolean => (running.get(id)?.pending?.length ?? 0) > 0;
@@ -67,6 +94,8 @@ export const createConversationsControl = (deps: Deps) => {
   };
 
   const onEvent = (id: string, e: DriverEvent): void => {
+    // サーバーを止めた後に届く事実は、閉じた表に書けないので捨てる。次の起動の突き合わせが拾う。
+    if (closing) return;
     deps.hooks?.feed(id, e);
     if (e.kind === 'hook' || e.kind === 'compact') return;
     if (e.kind === 'item') return deps.history.apply(id, e.item);
@@ -98,6 +127,7 @@ export const createConversationsControl = (deps: Deps) => {
     running.delete(id);
     lastExit.set(id, e.error);
     changed(id);
+    exited(id);
     // サーバーを止めるときの exit は送信の失敗ではない。次の起動の突き合わせが拾う。
     if (!closing) void settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
   };
@@ -155,7 +185,10 @@ export const createConversationsControl = (deps: Deps) => {
   };
 
   const send = (id: string, msg: SendMessage, sender: Sender = { kind: 'human' }): Delivery => {
-    if (!deps.store.get(id)) throw new NotFound(id);
+    const conv = deps.store.get(id);
+    if (!conv && deps.observed?.get(id)) throw new Refused('見るだけのセッションです。引き取ると送れます');
+    if (!conv) throw new NotFound(id);
+    if (isReleased(deps.store, conv)) throw new Refused('端末で続けている会話です。引き取ると送れます');
     const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender);
     if (!fresh) return toDelivery(row);
     deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: [{ type: 'text', text: msg.text }] });
@@ -214,11 +247,86 @@ export const createConversationsControl = (deps: Deps) => {
     await r.proc.interrupt();
   };
 
+  const handover = deps.handover ?? defaultHandover(deps.platform);
+  /** 引き取りと端末で続けるの最中の会話。同じ会話への 2 つ目の手続きは断る。 */
+  const handing = new Set<string>();
+  const once = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
+    if (handing.has(id)) throw new Refused('引き取りか端末への受け渡しの途中です');
+    handing.add(id);
+    try {
+      return await run();
+    } finally {
+      handing.delete(id);
+    }
+  };
+
+  /** その session id を動かしている端末のプロセスが、全部止まり終えるのを待つ。1 つでも残れば false。 */
+  const terminalGone = async (claudeSessionId: string): Promise<boolean> => {
+    for (const r of handover.records().filter((x) => x.sessionId === claudeSessionId)) if (!(await handover.waitForExit(r, EXIT_WAIT_MS))) return false;
+    return true;
+  };
+
+  /** 持つセッションのプロセスを止め、exit が届くまで待つ。 */
+  const stopOwned = (id: string): Promise<boolean> => {
+    const r = running.get(id);
+    if (!r) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), EXIT_WAIT_MS);
+      exitWaiters.set(id, [...(exitWaiters.get(id) ?? []), () => (clearTimeout(timer), resolve(true))]);
+      r.proc.close();
+    });
+  };
+
+  /** 見るだけの会話を引き取る。端末のプロセスが止まり終えたことを確かめてから、同じ id を resume して持つ。 */
+  const adopt = (id: string): Promise<Conversation> =>
+    once(id, async () => {
+      const table = deps.store.get(id);
+      if (table && !isReleased(deps.store, table)) throw new Refused('持つセッションです');
+      const row = table ?? deps.observed?.get(id);
+      if (!row) throw new NotFound(id);
+      if (!transcriptOf(deps.store, deps.platform, row)) throw new Refused('会話ログが見つかりません');
+      if (!(await terminalGone(row.claudeSessionId))) throw new Refused('端末で動いています。終了すると引き取れます');
+      if (table) deps.store.endSegment(id, row.claudeSessionId);
+      else {
+        deps.store.insert({ ...row, updatedAt: now() });
+        deps.store.addSegment({ conversation: id, claudeSessionId: row.claudeSessionId, startedBy: 'adopt', startedAt: now() });
+        deps.observed?.drop(id);
+      }
+      ensureRunning(id);
+      // 流し込む入力では init が最初の発言の後に届くので、起動した時点で入力待ちとして出す。
+      changed(id, { state: 'idle' });
+      return toConversation(deps.store.get(id) ?? row, liveOf(id));
+    });
+
+  /** OS の端末で続ける。持つセッションを止め、止まり終えてから端末で claude --resume を開く。 */
+  const release = (id: string, to: 'terminal' | 'external'): Promise<void> =>
+    once(id, async () => {
+      if (to === 'terminal') throw new Refused('durun-os の端末はまだありません（単位 K）。OS の端末で続けてください');
+      const row = deps.store.get(id);
+      if (!row && deps.observed?.get(id)) throw new Refused('持つセッションではありません');
+      if (!row) throw new NotFound(id);
+      if (isReleased(deps.store, row)) throw new Refused('もう端末で続けています');
+      if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
+      if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
+      if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId))) throw new Refused('プロセスが止まり終えませんでした');
+      deps.store.endSegment(id, row.claudeSessionId, 'release');
+      try {
+        await handover.openTerminal({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
+      } catch (e) {
+        deps.store.endSegment(id, row.claudeSessionId);
+        throw new Refused(`端末を開けませんでした: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        changed(id);
+      }
+    });
+
   return {
     start,
     send,
     answer,
     interrupt,
+    adopt,
+    release,
     isAwaitingAnswer,
     reconcile,
     /** 答え待ちが済んだときなど、止めていた送信を流し直す。 */

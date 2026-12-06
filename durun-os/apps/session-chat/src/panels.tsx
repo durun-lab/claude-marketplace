@@ -41,6 +41,7 @@ export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions
         op('fork', '分岐', 'fork', () => sessions.fork(c.id)),
         'sep',
         op('adopt', '引き取る', 'adopt', () => sessions.adopt(c.id)),
+        op('release', '端末で続ける', 'release', () => sessions.release(c.id, { to: 'external' })),
       ]}
     />
   );

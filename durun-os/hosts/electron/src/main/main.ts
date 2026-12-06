@@ -193,6 +193,8 @@ const registerIpc = (): void => {
   ipcMain.handle('conversations:send', (_e, id: string, msg: SendMessage) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/send`, msg));
   ipcMain.handle('conversations:interrupt', async (_e, id: string) => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/interrupt`, {})));
   ipcMain.handle('conversations:answer', async (_e, id: string, pendingId: string, answer: PendingAnswer) => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/answer`, { pendingId, answer })));
+  ipcMain.handle('conversations:adopt', (_e, id: string) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/adopt`, {}));
+  ipcMain.handle('conversations:release', async (_e, id: string, to: 'terminal' | 'external') => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/release`, { to })));
   ipcMain.handle('conversations:page', (_e, id: string, opts: PageOptions) => {
     const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);
