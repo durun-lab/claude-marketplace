@@ -2,18 +2,20 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, ipcMain, net, protocol, screen, session } from 'electron';
-import type { AddAccountOptions, AppManifest, PageOptions, PendingAnswer, Rect, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
+import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session } from 'electron';
+import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
 import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_PATHS, type HostCall, type HostReply, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import { type AppRef, createAuth } from './auth.ts';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
 import { linkServer } from './serverLink.ts';
+import { createSecrets } from './secrets.ts';
 import { createSettings } from './settings.ts';
 
 const PORT = Number(process.env.DURUN_OS_PORT ?? 7340);
@@ -148,10 +150,33 @@ const link = linkServer({
   base: SERVER,
   tokenFile: join(DATA_DIR, TOKEN_FILE_NAME),
   onCall: (c) => answerAgent(c),
+  onConnected: () => void auth.pushState(),
   onStatus: (s) => {
     serverStatus = s;
     send('server', s);
   },
+});
+
+// Linux の basic_text は鍵を持たない保存なので、使えないものとして扱う。
+const cipher = {
+  available: (): boolean => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+  encrypt: (plain: string): Buffer => safeStorage.encryptString(plain),
+  decrypt: (data: Buffer): string => safeStorage.decryptString(data),
+};
+
+/** 許すかどうかの確認は、アプリの画面ではなくメインが OS のダイアログで出す。 */
+const confirmGrant = async (a: AppRef, provider: string, scope: string): Promise<boolean> => {
+  const opts = { type: 'question' as const, buttons: ['許す', '許さない'], defaultId: 1, cancelId: 1, title: '認証', message: `${a.title}: ${provider} / ${scope}` };
+  const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+  return r.response === 0;
+};
+
+const auth = createAuth({
+  secrets: createSecrets(join(app.getPath('userData'), 'workspace'), cipher),
+  confirm: confirmGrant,
+  push: (state) => link.pushAuth(state),
+  relay: (body) => link.authFetch(body),
+  changed: (snap) => broadcast('auth:changed', snap),
 });
 
 const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => broadcast('bus', m) });
@@ -190,6 +215,12 @@ const registerIpc = (): void => {
   ipcMain.on('win:drag', (_e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy));
   ipcMain.on('win:drop', (_e, id: string, x: number, y: number) => outers.drop(id, x, y));
   ipcMain.on('win:op', (_e, id: string, op: 'minimize' | 'maximize') => outers.op(id, op));
+  ipcMain.handle('auth:list', () => auth.snapshot());
+  ipcMain.handle('auth:request', (_e, a: AppRef, provider: string, scope: string) => auth.request(a, provider, scope));
+  ipcMain.handle('auth:fetch', (_e, appId: string, provider: string, scope: string, req: BrokeredRequest) => auth.fetch(appId, provider, scope, req));
+  ipcMain.handle('auth:setSecret', (_e, provider: string, input: SecretInput) => auth.setSecret(provider, input));
+  ipcMain.handle('auth:removeSecret', (_e, provider: string) => auth.removeSecret(provider));
+  ipcMain.handle('auth:revoke', (_e, grant: AuthGrant) => auth.revoke(grant));
   ipcMain.handle('sessions', () => link.sessions());
   ipcMain.handle('conversations:list', () => link.conversations('GET', CONVERSATION_PATHS.root));
   ipcMain.handle('conversations:start', (_e, opts: StartOptions) => link.conversations('POST', CONVERSATION_PATHS.root, opts));

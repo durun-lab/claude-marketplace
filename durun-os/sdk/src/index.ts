@@ -24,9 +24,9 @@ export type PaneView = {
 
 /**
  * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
- * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。
+ * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
  */
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -74,6 +74,42 @@ export type SettingsHost = {
   set: (key: string, value: SettingValue) => void;
   reset: (key: string) => void;
   /** どれかの値が変わったら呼ぶ。解除は dispose のときにシステムがする。 */
+  onChange: (fn: () => void) => void;
+};
+
+// ─── 認証の仲介 ─────────────────────────────────────────────────────────
+// 秘密そのものはアプリに渡さない。アプリは「このプロバイダのこのスコープ」を求め、許されたら仲介の経由で要求を送る（VS Code の AuthenticationProvider と同じ形）。
+
+/** 仲介に頼む要求。ヘッダーの付与と宛先の照合はサーバーがする。 */
+export type BrokeredRequest = { url: string; method?: string; headers?: Record<string, string>; body?: string };
+
+/** 仲介した要求の答え。本文は文字列で、大きすぎると断られる。リダイレクトは辿らず、そのまま返す。 */
+export type BrokeredResponse = { status: number; headers: Record<string, string>; body: string };
+
+/** 許可の記録の 1 行。アプリ × プロバイダ × スコープ。 */
+export type AuthGrant = { app: string; provider: string; scope: string };
+
+/** 登録済みの秘密の見出し。値は含まない。 */
+export type SecretInfo = { provider: string; origins: string[]; header: string };
+
+export type AuthSnapshot = { secrets: SecretInfo[]; grants: AuthGrant[] };
+
+export type SecretInput = { origins: string[]; value: string; header?: string; prefix?: string };
+
+export type AuthHost = {
+  /** 許可を求める。許可済みなら確認を出さずに true。人間が断ると false。 */
+  request: (provider: string, scope: string) => Promise<boolean>;
+  /** 許可済みの provider と scope で要求を送る。宛先が登録した送り先の外、許可が無いときは reject する。 */
+  fetch: (provider: string, scope: string, req: BrokeredRequest) => Promise<BrokeredResponse>;
+};
+
+export type AuthManage = {
+  list: () => Promise<AuthSnapshot>;
+  /** 同じ provider は上書きする。 */
+  setSecret: (provider: string, input: SecretInput) => Promise<void>;
+  removeSecret: (provider: string) => Promise<void>;
+  revoke: (grant: AuthGrant) => Promise<void>;
+  /** 登録か許可が変わったら呼ぶ。 */
   onChange: (fn: () => void) => void;
 };
 
@@ -154,6 +190,7 @@ export type HostFor<M extends AppManifest> = {
   liveSessions: 'liveSessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
   settings: 'settings' extends M['capabilities'][number] ? SettingsHost : undefined;
   pty: 'pty' extends M['capabilities'][number] ? PtyHost : undefined;
+  auth: 'auth' extends M['capabilities'][number] ? AuthHost & ('auth.manage' extends M['capabilities'][number] ? AuthManage : unknown) : undefined;
 };
 
 export type AppContext<M extends AppManifest, S> = {
