@@ -6,6 +6,7 @@ import type { PlatformEnv } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, Delivery, PendingAnswer, Sender, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
+import type { Hooks } from './hooks.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import { createDeliveryQueue, toDelivery } from './deliveryQueue.ts';
 import { type ConversationList, type History, type Live, toConversation, transcriptOf } from './conversationsRead.ts';
@@ -20,6 +21,8 @@ type Deps = {
   driver: Driver;
   history: History;
   platform: PlatformEnv;
+  /** フックの照合。無ければ数えない。 */
+  hooks?: Hooks;
   now?: () => number;
   newId?: () => string;
   /** 自由文を流してはいけない理由。無ければ undefined。省くと、確認待ちの間は流さない。 */
@@ -60,6 +63,8 @@ export const createConversationsControl = (deps: Deps) => {
   };
 
   const onEvent = (id: string, e: DriverEvent): void => {
+    deps.hooks?.feed(id, e);
+    if (e.kind === 'hook' || e.kind === 'compact') return;
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
     if (e.kind === 'init') return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : undefined);
@@ -115,6 +120,7 @@ export const createConversationsControl = (deps: Deps) => {
     if (!row) throw new NotFound(id);
     const resume = transcriptOf(deps.store, deps.platform, row) !== undefined;
     const proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd }, (e) => onEvent(id, e));
+    deps.hooks?.begin(id);
     running.set(id, { state: 'starting', proc });
     lastExit.delete(id);
     return proc;
@@ -172,11 +178,17 @@ export const createConversationsControl = (deps: Deps) => {
     return toConversation(deps.store.get(id) ?? row, liveOf(id));
   };
 
-  const liveOf = (id: string): Live | undefined => {
+  const stateOf = (id: string): Live | undefined => {
     const r = running.get(id);
     if (r) return { state: r.state, ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
     const error = lastExit.get(id);
     return error ? { state: 'failed', reason: error } : undefined;
+  };
+
+  const liveOf = (id: string): Live | undefined => {
+    const live = stateOf(id);
+    const hooks = deps.hooks?.health(id);
+    return hooks && hooks.state !== 'off' ? { state: 'stopped', ...live, hooks } : live;
   };
 
   /** 人間の答えを渡す。askEnd が届いて待ちが消える。 */
@@ -196,11 +208,15 @@ export const createConversationsControl = (deps: Deps) => {
     ensureDeliveries: queue.ensureResource,
     liveOf,
     /** 一覧の資源は動いている状態を読むので、互いに参照する。一覧は後から結ぶ。 */
-    bindList: (l: ConversationList): void => void (list = l),
+    bindList: (l: ConversationList): void => {
+      list = l;
+      deps.hooks?.bindChange((id) => l.publish(id));
+    },
     /** サーバーを止めるとき。プロセスは止め、次の送信で resume する。 */
     closeAll: (): void => {
       closing = true;
       for (const r of running.values()) r.proc.close();
+      deps.hooks?.close();
     },
   };
 };

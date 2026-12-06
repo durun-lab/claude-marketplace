@@ -3,12 +3,15 @@
 import { type CanUseTool, type Options, type PermissionResult, query as sdkQuery, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
 import { currentPlatform, type PlatformEnv, resolveClaudeExecutable } from './platform.ts';
+import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
 import { createStreamAssembler, type StreamEvent } from './stream.ts';
 
 export type { StreamEvent } from './stream.ts';
 
 /** ストリームから分かったことと、プロセスの終わり。どれも JSON にできる値だけで、別プロセスへも運べる。 */
-export type DriverEvent = StreamEvent | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
+export type { HookFact } from './hookEvents.ts';
+
+export type DriverEvent = StreamEvent | HookFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
 
 export type LaunchOptions = {
   conversation: ConversationId;
@@ -63,10 +66,12 @@ const createInput = () => {
 };
 
 /** 起動の引数。利用者の設定を読み、発言をストリームに返させ、書き途中も流させる。 */
-export const launchOptions = (opts: LaunchOptions, executable: string, env: Record<string, string | undefined>, canUseTool?: CanUseTool): Options => ({
+export const launchOptions = (opts: LaunchOptions, executable: string, env: Record<string, string | undefined>, canUseTool?: CanUseTool, hooks?: Options['hooks']): Options => ({
   cwd: opts.cwd,
   pathToClaudeCodeExecutable: executable,
-  extraArgs: { 'replay-user-messages': null },
+  // 利用者の設定のフックをストリームに出させる。durun-os のフックはコールバックで渡し、環境には書かない。
+  extraArgs: { 'replay-user-messages': null, 'include-hook-events': null },
+  ...(hooks ? { hooks } : {}),
   settingSources: ['user', 'project', 'local'],
   includePartialMessages: true,
   ...(canUseTool ? { canUseTool } : {}),
@@ -120,7 +125,11 @@ const createAsks = (on: (e: DriverEvent) => void) => {
 const pump = async (q: AsyncIterable<SDKMessage>, on: (e: DriverEvent) => void): Promise<void> => {
   const assembler = createStreamAssembler();
   try {
-    for await (const m of q) for (const e of assembler.push(m)) on(e);
+    for await (const m of q) {
+      const fact = factOfMessage(m);
+      if (fact) on(fact);
+      for (const e of assembler.push(m)) on(e);
+    }
     on({ kind: 'exit' });
   } catch (e) {
     on({ kind: 'exit', error: (e as Error).message });
@@ -138,7 +147,7 @@ export const createDriver = (deps: { query?: QueryFn; platform?: PlatformEnv; ex
     }
     const input = createInput();
     const asks = createAsks(on);
-    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, platform.env, asks.canUseTool) });
+    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, platform.env, asks.canUseTool, callbackHooks(on)) });
     void pump(q, (e) => {
       // 待ちを先に片付けてから exit を流す。受け手が exit の後に askEnd を見ないため。
       if (e.kind === 'exit') asks.abortAll(e.error ?? 'プロセスが止まりました');
