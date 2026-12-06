@@ -1,135 +1,184 @@
 // 会話ログ（Claude Code の JSONL）とストリームのメッセージを、同じ Item に揃える。読むだけで、claude を起動しない。
-// 会話ログの形は非公開なので、読めない行は unknown の項目にして数を返す。
-import { readFile } from 'node:fs/promises';
-import { getSessionInfo, listSessions, type SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
-import type { Item, Part } from '@durun-os/sdk/sessions';
+// 履歴は会話ログごとの索引（transcript/lineIndex.ts）で読み、ページ送りは要る行だけをバイト位置から読む。
+import { closeSync, mkdirSync, openSync, statSync, unlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { basename, join } from 'node:path';
+import { getSessionInfo, getSessionMessages, listSessions, type SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
+import type { Item } from '@durun-os/sdk/sessions';
+import { type LineIndex, openLineIndex, type Stats } from './transcript/lineIndex.ts';
+import { foldCompact, type ItemBody, itemOfLine, type Line, mergeAssistant, partOf, partsOf, textOf } from './transcript/lines.ts';
 
-/** 通し番号を振る前の項目。番号は表示する枝の位置で決まるので、読む側が振る。 */
-export type ItemBody = Omit<Item, 'seq'>;
-
-type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean };
-type Line = {
-  type?: string;
-  subtype?: string;
-  uuid?: string;
-  parentUuid?: string | null;
-  timestamp?: string;
-  isSidechain?: boolean;
-  isMeta?: boolean;
-  isCompactSummary?: boolean;
-  content?: string;
-  message?: { id?: string; role?: string; content?: string | Block[] };
-};
-
-const textOf = (content: unknown): string => {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content.map((b: Block) => (b?.type === 'text' ? (b.text ?? '') : '')).join('');
-};
-
-/** content block を Part に写す。知らない種類は名前だけ残す。 */
-export const partOf = (b: Block): Part => {
-  if (b.type === 'text') return { type: 'text', text: b.text ?? '' };
-  if (b.type === 'thinking') return { type: 'thinking', text: b.thinking ?? '' };
-  if (b.type === 'tool_use') return { type: 'toolUse', id: b.id ?? '', name: b.name ?? '', input: b.input };
-  if (b.type === 'tool_result') return { type: 'toolResult', toolUseId: b.tool_use_id ?? '', text: textOf(b.content), ...(b.is_error ? { isError: true } : {}) };
-  return { type: 'unknown', label: b.type ?? '?' };
-};
-
-export const partsOf = (content: string | Block[] | undefined): Part[] => (typeof content === 'string' ? [{ type: 'text', text: content }] : (content ?? []).map(partOf));
-
-const atOf = (timestamp: string | undefined): number => (timestamp ? Date.parse(timestamp) || 0 : 0);
-
-/** ユーザーの行の種類。ツールの結果だけの行はツール、compact の要約は境界として出す。 */
-const userKind = (line: Line, parts: Part[]): ItemBody['kind'] => {
-  if (line.isCompactSummary) return 'compact';
-  if (line.isMeta) return 'notice';
-  return parts.length > 0 && parts.every((p) => p.type === 'toolResult') ? 'tool' : 'user';
-};
-
-/** 1 行を項目にする。assistant は API のメッセージの id を項目の id にし、ブロックごとの行を後でまとめる。 */
-export const itemOfLine = (line: Line): ItemBody => {
-  const at = atOf(line.timestamp);
-  const id = line.uuid ?? '';
-  if (line.type === 'assistant') return { id: line.message?.id ?? id, kind: 'assistant', at, parts: partsOf(line.message?.content) };
-  if (line.type === 'user') {
-    const parts = partsOf(line.message?.content);
-    return { id, kind: userKind(line, parts), at, parts, ...(userKind(line, parts) === 'user' ? { sender: { kind: 'human' as const } } : {}) };
-  }
-  if (line.type === 'system' && line.subtype === 'compact_boundary') return { id, kind: 'compact', at, parts: [] };
-  return { id, kind: 'unknown', at, parts: line.content ? [{ type: 'text', text: line.content }] : [{ type: 'unknown', label: `${line.type ?? '?'}${line.subtype ? `/${line.subtype}` : ''}` }] };
-};
-
-const parseLines = (text: string): { lines: Line[]; unreadable: number } => {
-  const lines: Line[] = [];
-  let unreadable = 0;
-  for (const raw of text.split('\n')) {
-    if (!raw.trim()) continue;
-    try {
-      lines.push(JSON.parse(raw) as Line);
-    } catch {
-      unreadable++;
-    }
-  }
-  return { lines, unreadable };
-};
-
-/** 最後の行（葉）から親をたどった 1 本。サブエージェントの行は本筋に入れない。 */
-const mainChain = (lines: Line[]): Line[] => {
-  const byId = new Map<string, Line>();
-  for (const l of lines) if (l.uuid && !l.isSidechain) byId.set(l.uuid, l);
-  const leaf = [...byId.values()].at(-1);
-  const chain: Line[] = [];
-  const seen = new Set<string>();
-  for (let l = leaf; l?.uuid && !seen.has(l.uuid); l = l.parentUuid ? byId.get(l.parentUuid) : undefined) {
-    seen.add(l.uuid);
-    chain.push(l);
-  }
-  return chain.reverse();
-};
-
-/** 同じ API のメッセージの続く行を 1 つの項目にまとめる。 */
-const mergeAssistant = (bodies: ItemBody[]): ItemBody[] =>
-  bodies.reduce<ItemBody[]>((out, b) => {
-    const last = out.at(-1);
-    if (last && b.kind === 'assistant' && last.kind === 'assistant' && last.id === b.id) out[out.length - 1] = { ...last, parts: [...last.parts, ...b.parts] };
-    else out.push(b);
-    return out;
-  }, []);
-
-/**
- * 枝の上にあるが、会話としては見せない行。attachment は Claude Code が裏で足す文脈（日付、環境、指示など）、
- * system は compact の境界のほかはフックの集計などの内部の記録。知らない種類の行は unknown として残す。
- */
-const hiddenLine = (l: Line): boolean => l.type === 'attachment' || (l.type === 'system' && l.subtype !== 'compact_boundary');
-
-/** 会話ログの全文から、今の枝の項目を古い順に返す。 */
-export const itemsFromTranscript = (text: string): { items: Item[]; unreadable: number } => {
-  const { lines, unreadable } = parseLines(text);
-  const items = mergeAssistant(mainChain(lines).filter((l) => !hiddenLine(l)).map(itemOfLine)).map((b, seq) => ({ ...b, seq }));
-  return { items, unreadable };
-};
+export { type ItemBody, itemOfLine, partOf, partsOf };
 
 const DEFAULT_PAGE = 100;
+const PREVIEW_CHARS = 80;
 
 export type HistoryRead = { items: Item[]; hasMore: boolean; unreadable: number };
+export type HistoryOptions = { before?: number; limit?: number; leaf?: string };
+export type BranchInfo = { leaf: string; preview: string; at: number };
+/** 読めない形の会話ログの代わりに、SDK の getSessionMessages の結果を Line に写して返す関数。 */
+export type SdkMessages = (sessionId: string) => Promise<Line[]>;
+export type ReaderOptions = { dir?: string; sdkMessages?: SdkMessages };
 
-/** 会話ログから 1 ページを読む。before は seq で、省くと末尾のページ。ファイルが無ければ空。 */
-export const readHistory = async (path: string | undefined, opts: { before?: number; limit?: number } = {}): Promise<HistoryRead> => {
-  if (!path) return { items: [], hasMore: false, unreadable: 0 };
-  let text: string;
-  try {
-    text = await readFile(path, 'utf8');
-  } catch {
-    return { items: [], hasMore: false, unreadable: 0 };
-  }
-  const { items, unreadable } = itemsFromTranscript(text);
-  const before = opts.before;
-  const cut = before === undefined ? -1 : items.findIndex((i) => i.seq >= before);
-  const end = cut < 0 ? items.length : cut;
+const EMPTY: HistoryRead = { items: [], hasMore: false, unreadable: 0 };
+
+const defaultSdkMessages: SdkMessages = async (sessionId) =>
+  (await getSessionMessages(sessionId)).map((m) => ({ type: m.type, uuid: m.uuid, message: m.message as Line['message'] }));
+
+const pageOf = (items: Item[], opts: HistoryOptions, unreadable: number): HistoryRead => {
+  const end = opts.before === undefined ? items.length : Math.min(Math.max(opts.before, 0), items.length);
   const start = Math.max(0, end - (opts.limit ?? DEFAULT_PAGE));
   return { items: items.slice(start, end), hasMore: start > 0, unreadable };
 };
+
+type Fallback = { key: string; items: Item[] };
+
+/** 索引を持つ読み手。索引の置き場所（dir）が無ければメモリに持つ。 */
+export const createTranscriptReader = ({ dir, sdkMessages = defaultSdkMessages }: ReaderOptions = {}) => {
+  const stats: Stats = { bytesRead: 0 };
+  const indexes = new Map<string, LineIndex>();
+  const queues = new Map<string, Promise<unknown>>();
+  const fallbacks = new Map<string, Fallback>();
+
+  const dbFile = (path: string): string => {
+    if (!dir) return ':memory:';
+    mkdirSync(dir, { recursive: true });
+    return join(dir, `${createHash('sha1').update(path).digest('hex').slice(0, 16)}.sqlite`);
+  };
+
+  /** 索引が壊れていたら捨てて作り直す。 */
+  const indexOf = (path: string): LineIndex => {
+    const known = indexes.get(path);
+    if (known) return known;
+    const file = dbFile(path);
+    let index: LineIndex;
+    try {
+      index = openLineIndex(path, file, stats);
+    } catch {
+      if (file !== ':memory:') unlinkSync(file);
+      index = openLineIndex(path, file, stats);
+    }
+    indexes.set(path, index);
+    return index;
+  };
+
+  const rebuilt = async (path: string, index: LineIndex): Promise<LineIndex> => {
+    try {
+      await index.sync();
+      return index;
+    } catch (e) {
+      if (!(e instanceof Error) || (e as NodeJS.ErrnoException).code === 'ENOENT') throw e;
+      index.close();
+      indexes.delete(path);
+      if (dir) unlinkSync(dbFile(path));
+      const fresh = indexOf(path);
+      await fresh.sync();
+      return fresh;
+    }
+  };
+
+  const fallbackItems = async (path: string): Promise<Item[]> => {
+    const st = statSync(path);
+    const key = `${st.size}:${st.mtimeMs}`;
+    const hit = fallbacks.get(path);
+    if (hit?.key === key) return hit.items;
+    let lines: Line[] = [];
+    try {
+      lines = await sdkMessages(basename(path, '.jsonl'));
+    } catch {
+      lines = [];
+    }
+    const items = mergeAssistant(lines.map(itemOfLine)).map((b, seq) => ({ ...b, seq }));
+    fallbacks.set(path, { key, items });
+    return items;
+  };
+
+  /** 区切りごとの行を読み、同じ API メッセージの行と compact の要約を 1 つの項目にまとめる。 */
+  const itemsOf = (index: LineIndex, path: string, from: number, to: number, leaf?: string): Item[] => {
+    const v = index.view(leaf);
+    if (!v) return [];
+    const forks = index.forkCounts();
+    const fd = openSync(path, 'r');
+    try {
+      return v.starts.slice(from, to).map((s, k) => {
+        const rows = v.visible.slice(s, v.starts[from + k + 1] ?? v.visible.length);
+        const lines = rows.map((e) => index.readLine(fd, e));
+        const bodies = foldCompact(lines.map((l) => (l ? itemOfLine(l) : { id: '', kind: 'unknown' as const, at: 0, parts: [] })), rows.map((e) => e.kind));
+        const body = mergeAssistant(bodies)[0];
+        const branches = rows.reduce((sum, e) => sum + (forks.get(e.uuid) ?? 0), 0);
+        return { ...body, seq: from + k, ...(branches > 0 ? { branches } : {}) };
+      });
+    } finally {
+      closeSync(fd);
+    }
+  };
+
+  const read = async (path: string, opts: HistoryOptions): Promise<HistoryRead> => {
+    let index: LineIndex;
+    try {
+      index = await rebuilt(path, indexOf(path));
+    } catch {
+      return EMPTY;
+    }
+    if (index.shapeUnreadable()) return pageOf(await fallbackItems(path), opts, index.unreadable());
+    const v = index.view(opts.leaf);
+    const total = v?.starts.length ?? 0;
+    const end = opts.before === undefined ? total : Math.min(Math.max(opts.before, 0), total);
+    const start = Math.max(0, end - (opts.limit ?? DEFAULT_PAGE));
+    return { items: itemsOf(index, path, start, end, opts.leaf), hasMore: start > 0, unreadable: index.unreadable() };
+  };
+
+  /** 同じ会話ログへの読みは順番に処理し、索引の更新が重ならないようにする。 */
+  const serial = <T>(path: string, job: () => Promise<T>): Promise<T> => {
+    const run = (queues.get(path) ?? Promise.resolve()).then(job, job);
+    queues.set(path, run.catch(() => undefined));
+    return run;
+  };
+
+  const branches = (path: string, at: string): Promise<BranchInfo[]> =>
+    serial(path, async () => {
+      const index = await rebuilt(path, indexOf(path)).catch(() => undefined);
+      const v = index?.view();
+      if (!index || !v) return [];
+      const fd = openSync(path, 'r');
+      try {
+        const rows = v.visible.filter((e) => e.uuid === at || e.msg === at);
+        return rows.flatMap((e) =>
+          index.children(e.uuid).filter((c) => !v.index.has(Number(c.n))).map((c) => {
+            const line = index.readLine(fd, index.entryOf(c));
+            return { leaf: index.deepestLeaf(String(c.uuid)), preview: textOf(line?.message?.content).slice(0, PREVIEW_CHARS), at: Number(c.at) };
+          }),
+        );
+      } finally {
+        closeSync(fd);
+      }
+    });
+
+  return {
+    stats,
+    /** 会話ログから 1 ページを読む。before は seq で、省くと末尾のページ。leaf は別の枝の葉の uuid。ファイルが無ければ空。 */
+    readHistory: (path: string | undefined, opts: HistoryOptions = {}): Promise<HistoryRead> => (path ? serial(path, () => read(path, opts)) : Promise.resolve(EMPTY)),
+    branches,
+    close: (): void => {
+      for (const i of indexes.values()) i.close();
+      indexes.clear();
+    },
+  };
+};
+
+let reader = createTranscriptReader();
+
+/** 索引の置き場所を決める。サーバーが起動時に、durun-os のデータディレクトリの下を渡す。 */
+export const configureTranscriptIndex = (opts: ReaderOptions): void => {
+  reader.close();
+  reader = createTranscriptReader(opts);
+};
+
+/** 会話ログから 1 ページを読む。before は seq で、省くと末尾のページ。ファイルが無ければ空。 */
+export const readHistory = (path: string | undefined, opts: HistoryOptions = {}): Promise<HistoryRead> => reader.readHistory(path, opts);
+
+/** 分かれ目の項目（uuid か API のメッセージの id）から分かれた別の枝。 */
+export const readBranches = (path: string | undefined, at: string): Promise<BranchInfo[]> => (path ? reader.branches(path, at) : Promise.resolve([]));
 
 /** 題名と抜粋。SDK は頭と尾だけを読み、git も claude も起動しない（dir を付けない）。 */
 export const sessionInfo = (claudeSessionId: string): Promise<SDKSessionInfo | undefined> => getSessionInfo(claudeSessionId);
