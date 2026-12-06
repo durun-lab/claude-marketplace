@@ -1,14 +1,14 @@
 // タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
 import { useEffect, useState } from 'preact/hooks';
-import { StartButton, StartMenu, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
-import { activeWorkspace, apps, type ContainerNode, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
+import { StartButton, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
+import { activeWorkspace, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
 import { dispatch, iconOf, markSwitch, titleOf } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
 import { run } from './commands.ts';
 import { frameMenu, workspaceMenu } from './menus.ts';
+import { StartPanel } from './StartPanel.tsx';
 
 const SERVER_LABEL: Record<ServerStatus['state'], string> = { connected: 'サーバー: 貸し出し可', 'no-token': 'サーバー: トークン無し', unsupported: 'サーバー: 貸し出しに未対応', offline: 'サーバー: 未接続' };
-const OPEN_OFFSET = 40;
 const MINUTE_MS = 60_000;
 
 /** トレイの時計。分が変わる時刻に合わせて描き直す。 */
@@ -19,26 +19,6 @@ const Clock = () => {
     return () => clearTimeout(t);
   }, [now]);
   return <span class="clock">{now.toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit' })}</span>;
-};
-
-const StartPanel = ({ doc, onClose }: { doc: LayoutDoc; onClose: () => void }) => {
-  const ws = activeWorkspace(doc);
-  const root = doc.nodes[ws.rootId] as ContainerNode;
-  const open = (app: string, size: readonly [number, number]): void => {
-    const [width, height] = size;
-    const n = root.children.length;
-    const to = root.layout === 'free' ? { kind: 'float' as const, parent: root.id, rect: { x: OPEN_OFFSET + n * 24, y: OPEN_OFFSET + n * 24, width, height } } : { kind: 'append' as const, parent: root.id };
-    dispatch({ type: 'open', app, intent: { action: 'view', type: app }, to });
-    onClose();
-  };
-  return (
-    <div data-overlay>
-      <StartMenu
-        title={`Durun — ${ws.name}`}
-        items={apps().map((a) => ({ id: a.manifest.id, label: a.manifest.title, icon: a.manifest.icon, note: a.manifest.compat ? '（互換）' : undefined, onSelect: () => open(a.manifest.id, a.manifest.defaultSize) }))}
-      />
-    </div>
-  );
 };
 
 const Pager = ({ doc }: { doc: LayoutDoc }) => {
