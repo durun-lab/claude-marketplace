@@ -22,6 +22,8 @@ const api: ShellApi = {
     accounts: () => ipcRenderer.invoke('accounts:list'),
     addAccount: (opts) => ipcRenderer.invoke('accounts:add', opts),
     removeAccount: (id) => ipcRenderer.invoke('accounts:remove', id),
+    adopt: (id) => ipcRenderer.invoke('conversations:adopt', id),
+    release: (id, to) => ipcRenderer.invoke('conversations:release', id, to),
   },
   bus: {
     declare: (apps) => ipcRenderer.send('bus:declare', apps),

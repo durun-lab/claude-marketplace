@@ -73,7 +73,7 @@ export type SessionsPatch = { upsert: LiveSession[]; remove: string[] };
 export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
-  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt（POST）の頭。 */
+  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt、<id>/adopt、<id>/release（POST、本文は { to }）の頭。 */
   prefix: '/api/host/conversations/',
 } as const;
 

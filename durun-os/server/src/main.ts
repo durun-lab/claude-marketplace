@@ -1,8 +1,9 @@
 // durun-os のサーバー。資源の持ち主として、MCP の入口とホストとの道を持つ。
+import { watch } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { createDriver } from '@durun-os/claude-link/driver';
-import { currentPlatform } from '@durun-os/claude-link/platform';
+import { currentPlatform, sessionRecordsDir } from '@durun-os/claude-link/platform';
 import { configureTranscriptIndex } from '@durun-os/claude-link/transcript';
 import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
@@ -32,7 +33,25 @@ const bus = createBus();
 watchSessions(bus, () => liveSessions(CLAUDE_DIR));
 // 索引をデータ置き場に置き、サーバーを起こし直しても会話ログを頭から読み直さない。
 configureTranscriptIndex({ dir: join(DATA_DIR, 'transcript-index') });
-const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform() });
+const RECORDS_SETTLE_MS = 300;
+
+/** セッション記録のディレクトリの変化を見張る。書き換えは続けて届くので、静まってから 1 回だけ呼ぶ。 */
+const watchRecords = (onChange: () => void): (() => void) => {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const w = watch(sessionRecordsDir(currentPlatform()), () => {
+      clearTimeout(timer);
+      timer = setTimeout(onChange, RECORDS_SETTLE_MS);
+    });
+    w.on('error', () => w.close());
+    return () => (clearTimeout(timer), w.close());
+  } catch {
+    // claude を 1 度も起動していなければディレクトリが無い。一覧を読むたびの読み直しだけにする。
+    return () => undefined;
+  }
+};
+
+const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords });
 // 持つセッションの子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => conversations.close());
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));

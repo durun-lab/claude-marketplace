@@ -146,6 +146,8 @@ export type ConversationsLink = {
   accounts: () => Promise<Account[]>;
   addAccount: (opts: AddAccountOptions) => Promise<Account>;
   removeAccount: (id: string) => Promise<void>;
+  adopt: (id: string) => Promise<Conversation>;
+  release: (id: string, to: 'terminal' | 'external') => Promise<void>;
 };
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */

@@ -197,6 +197,8 @@ const registerIpc = (): void => {
   ipcMain.handle('accounts:list', () => link.conversations('GET', ACCOUNT_PATHS.root));
   ipcMain.handle('accounts:add', (_e, opts: AddAccountOptions) => link.conversations('POST', ACCOUNT_PATHS.root, opts));
   ipcMain.handle('accounts:remove', async (_e, id: string) => void (await link.conversations('POST', `${ACCOUNT_PATHS.prefix}${encodeURIComponent(id)}/remove`, {})));
+  ipcMain.handle('conversations:adopt', (_e, id: string) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/adopt`, {}));
+  ipcMain.handle('conversations:release', async (_e, id: string, to: 'terminal' | 'external') => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/release`, { to })));
   ipcMain.handle('conversations:page', (_e, id: string, opts: PageOptions) => {
     const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);

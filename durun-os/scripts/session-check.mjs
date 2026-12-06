@@ -1,7 +1,8 @@
 // 本物の claude で、会話の縦の 1 本を項目ごとに確かめる。人間が走らせる（認証は利用者のいつものログインを使う）。
 // サーバーを別のポートとデータで起こし、claude を haiku で何度か起動する（本物のトークンを少し使う）。
 // 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（4 件ほど）残る。要らなければ後で消す。
-// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 3〜6 分（各項目に上限がある）。
+// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 4〜8 分（各項目に上限がある）。
+// 引き取りの項目では OS の端末が開く。案内が出たら、その端末で /exit を打つ（人の操作を 3 分まで待つ）。
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,7 +20,7 @@ const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
 const ACCOUNTS = process.argv.includes('--accounts');
 const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
 
-const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000 };
+const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000, human: 180_000, handover: 600_000 };
 const PROMPTS = {
   plain: '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。',
   // AskUserQuestion は利用者の許可の設定に関わらず、必ず答えを待つ。Bash などは設定で許可済みだと確認が出ない。
@@ -197,6 +198,7 @@ const firstServer = async () => {
     if (ACCOUNTS) await check('別のアカウントで続ける: 既定で始めた会話を、別にサインインしたアカウントで同じ id のまま resume できる', LIMIT.turn + 600_000, () => switchFlow(s, ctx.c));
     await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
     await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
+    await check('引き取り: 端末で続ける → 端末で動いている間の引き取りは断る → /exit の後に引き取ると同じ id で続く', LIMIT.handover, () => handoverFlow(s));
     ctx.items = (await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`)).items;
   } finally {
     s.stop();
@@ -263,6 +265,36 @@ const interruptFlow = async (s) => {
   await s.call('POST', `/api/host/conversations/${c.id}/interrupt`);
   await s.waitFor('idle', () => (s.states.get(c.id) ?? []).slice(m).includes('idle'), 30_000);
   return `止まるまでに書き途中 ${s.drafts.get(c.id)} 回`;
+};
+
+const handoverFlow = async (s) => {
+  const c = await startConversation(s, 'default');
+  const m = mark(s, c.id);
+  await send(s, c.id, PROMPTS.held);
+  await s.waitFor('最初のターンの終わり', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.turn);
+  if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' });
+  await s.waitFor('見るだけになる', () => s.latest.get(c.id)?.ownership === 'observed', 15_000);
+  // 端末の claude がセッション記録を書くと、サーバーの見張りが一覧を読み直して状態が変わる。
+  await s.waitFor('端末の claude が動き出す', () => s.latest.get(c.id)?.state !== 'stopped', LIMIT.human);
+  const refused = await s.call('POST', `/api/host/conversations/${c.id}/adopt`).then(
+    () => undefined,
+    (e) => e.message,
+  );
+  if (!refused) throw new Error('端末で動いている間の引き取りが通りました');
+  console.log('　　開いた端末で /exit を打ってください（3 分待ちます）');
+  await s.waitFor('端末の終了', () => s.latest.get(c.id)?.state === 'stopped', LIMIT.human);
+  const adopted = await s.call('POST', `/api/host/conversations/${c.id}/adopt`);
+  if (adopted.ownership !== 'owned') throw new Error(`引き取った後も ${adopted.ownership}`);
+  if (adopted.claudeSessionId !== c.claudeSessionId) throw new Error(`session id が変わりました（${c.claudeSessionId} → ${adopted.claudeSessionId}）`);
+  const m2 = mark(s, c.id);
+  await send(s, c.id, PROMPTS.held);
+  await s.waitFor('引き取った後のターン', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m2)(), LIMIT.turn);
+  if (failedReason(s, c.id)) throw new Error(`引き取った後に failed（${failedReason(s, c.id)}）`);
+  const items = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).items;
+  const users = items.filter((i) => i.kind === 'user').length;
+  if (users < 2) throw new Error(`履歴の発言が ${users} 件（端末の前と引き取った後の 2 件以上のはず）`);
+  return `断った理由「${refused}」。id ${c.claudeSessionId.slice(0, 8)} のまま、履歴 ${items.length} 件`;
 };
 
 const indexFiles = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);

@@ -9,8 +9,9 @@ import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import { createHooks, type Hooks } from './hooks.ts';
 import { createConversationStore } from './conversationStore.ts';
-import { BadAccount, createConversationsControl, NoPending, NotFound, NotRunning } from './conversationsControl.ts';
-import { createConversationList, createHistory, historyIdOf } from './conversationsRead.ts';
+import { BadAccount, createConversationsControl, type Handover, NoPending, NotFound, NotRunning, Refused } from './conversationsControl.ts';
+import { createObserved, type ObservedSources } from './conversationsObserved.ts';
+import { CONVERSATIONS, createConversationList, createHistory, historyIdOf, isReleased } from './conversationsRead.ts';
 import { deliveriesIdOf } from './deliveryQueue.ts';
 import { ACCOUNT_PATHS, CONVERSATION_PATHS } from './protocol.ts';
 
@@ -75,19 +76,49 @@ const parsePage = (q: URLSearchParams): PageOptions => {
   return { ...(before === undefined ? {} : { before }), ...(limit === undefined ? {} : { limit }) };
 };
 
+type Options = {
+  dataDir: string;
+  bus: Bus;
+  driver: Driver;
+  platform: PlatformEnv;
+  titleOf?: (claudeSessionId: string) => Promise<string | undefined>;
+  holdReason?: (id: string) => string | undefined;
+  hooks?: Hooks;
+  /** 見るだけの一覧の読む元。省くと SDK の一覧とセッション記録を読む。 */
+  observed?: ObservedSources;
+  handover?: Handover;
+  /** セッション記録が変わったら呼ぶ口を登録し、外す関数を返す。省くと、一覧を読むときだけ読み直す。 */
+  watchRecords?: (onChange: () => void) => () => void;
+};
+
 /** dataDir に ':memory:' を渡すと、表をファイルに書かない（テスト用）。 */
-export const createConversations = (opts: { dataDir: string; bus: Bus; driver: Driver; platform: PlatformEnv; titleOf?: (claudeSessionId: string) => Promise<string | undefined>; holdReason?: (id: string) => string | undefined; hooks?: Hooks }) => {
+export const createConversations = (opts: Options) => {
   const hooks = opts.hooks ?? createHooks();
   const memory = opts.dataDir === ':memory:';
   const store = createConversationStore(memory ? ':memory:' : join(opts.dataDir, 'conversations.db'));
   // 足したアカウントの置き場所は、人間が使っている退避先と分けてデータディレクトリの下に置く。
   const accounts = createAccounts({ path: memory ? ':memory:' : join(opts.dataDir, 'accounts.db'), ...(memory ? {} : { root: join(opts.dataDir, 'accounts') }), bus: opts.bus });
-  const history = createHistory({ store, bus: opts.bus, platform: opts.platform });
-  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
-  const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf, accountOf: accounts.accountOf });
+  const observed = createObserved({ store, platform: opts.platform, ...opts.observed });
+  const isObservedId = (id: string): boolean => {
+    const row = store.get(id);
+    return row ? isReleased(store, row) : observed.get(id) !== undefined;
+  };
+  const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
+  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, observed, ...(opts.handover ? { handover: opts.handover } : {}), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
+  const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf, observed, accountOf: accounts.accountOf });
   control.bindList(list);
   // 起動のたびに、途中だった送信を会話ログと突き合わせる。
   const reconciled = control.reconcile().catch(() => undefined);
+
+  /** 見るだけの一覧を読み直して差分を流し、開いている履歴は端末が書いた分を読み足す。 */
+  const refreshObserved = async (): Promise<void> => {
+    const c = await observed.refresh();
+    list.publishObserved(c);
+    const released = store.all().filter((r) => c.liveChanged.includes(r.claudeSessionId)).map((r) => r.id);
+    await Promise.all([...c.changed, ...released].map((id) => history.reload(id)));
+  };
+  const observedReady = refreshObserved().catch(() => undefined);
+  const unwatch = opts.watchRecords?.(() => void refreshObserved().catch(() => undefined));
 
   /** method と path と本文から答えを作る。会話の道でなければ undefined。 */
   const handle = async (method: string, url: URL, body: () => Promise<unknown>): Promise<Reply | undefined> => {
@@ -95,7 +126,10 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
     const acc = await handleAccounts(accounts, method, path, body);
     if (acc) return acc;
     if (path === CONVERSATION_PATHS.root) {
-      if (method === 'GET') return { status: 200, body: list.list() };
+      if (method === 'GET') {
+        await refreshObserved().catch(() => undefined);
+        return { status: 200, body: list.list() };
+      }
       if (method !== 'POST') return undefined;
       const start = parseStart(await body());
       if (!start) return { status: 400, body: { error: 'cwd に、あるディレクトリを渡してください' } };
@@ -128,11 +162,19 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
         await control.interrupt(id);
         return { status: 200 };
       }
+      if (method === 'POST' && op === 'adopt') return { status: 200, body: await control.adopt(id) };
+      if (method === 'POST' && op === 'release') {
+        const to = ((await body()) as { to?: unknown })?.to;
+        if (to !== 'terminal' && to !== 'external') return { status: 400, body: { error: 'to は terminal か external です' } };
+        await control.release(id, to);
+        return { status: 200 };
+      }
       if (method !== 'POST' || op !== 'send') return undefined;
       const msg = parseSend(await body());
       return msg ? { status: 200, body: control.send(id, msg) } : { status: 400, body: { error: 'clientId と text が要ります' } };
     } catch (e) {
       if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
+      if (e instanceof Refused) return { status: 409, body: { error: e.message } };
       if (e instanceof NotRunning) return { status: 409, body: { error: '動いていません' } };
       if (e instanceof NoPending) return { status: 409, body: { error: '答えを待っているものがありません' } };
       if (e instanceof BadAccount) return { status: 400, body: { error: e.message } };
@@ -151,13 +193,17 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
     /** アプリが起きたフックを受ける口（SessionsHost.hooks）。 */
     hooks,
     /** 資源 conversation/<id> を読む前に、その会話を開いて資源に登録する。 */
+    /** 見るだけの一覧を読み直す（テストと、記録の見張りの無いとき）。 */
+    refreshObserved,
     prepareResource: async (resource: string): Promise<void> => {
+      if (resource === CONVERSATIONS) await observedReady;
       const id = historyIdOf(resource);
       if (id) await history.open(id);
       const deliveriesId = deliveriesIdOf(resource);
       if (deliveriesId) control.ensureDeliveries(deliveriesId);
     },
     close: (): void => {
+      unwatch?.();
       control.closeAll();
       store.close();
       accounts.close();
