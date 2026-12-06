@@ -122,3 +122,21 @@ input:focus-visible + .ui-check-box + span, input:focus-visible + .ui-radio-box 
 ::-webkit-scrollbar-button:horizontal:start:decrement { display: block; background-image: var(--sb-left); }
 ::-webkit-scrollbar-button:horizontal:end:increment { display: block; background-image: var(--sb-right); }
 ::-webkit-scrollbar-corner { background: var(--face); }
+
+/* ─── エクスプローラー型（色と縁はスキン） ─── */
+.ui-address { display: flex; align-items: center; gap: 6px; padding: 3px 4px; }
+.ui-address-field { flex: 1; }
+.ui-splitview { display: flex; min-height: 0; }
+.ui-taskpane { flex: 0 0 180px; padding: 10px; overflow: auto; }
+.ui-viewpane { flex: 1; min-width: 0; padding: 12px 18px; overflow: auto; background: var(--window); }
+.ui-taskbox { margin-bottom: 10px; overflow: hidden; }
+.ui-taskbox-head { padding: 4px 8px; font-weight: 700; }
+.ui-taskbox-body { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 4px 8px 8px; }
+.ui-link { padding: 0; border: 0; background: none; text-align: left; cursor: default; }
+.ui-link:hover:not(:disabled) { text-decoration: underline; }
+.ui-heading { margin: 0 0 10px; }
+.ui-heading-icon { font-size: 1.3em; }
+.ui-icons { display: grid; }
+.ui-icon-item { display: flex; align-items: center; border: 1px solid transparent; background: none; text-align: left; cursor: default; }
+.ui-icon-glyph { flex: 0 0 auto; font-size: 32px; line-height: 1; }
+.ui-icon-text { display: flex; flex-direction: column; min-width: 0; }

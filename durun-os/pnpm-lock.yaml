@@ -50,6 +50,9 @@ importers:
       '@durun-os/sdk':
         specifier: workspace:*
         version: link:../../sdk
+      preact:
+        specifier: ^10.29.8
+        version: 10.29.8
 
   apps/ui-gallery:
     dependencies:
