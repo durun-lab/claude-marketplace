@@ -19,7 +19,8 @@ import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
 import { linkServer } from './serverLink.ts';
 import { createSecrets } from './secrets.ts';
-import { createSettings } from './settings.ts';
+import { fetchImage } from './imageFetch.ts';
+import { createSettings, IMAGE_MAX_BYTES } from './settings.ts';
 import { migrateUserData, userDataDir } from './userData.ts';
 
 const PORT = Number(process.env.DURUN_OS_PORT ?? 7340);
@@ -219,6 +220,17 @@ const registerIpc = (): void => {
   ipcMain.on('settings:reset', (_e, key: string) => {
     if (settings.reset(key)) (broadcast('settings', settings.doc()), applyDeviceSettings());
   });
+  ipcMain.handle('settings:image', (_e, key: string, type: string, bytes: ArrayBuffer) => {
+    const ok = settings.setImage(key, type, new Uint8Array(bytes));
+    if (ok) broadcast('settings', settings.doc());
+    return ok;
+  });
+  ipcMain.handle('settings:imageUrl', async (_e, key: string, url: string) => {
+    const got = await fetchImage(String(url), IMAGE_MAX_BYTES);
+    const ok = got !== undefined && settings.setImage(key, got.type, got.bytes);
+    if (ok) broadcast('settings', settings.doc());
+    return ok;
+  });
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
     if (e.sender === win?.webContents) link.setCommands(apps);
@@ -342,6 +354,11 @@ const devLink = createDevLink({ dist: __dirname, enabled: DEV, reloadLimit: Numb
 const serveShell = (): void => {
   const root = __dirname;
   protocol.handle('app', (req) => {
+    const image = /^\/images\/([^/]+)\/([^/]+)$/.exec(new URL(req.url).pathname);
+    if (image) {
+      const file = settings.imagePath(decodeURIComponent(image[1] ?? ''), decodeURIComponent(image[2] ?? ''));
+      return file ? net.fetch(pathToFileURL(file).toString()) : new Response('not found', { status: 404 });
+    }
     const path = normalize(join(root, decodeURIComponent(new URL(req.url).pathname)));
     if (!path.startsWith(root)) return new Response('forbidden', { status: 403 });
     if (DEV && path === join(root, 'index.html')) return new Response(devIndexHtml(readFileSync(path, 'utf8')), { headers: { 'content-type': 'text/html; charset=utf-8' } });

@@ -208,6 +208,10 @@ export type ShellApi = {
     declare: (apps: Pick<AppManifest, 'id' | 'settings'>[]) => void;
     set: (key: string, value: SettingValue) => void;
     reset: (key: string) => void;
+    /** 画像をメインへ渡して保存させ、その項目の値にする。受け付けなければ偽。 */
+    setImage: (key: string, type: string, bytes: ArrayBuffer) => Promise<boolean>;
+    /** URL の画像をメインに取らせて保存させる。取れなければ偽。 */
+    setImageUrl: (key: string, url: string) => Promise<boolean>;
     onChange: (fn: (doc: SettingsDoc) => void) => void;
   };
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */

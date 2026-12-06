@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SettingSchema } from '@durun-os/sdk';
-import { categoriesOf, collectSchemas, emptySettings, migrateSettings, resetSetting, schemaError, SYSTEM_SETTINGS, valueOf, writeSetting } from '../src/settings.ts';
+import { categoriesOf, collectSchemas, emptySettings, fits, imageUrlOf, migrateSettings, resetSetting, schemaError, SYSTEM_SETTINGS, valueOf, writeSetting } from '../src/settings.ts';
 
 const num: SettingSchema = { key: 'windows.gap', type: 'number', title: '間', category: 'windows', default: 4, min: 0, max: 10 };
 
@@ -63,6 +63,15 @@ test('読めない形の保存は空にし、スキーマに無いキーは残�
   assert.deepEqual(migrateSettings({ version: 1, values: { 'gone.app': 1 } }).values, { 'gone.app': 1 });
 });
 
+test('画像の項目は、空か保存した形の名前だけを値に受け、URL にできる', () => {
+  const img: SettingSchema = { key: 'appearance.wallpaper', type: 'image', title: '壁紙', category: 'appearance', default: '' };
+  assert.equal(fits(img, ''), true);
+  assert.equal(fits(img, '1700000000000.png'), true);
+  assert.equal(fits(img, '../a.png'), false);
+  assert.equal(fits(img, 'a.svg'), false);
+  assert.equal(imageUrlOf('appearance.wallpaper', '12.jpg'), 'app://shell/images/appearance.wallpaper/12.jpg');
+  assert.equal(imageUrlOf('appearance.wallpaper', '../x'), undefined);
+});
 test('システムの項目は全部 help を持ち、項目名は文にしない', () => {
   for (const s of SYSTEM_SETTINGS) {
     assert.ok(s.help, `${s.key}: help が無い`);

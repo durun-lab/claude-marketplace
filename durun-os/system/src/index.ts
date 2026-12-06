@@ -9,7 +9,7 @@ export { DEFAULT_BINDINGS, DEFAULT_DEVICE_BINDINGS, nextDesktopName, registerSys
 export { appBusApi, type BusClient, createBusClient } from './bus.ts';
 export * from './settings.ts';
 export * from './mouse.ts';
-export { onSettings, setting, startSettings } from './settingsClient.ts';
+export { imageUrl, onSettings, setting, startSettings } from './settingsClient.ts';
 export { MAX_COLS } from './containers.ts';
 export { type Edge, holeOf, resizeLinked } from './arrange.ts';
 export { createMidi, type MidiAccessLike, type MidiInputEvent, parseMidiMessage } from './midi.ts';

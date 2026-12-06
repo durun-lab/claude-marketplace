@@ -17,6 +17,27 @@ export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
 // 項目名は機能の名前（名詞）にし、時間・回数・割合は値の側に unit で出す（iPhone の「自動ロック 1 分」と同じ）。説明は help に書き、左の欄に出す。
 export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
   {
+    key: 'appearance.wallpaper',
+    type: 'image',
+    title: '壁紙',
+    category: 'appearance',
+    help: 'デスクトップの背景の画像。PC のファイルか、https の画像の URL から取り込む。「なし」で画像を外す。',
+    default: '',
+  },
+  {
+    key: 'appearance.wallpaperMode',
+    type: 'enum',
+    title: '表示',
+    category: 'appearance',
+    help: '壁紙の置き方。「中央」は元の大きさで真ん中に、「並べる」は敷き詰め、「拡大」は画面いっぱいに引き伸ばす。',
+    default: 'center',
+    options: [
+      { value: 'center', label: '中央' },
+      { value: 'tile', label: '並べる' },
+      { value: 'stretch', label: '拡大' },
+    ],
+  },
+  {
     key: 'appearance.skin',
     type: 'enum',
     title: 'スキン',
@@ -117,6 +138,15 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
   },
 ];
 
+/** 壁紙にできる画像の種類と、保存するときの拡張子。SVG は、開かれると中のスクリプトが動くので受けない。 */
+export const IMAGE_TYPES: Readonly<Record<string, string>> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+/** 保存した画像の名前。メインが付ける「時刻.拡張子」だけを受ける。パスの区切りを通さないため。 */
+const IMAGE_NAME = new RegExp(String.raw`^\d+\.(${Object.values(IMAGE_TYPES).join('|')})$`);
+export const isImageName = (v: unknown): v is string => typeof v === 'string' && IMAGE_NAME.test(v);
+
+/** 保存した画像を画面から読む URL。名前を変えるたびに URL が変わるので、読み直しが要らない。 */
+export const imageUrlOf = (key: string, name: string): string | undefined => (isImageName(name) ? `app://shell/images/${key}/${name}` : undefined);
+
 const KEY = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
 
 /** 値がスキーマの型と範囲に合うか。 */
@@ -126,6 +156,8 @@ export const fits = (s: SettingSchema, v: unknown): v is SettingValue => {
       return typeof v === 'boolean';
     case 'string':
       return typeof v === 'string';
+    case 'image':
+      return v === '' || isImageName(v);
     case 'enum':
       return typeof v === 'string' && s.options.some((o) => o.value === v);
     case 'number':
