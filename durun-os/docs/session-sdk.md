@@ -267,6 +267,22 @@ id を後から追わないために、次の 3 つを組み合わせる。
 - 会話ログの場所は `segments` に持ち、会話ログが実際にある場所でだけ書き換える（不変条件 7）。worktree に入って場所が変わったら探し直す。
 - PID は `initializationResult()` の `pid` で受け、開始時刻と組にして覚え、再利用された PID を別のプロセスとして扱う（不変条件 8）。
 
+### 実装で決めたこと（単位 D）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| rewind の `to` | 戻る先の発言。その発言の直前の行までを残し、ファイルはその発言を送った時点に戻す。発言のほかの項目と、最初の発言は断る | Claude Code の `/rewind`、`rewindFiles(userMessageId)` |
+| その場の rewind | プロセスを止め、戻った先の行を表（`rewinds`）に書き、次の起動で `resumeSessionAt` に渡す。続きが書かれる（`result`）までは、その行を葉として履歴を読む | 端末の rewind（戻った先から次の発言で枝が分かれる。「確かめたこと」の `resumeSessionAt`） |
+| ファイルのチェックポイント | 持つセッションでは常に `enableFileCheckpointing` を付ける。後から有効にしても前の変更には戻れないため | |
+| fork より前へのファイルの rewind | 戻る先の発言が fork 先の最後の行（`origins.leaf`）の祖先なら断る。断る理由は「最初の発言」より先に返す | |
+| clear の後の履歴 | id の列の会話ログを古い順につなぎ、間に `clear:<新しい id>` の区切りを挟む。`seq` は列全体の通し番号。fork と rewind は今の id の会話ログの中だけを対象にする | |
+| compact と clear の戻り | 送信の列に `/compact`・`/clear` を載せた時点で返す。終わりは一覧の状態と履歴の区切りで分かる（圧縮は数十秒かかり、HTTP を待たせない） | |
+| fork の題名と情報 | 題名の末尾に「（分岐）」を足し（重ねない）、`forkSession` の `title` にも渡す。`labels` と model・permissionMode を写す | durun-dashboard の「複製へ情報を写す」 |
+| 断る理由 | `can` と同じ文を 409 の `error` で返す。アプリはどちらもそのまま出せる | |
+| ホストの口 | compact・clear・fork・rewind・resume・stop・command・label は 1 つの口（`conversations:op`、`CONVERSATION_OPS`）で中継する。先に入った adopt・release・account は専用の口のまま残す | |
+| 履歴の読み直し | `history.reload` を 1 つにし、手元の 1 ページを会話ログから読み直して remove・append・update で流す。枝の替わり（その場の rewind）と、見るだけの会話の端末の書き足しの両方に使う | |
+| 止めて起こし直すときの書き手 | rewind・resume で止めたプロセス（`stopProcess`）は exit を捨てるので、止めた時点で書き手の表の `sdk` を外す。止まり終えを待つ手続き（端末で続ける・アカウントの切り替え）は `stopOwned` で exit を待つ | |
+
 ## 履歴の速さ
 
 読む元を 2 つに分ける。

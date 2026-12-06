@@ -5,7 +5,7 @@ import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session } from 'electron';
 import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
-import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_PATHS, type HostCall, type HostReply, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
@@ -232,6 +232,11 @@ const registerIpc = (): void => {
   ipcMain.handle('conversations:send', (_e, id: string, msg: SendMessage) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/send`, msg));
   ipcMain.handle('conversations:interrupt', async (_e, id: string) => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/interrupt`, {})));
   ipcMain.handle('conversations:answer', async (_e, id: string, pendingId: string, answer: PendingAnswer) => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/answer`, { pendingId, answer })));
+  ipcMain.handle('conversations:op', (_e, id: string, op: string, body: unknown) => {
+    // 画面から渡る名前なので、決まった操作の道だけに通す。
+    if (!(CONVERSATION_OPS as readonly string[]).includes(op)) throw new Error(`知らない操作です: ${op}`);
+    return link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/${op}`, body ?? {});
+  });
   ipcMain.handle('conversations:account', (_e, id: string, account: string, opts: { confirm?: boolean }) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/account`, { account, confirm: opts.confirm === true }));
   ipcMain.handle('accounts:list', () => link.conversations('GET', ACCOUNT_PATHS.root));
   ipcMain.handle('accounts:add', (_e, opts: AddAccountOptions) => link.conversations('POST', ACCOUNT_PATHS.root, opts));

@@ -37,16 +37,20 @@ export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
     bus.publish(deliveriesResource(row.conversation), patch);
   };
 
-  /** 会話ログにこの uuid の行があるか。読むだけで claude を起動しない。 */
+  /** 会話ログにこの uuid の行があるか。/clear の発言は前後どちらの id の会話ログにも載りうるので、新しい id から順に見る。読むだけで claude を起動しない。 */
   const inTranscript = async (id: string, uuid: string): Promise<boolean> => {
     const row = store.get(id);
-    const path = row && transcriptOf(store, platform, row);
-    if (!path) return false;
-    try {
-      return (await readFile(path, 'utf8')).includes(uuid);
-    } catch {
-      return false;
+    if (!row) return false;
+    for (const seg of store.segments(id).reverse()) {
+      const path = transcriptOf(store, platform, row, seg.claudeSessionId);
+      if (!path) continue;
+      try {
+        if ((await readFile(path, 'utf8')).includes(uuid)) return true;
+      } catch {
+        // 消えた会話ログは、載っていないものとして次を見る。
+      }
     }
+    return false;
   };
 
   /** 流し始めた、または返ってきた送信のうち、会話ログに載ったものを recorded にする。 */
