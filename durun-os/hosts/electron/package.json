@@ -16,6 +16,7 @@
     "@durun-os/app-control-panel": "workspace:*",
     "@durun-os/app-notes": "workspace:*",
     "@durun-os/app-session-chat": "workspace:*",
+    "@durun-os/app-terminal": "workspace:*",
     "@durun-os/app-ui-gallery": "workspace:*"
   },
   "devDependencies": {

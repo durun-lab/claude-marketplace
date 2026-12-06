@@ -79,16 +79,33 @@ export type BusSince = { epoch: string; revs: Record<string, number> };
 /** sessions 資源の差分。 */
 export type SessionsPatch = { upsert: LiveSession[]; remove: string[] };
 
+// ─── durun-os の端末 ─────────────────────────────────────────────
+
+export const PTY_PATHS = {
+  /** GET で一覧、POST で開く（本文は { conversation?, cwd?, cols, rows }）。 */
+  root: '/api/host/ptys',
+  /** <id>/write（{ data }）、<id>/resize（{ cols, rows }）、<id>/kill の頭。どれも POST。 */
+  prefix: '/api/host/ptys/',
+} as const;
+
+/** 資源 pty/<id> の全量。output は覚えている出力の末尾。 */
+export type PtySnapshot = { output: string; alive: boolean; exitCode?: number };
+/** 資源 pty/<id> の差分。出力の続きか、終わり。 */
+export type PtyPatch = { data?: string; exit?: number };
+
 // ─── 会話（持つセッション） ─────────────────────────────────────────────
 // 型は sdk の sessions.ts が持つ。ここは道の名前だけ。
 
 export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
-  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt、<id>/adopt、<id>/release（POST、本文は { to }）の頭。 */
+  /** <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・adopt・release（本文は { to }）・account の頭。 */
   prefix: '/api/host/conversations/',
 } as const;
 
+/** POST <id>/<op> で呼ぶ操作のうち、ホストが 1 つの口（conversations:op）で中継するもの。adopt・release・account は専用の口を通す。 */
+export const CONVERSATION_OPS = ['command', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label'] as const;
+export type ConversationOp = (typeof CONVERSATION_OPS)[number];
 // ─── 認証の仲介 ─────────────────────────────────────────────────────────
 
 /** メインが復号してサーバーへ渡す秘密。サーバーはディスクに書かない。 */

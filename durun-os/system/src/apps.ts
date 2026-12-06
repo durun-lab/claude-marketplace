@@ -4,6 +4,7 @@ import { authHost, authManage } from './authClient.ts';
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
+import { PTY_APP, ptyHost } from './pty.ts';
 import { sessionsControl, sessionsHost } from './sessions.ts';
 import { settingsHost } from './settingsClient.ts';
 import type { SystemCtx } from './systemCommands.ts';
@@ -203,6 +204,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     liveSessions: caps.has('liveSessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
     resources: caps.has('resources') ? bus.resources : undefined,
     settings: caps.has('settings') ? settingsHost(register) : undefined,
+    pty: caps.has('pty') && appId === PTY_APP ? ptyHost(window.shell.pty, bus.resources) : undefined,
     auth: caps.has('auth') ? { ...authHost(window.shell.auth, { id: appId, title: mod.manifest.title }), ...(caps.has('auth.manage') ? authManage(window.shell.auth, register) : {}) } : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {
