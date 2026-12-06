@@ -9,6 +9,8 @@ export type SystemCtx = {
   dispatch: (a: LayoutAction) => void;
   /** デスクトップの切り替えを押した時刻を記録する（切り替えにかかった時間を測るため）。 */
   markSwitch: () => void;
+  /** 手前の葉から並べた葉の id。アプリのコマンドを、手前で選んでいる葉へ届けるのに使う。 */
+  frontLeaves: () => string[];
 };
 
 /** 新しいデスクトップの名前。空いている番号で付ける。 */
