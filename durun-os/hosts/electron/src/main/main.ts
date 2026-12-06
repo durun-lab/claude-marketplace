@@ -116,6 +116,7 @@ const panes = createPanes({
     if (leaf?.kind === 'leaf' && leaf.intent.target !== url) apply({ type: 'intent', leaf: paneId, intent: { ...leaf.intent, target: url } });
   },
   onLeases: (rows) => link.setLeases(rows),
+  onImage: (paneId, url) => broadcast('pane:image', paneId, url),
 });
 
 const outers = createOuters({
