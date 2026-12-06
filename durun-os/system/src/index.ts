@@ -1,6 +1,7 @@
 export * from './types.ts';
 export * from './layout.ts';
 export * from './apps.ts';
+export { type DevDeps, loadDevApps, startDevReload } from './devReload.ts';
 export { DEFAULT_SUSPEND_AFTER_MS } from './lifecycle.ts';
 export * from './commands.ts';
 export { describeWindows, type LeafInfo, type WindowsReport } from './describe.ts';

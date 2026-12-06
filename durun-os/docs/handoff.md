@@ -94,7 +94,7 @@ pnpm sandbox
 2. 人間に決めてもらうこと（下の「まだ決めていないこと」）を、判断材料を添えて聞く。
 3. セッションを durun-os のサーバーにつなぐ方法は、人間が設計する。判断材料は渡し済み（durun-dashboard の netstat 方式、Claude Code の MCP の置き場所の選択肢、Windows の制約）。
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
-5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、認証の仲介（`safeStorage`）、開発中のアプリの差し替え。どれも、アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に、並べて載せられる。
+5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、認証の仲介（`safeStorage`）。開発中のアプリの差し替えは `DURUN_OS_DEV=1` で動く（`hosts/electron/appBuild.ts`、`system/src/devReload.ts`、設計は design.md の「アプリの差し替え」）。どれも、アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に、並べて載せられる。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
 7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、H（環境への足跡）、J（アカウント）、K（durun-os の端末）。どれも `feature/durun-os-session-sdk` を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
 

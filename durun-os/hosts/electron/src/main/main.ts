@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +11,8 @@ import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
+import { createDevLink, DEFAULT_RELOAD_LIMIT } from './devLink.ts';
+import { devIndexHtml } from './devAssets.ts';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
@@ -157,6 +160,8 @@ const link = linkServer({
 const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => broadcast('bus', m) });
 
 const registerIpc = (): void => {
+  ipcMain.handle('dev:info', () => devLink.info());
+  ipcMain.on('dev:recycle', (e) => e.sender.reload());
   ipcMain.on('bus:declare', (_e, apps: BusDecl[]) => busLink.declare(apps));
   ipcMain.on('bus:awake', (e, apps: string[]) => {
     const id = e.sender.id;
@@ -267,11 +272,16 @@ const shot = (file: string): Promise<void> => {
   }));
 };
 
+/** 開発のときだけ、アプリの ESM を見張って全部の画面へ知らせる。DURUN_OS_DEV=1 で有効（scripts/dev.mjs が ESM を作る）。 */
+const DEV = process.env.DURUN_OS_DEV === '1';
+const devLink = createDevLink({ dist: __dirname, enabled: DEV, reloadLimit: Number(process.env.DURUN_OS_DEV_RELOAD_LIMIT) || DEFAULT_RELOAD_LIMIT, built: (a) => broadcast('dev:app-built', a) });
+
 const serveShell = (): void => {
   const root = __dirname;
   protocol.handle('app', (req) => {
     const path = normalize(join(root, decodeURIComponent(new URL(req.url).pathname)));
     if (!path.startsWith(root)) return new Response('forbidden', { status: 403 });
+    if (DEV && path === join(root, 'index.html')) return new Response(devIndexHtml(readFileSync(path, 'utf8')), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     return net.fetch(pathToFileURL(path).toString());
   });
 };

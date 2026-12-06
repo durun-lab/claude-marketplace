@@ -20,11 +20,14 @@ const sandboxEnv = () => {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const env = { ...process.env, ...(process.argv.includes('--sandbox') ? sandboxEnv() : {}) };
+  // DURUN_OS_DEV=1 のときだけ、アプリごとの ESM を作って見張る。ホストは built.json の更新を見て画面へ知らせる。
+  const stopWatch = env.DURUN_OS_DEV === '1' ? await (await import('../hosts/electron/appBuild.ts')).watchApps(join(ROOT, 'hosts/electron/dist')) : undefined;
   const launch = () => {
     const electron = createRequire(join(ROOT, 'hosts/electron/package.json'))('electron');
     const host = spawn(electron, [join(ROOT, 'hosts/electron')], { env, stdio: 'inherit' });
-    host.on('exit', (code) => {
+    host.on('exit', async (code) => {
       server.kill();
+      await stopWatch?.();
       process.exit(code ?? 0);
     });
   };

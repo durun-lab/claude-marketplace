@@ -6,8 +6,17 @@ import { sessionChatApp } from '@durun-os/app-session-chat';
 import { uiGalleryApp } from '@durun-os/app-ui-gallery';
 import type { AppModule } from '@durun-os/sdk';
 import { startShell } from '@durun-os/shell';
+import { loadDevApps, startDevReload } from '@durun-os/system';
 
 const APPS = [sessionChatApp, browserApp, notesApp, controlPanelApp, uiGalleryApp] as unknown as AppModule[];
 
+const main = async (root: HTMLElement): Promise<void> => {
+  // 開発のときは、ビルドした ESM からアプリを読み、以後の差し替えを聞く。普段はここに束ねた版を使う。
+  const dev = await window.shell.dev.info();
+  const apps = dev ? await loadDevApps(dev) : APPS;
+  await startShell(apps, root);
+  if (dev) startDevReload(window.shell.dev, dev);
+};
+
 const root = document.getElementById('root');
-if (root) void startShell(APPS, root);
+if (root) void main(root);

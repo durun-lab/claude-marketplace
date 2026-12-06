@@ -144,6 +144,10 @@ export type ConversationsLink = {
   answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
 };
 
+/** 開発のときだけ、ホストが作った版のアプリ。version が変わるたびに import し直す。 */
+export type DevApp = { id: string; version: string; css: boolean };
+export type DevInfo = { apps: DevApp[]; reloadLimit: number };
+
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
 export type ShellApi = {
   boot: () => Promise<Boot>;
@@ -185,6 +189,13 @@ export type ShellApi = {
     declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
     /** command は「<アプリの id>.<id>」。fn の答えを、ホストがサーバーへ返す。 */
     onCall: (fn: (call: AgentCommandCall) => CommandOutcome) => void;
+  };
+  /** アプリの差し替え。info は開発のときだけ値を返す。 */
+  dev: {
+    info: () => Promise<DevInfo | undefined>;
+    onAppBuilt: (fn: (app: DevApp) => void) => void;
+    /** 画面（レンダラー）を作り直す。古い版のモジュールがメモリに溜まったとき、保存値を書いてから呼ぶ。 */
+    recycle: () => void;
   };
   pane: {
     place: (paneId: string, rect: Rect) => void;
