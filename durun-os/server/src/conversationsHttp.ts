@@ -2,8 +2,8 @@
 import { statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { Driver } from '@durun-os/claude-link/driver';
-import type { PlatformEnv } from '@durun-os/claude-link/platform';
+import type { Driver, TerminalCommand, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
 import type { PageOptions, PendingAnswer, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import { createHooks, type Hooks } from './hooks.ts';
@@ -12,7 +12,9 @@ import { createConversationsControl, type Handover, NoPending, NotFound, NotRunn
 import { createObserved, type ObservedSources } from './conversationsObserved.ts';
 import { CONVERSATIONS, createConversationList, createHistory, historyIdOf, isReleased } from './conversationsRead.ts';
 import { deliveriesIdOf } from './deliveryQueue.ts';
-import { CONVERSATION_PATHS } from './protocol.ts';
+import { CONVERSATION_PATHS, PTY_PATHS } from './protocol.ts';
+import { createPtyRoutes, sizeOf } from './ptyHttp.ts';
+import type { Terminals } from './terminals.ts';
 
 type Reply = { status: number; body?: unknown };
 
@@ -61,6 +63,11 @@ type Options = {
   handover?: Handover;
   /** セッション記録が変わったら呼ぶ口を登録し、外す関数を返す。省くと、一覧を読むときだけ読み直す。 */
   watchRecords?: (onChange: () => void) => () => void;
+  /** durun-os の端末。省くと「durun-os の端末で続ける」と端末の道を断る。 */
+  terminals?: Terminals;
+  terminalCommand?: (opts: TerminalLaunchOptions) => TerminalCommand | undefined;
+  /** 起こし直したとき、表の書き手の PID が生きているか。省くとシグナル 0 で問う。 */
+  writerAlive?: (pid: number) => Promise<boolean>;
 };
 
 /** dataDir に ':memory:' を渡すと、表をファイルに書かない（テスト用）。 */
@@ -73,11 +80,16 @@ export const createConversations = (opts: Options) => {
     return row ? isReleased(store, row) : observed.get(id) !== undefined;
   };
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
-  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, hooks, observed, ...(opts.handover ? { handover: opts.handover } : {}), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
-  const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf, observed });
+  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), ...(opts.handover ? { handover: opts.handover } : {}), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
+  const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf, observed, terminalOf: control.terminalOf });
   control.bindList(list);
-  // 起動のたびに、途中だった送信を会話ログと突き合わせる。
-  const reconciled = control.reconcile().catch(() => undefined);
+  // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
+  const reconciled = control
+    .recoverWriters(opts.writerAlive ?? ((pid) => Promise.resolve(isPidAlive(pid))))
+    .catch(() => undefined)
+    .then(() => control.reconcile())
+    .catch(() => undefined);
+  const ptys = opts.terminals ? createPtyRoutes({ terminals: opts.terminals, platform: opts.platform, release: control.release }) : undefined;
 
   /** 見るだけの一覧を読み直して差分を流し、開いている履歴は端末が書いた分を読み足す。 */
   const refreshObserved = async (): Promise<void> => {
@@ -92,6 +104,15 @@ export const createConversations = (opts: Options) => {
   /** method と path と本文から答えを作る。会話の道でなければ undefined。 */
   const handle = async (method: string, url: URL, body: () => Promise<unknown>): Promise<Reply | undefined> => {
     const path = url.pathname;
+    if (ptys && (path === PTY_PATHS.root || path.startsWith(PTY_PATHS.prefix))) {
+      try {
+        return await ptys.handle(method, path, body);
+      } catch (e) {
+        if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
+        if (e instanceof Refused) return { status: 409, body: { error: e.message } };
+        throw e;
+      }
+    }
     if (path === CONVERSATION_PATHS.root) {
       if (method === 'GET') {
         await refreshObserved().catch(() => undefined);
@@ -120,10 +141,11 @@ export const createConversations = (opts: Options) => {
       }
       if (method === 'POST' && op === 'adopt') return { status: 200, body: await control.adopt(id) };
       if (method === 'POST' && op === 'release') {
-        const to = ((await body()) as { to?: unknown })?.to;
+        const b = (await body()) as { to?: unknown; cols?: unknown; rows?: unknown } | undefined;
+        const to = b?.to;
         if (to !== 'terminal' && to !== 'external') return { status: 400, body: { error: 'to は terminal か external です' } };
-        await control.release(id, to);
-        return { status: 200 };
+        const info = await control.release(id, to, sizeOf(b));
+        return info ? { status: 200, body: info } : { status: 200 };
       }
       if (method !== 'POST' || op !== 'send') return undefined;
       const msg = parseSend(await body());

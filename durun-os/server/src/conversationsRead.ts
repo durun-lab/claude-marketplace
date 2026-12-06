@@ -2,7 +2,7 @@
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
 import { findTranscript, type PlatformEnv, type SessionRecord } from '@durun-os/claude-link/platform';
 import { type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
-import type { Can, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending } from '@durun-os/sdk/sessions';
+import type { Can, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, Writer } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import type { ConversationRow, ConversationStore } from './conversationStore.ts';
 import type { Observed, ObservedChanges } from './conversationsObserved.ts';
@@ -19,7 +19,7 @@ const DRAFT_FLUSH_MS = 50;
 const CACHE_ITEMS = 200;
 
 /** 動いているプロセスから分かる状態。無ければ止まっている。 */
-export type Live = { state: ConversationState; reason?: string; pending?: Pending[]; hooks?: HookHealth };
+export type Live = { state: ConversationState; reason?: string; pending?: Pending[]; hooks?: HookHealth; writer?: Writer };
 
 const notYet = (unit: string) => ({ no: `まだ作っていません（単位 ${unit}）` });
 
@@ -41,11 +41,14 @@ const canOf = (live: Live | undefined): Can => ({
 });
 
 const RUNNING_IN_TERMINAL = '端末で動いています。終了すると引き取れます';
+export const IN_DURUN_TERMINAL = '端末で操作中です。権限の確認にも端末で答えます';
+const BACK_FROM_DURUN_TERMINAL = 'durun-os の端末で操作中です。端末を終えると持つ会話に戻ります';
 
 /** 端末に書き手がいる会話。送ると会話が 2 つの枝に分かれるので、引き取るまでは読むだけにする。 */
-const observedCan = (rec: SessionRecord | undefined): Can => {
-  const no = { no: rec ? RUNNING_IN_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
-  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt: rec ? { no: RUNNING_IN_TERMINAL } : true, release: { no: '持つセッションではありません' } };
+const observedCan = (rec: SessionRecord | undefined, inDurunTerminal: boolean): Can => {
+  const no = { no: inDurunTerminal ? IN_DURUN_TERMINAL : rec ? RUNNING_IN_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
+  const adopt = inDurunTerminal ? { no: BACK_FROM_DURUN_TERMINAL } : rec ? { no: RUNNING_IN_TERMINAL } : true;
+  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' } };
 };
 
 /** セッション記録の status から状態を出す。知らない値は unknown にする。 */
@@ -54,17 +57,20 @@ const stateOfRecord = (rec: SessionRecord | undefined): ConversationState => {
   return rec.status === 'busy' ? 'working' : rec.status === 'idle' ? 'idle' : rec.status === 'waiting' ? 'waiting' : 'unknown';
 };
 
-/** 見るだけの会話。rec はその会話を今動かしている端末のプロセスの記録。 */
-export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined): Conversation => ({
+/** 見るだけの会話。rec はその会話を今動かしている端末のプロセスの記録、terminal は durun-os の端末で続けているときの端末の id。 */
+export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined, terminal?: string): Conversation => ({
   id: row.id,
   ownership: 'observed',
-  state: stateOfRecord(rec),
+  // durun-os の端末は TUI がセッション記録を書くまで記録が無いので、止まったとは出さない。
+  state: terminal && !rec ? 'unknown' : stateOfRecord(rec),
+  writer: terminal ? 'terminal' : 'none',
+  ...(terminal ? { terminal, reason: IN_DURUN_TERMINAL } : {}),
   claudeSessionId: row.claudeSessionId,
   cwd: row.cwd,
   title: row.title,
   labels: row.labels,
   pending: [],
-  can: observedCan(rec),
+  can: observedCan(rec, terminal !== undefined),
   hooks: { state: 'off', byEvent: {} },
   updatedAt: Math.max(row.updatedAt, rec?.updatedAt ?? 0),
 });
@@ -76,6 +82,7 @@ export const toConversation = (row: ConversationRow, live: Live | undefined): Co
   id: row.id,
   ownership: 'owned',
   state: live?.state ?? 'stopped',
+  writer: live?.writer ?? 'none',
   claudeSessionId: row.claudeSessionId,
   cwd: row.cwd,
   title: row.title,
@@ -89,9 +96,9 @@ export const toConversation = (row: ConversationRow, live: Live | undefined): Co
 
 type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined; observed: Observed };
 
-/** 一覧の資源。持つ会話と見るだけの会話を並べ、変わった会話を upsert で流す。 */
-export const createConversationList = ({ store, bus, liveOf, observed }: Omit<Deps, 'platform'>) => {
-  const fromRow = (row: ConversationRow): Conversation => (isReleased(store, row) ? toObserved(row, observed.liveOf(row.claudeSessionId)) : toConversation(row, liveOf(row.id)));
+/** 一覧の資源。持つ会話と見るだけの会話を並べ、変わった会話を upsert で流す。terminalOf は durun-os の端末で続けている会話の端末の id。 */
+export const createConversationList = ({ store, bus, liveOf, observed, terminalOf = () => undefined }: Omit<Deps, 'platform'> & { terminalOf?: (id: string) => string | undefined }) => {
+  const fromRow = (row: ConversationRow): Conversation => (isReleased(store, row) ? toObserved(row, observed.liveOf(row.claudeSessionId), terminalOf(row.id)) : toConversation(row, liveOf(row.id)));
   const conversationOf = (id: string): Conversation | undefined => {
     const row = store.get(id);
     if (row) return fromRow(row);

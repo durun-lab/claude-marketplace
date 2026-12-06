@@ -14,7 +14,9 @@ import { setAppCommands } from './appCommands.ts';
 import { answerCall, streamHost } from './hostLink.ts';
 import { setLeases } from './panes.ts';
 import { BUS_PATHS, PATHS } from './protocol.ts';
+import { spawnPty } from './pty.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
+import { createTerminals } from './terminals.ts';
 import { issueToken } from './token.ts';
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -51,9 +53,10 @@ const watchRecords = (onChange: () => void): (() => void) => {
   }
 };
 
-const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords });
-// 持つセッションの子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
-process.on('exit', () => conversations.close());
+const terminals = createTerminals({ bus, spawn: spawnPty });
+const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals });
+// 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
+process.on('exit', () => (terminals.closeAll(), conversations.close()));
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));
 
 /** 127.0.0.1 でだけ listen するが、DNS リバインディングとほかのサイトからの書き込みを防ぐため、Host と Origin も確かめる。 */

@@ -1,0 +1,10 @@
+.terminal { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--face); color: var(--text); }
+.terminal-main, .terminal-picker { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.terminal-picker { gap: 4px; padding: 4px; }
+.terminal-picker .ui-list { flex: 1; }
+.terminal-bar { display: flex; flex: none; align-items: center; gap: 4px; padding: 3px 4px; border-bottom: 1px solid var(--sep-dark); }
+.terminal-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-note { color: var(--text-disabled); padding: 2px 4px; }
+.terminal-error { padding: 2px 6px; color: #b00020; }
+/* 端末は描画の都合で暗い地に固定する。スキンの色は枠と見出しだけに使う。 */
+.terminal-screen { flex: 1; min-height: 0; padding: 2px 0 0 4px; background: #000; overflow: hidden; }

@@ -1,11 +1,14 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import type { Driver, DriverEvent, LaunchOptions, OwnedProcess } from '@durun-os/claude-link/driver';
+import { type Driver, type DriverEvent, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { openOsTerminal, type PlatformEnv, readSessionRecords, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Conversation, Delivery, PendingAnswer, Sender, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
+import type { Terminals } from './terminals.ts';
+import { markOf, type TurnMark, turnsAfter } from './turns.ts';
+import { createWriters, WriterBusy } from './writers.ts';
 import type { Hooks } from './hooks.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
@@ -48,7 +51,14 @@ type Deps = {
   /** 見るだけの会話の一覧。引き取る相手を探す。 */
   observed?: Observed;
   handover?: Handover;
+  /** durun-os の端末。無ければ「durun-os の端末で続ける」を断る。 */
+  terminals?: Terminals;
+  /** 端末で claude を起動するコマンド。テストは差し替える。 */
+  terminalCommand?: (opts: TerminalLaunchOptions) => TerminalCommand | undefined;
 };
+
+/** 端末の大きさ。開く側が知らなければ、この大きさで開いて葉がつないだときに直す。 */
+const DEFAULT_SIZE = { cols: 120, rows: 30 };
 
 const defaultTitle = async (claudeSessionId: string): Promise<string | undefined> => {
   const info = await sessionInfo(claudeSessionId).catch(() => undefined);
@@ -69,6 +79,9 @@ export const createConversationsControl = (deps: Deps) => {
   const titleOf = deps.titleOf ?? defaultTitle;
   const running = new Map<string, Running>();
   const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now });
+  const writers = createWriters(deps.store);
+  /** durun-os の端末へ移す直前の会話ログの項目。端末を終えたとき、その後のターンだけを数える。 */
+  const turnMarks = new Map<string, TurnMark>();
   let closing = false;
   /** 止まった会話の理由。プロセスが無いので running には残らない。 */
   /** 起動の口で渡された model と permissionMode。再起動（resume）でも同じ値で起こす。 */
@@ -125,6 +138,8 @@ export const createConversationsControl = (deps: Deps) => {
       return void refreshTitle(id);
     }
     running.delete(id);
+    // exit はプロセスが止まり終えた知らせなので、ここで書き手を none に戻す。
+    writers.release(id, 'sdk');
     lastExit.set(id, e.error);
     changed(id);
     exited(id);
@@ -158,7 +173,18 @@ export const createConversationsControl = (deps: Deps) => {
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
     const resume = transcriptOf(deps.store, deps.platform, row) !== undefined;
-    const proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, ...launchExtrasOf(id) }, (e) => onEvent(id, e));
+    try {
+      writers.claim(id, { kind: 'sdk', startedAt: now() });
+    } catch (e) {
+      throw e instanceof WriterBusy ? new Refused(e.message) : e;
+    }
+    let proc: OwnedProcess;
+    try {
+      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, ...launchExtrasOf(id) }, (e) => onEvent(id, e));
+    } catch (e) {
+      writers.release(id, 'sdk');
+      throw e;
+    }
     deps.hooks?.begin(id);
     running.set(id, { state: 'starting', proc });
     lastExit.delete(id);
@@ -223,7 +249,7 @@ export const createConversationsControl = (deps: Deps) => {
 
   const stateOf = (id: string): Live | undefined => {
     const r = running.get(id);
-    if (r) return { state: r.state, ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
+    if (r) return { state: r.state, writer: 'sdk', ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
     const error = lastExit.get(id);
     return error ? { state: 'failed', reason: error } : undefined;
   };
@@ -285,6 +311,7 @@ export const createConversationsControl = (deps: Deps) => {
       const row = table ?? deps.observed?.get(id);
       if (!row) throw new NotFound(id);
       if (!transcriptOf(deps.store, deps.platform, row)) throw new Refused('会話ログが見つかりません');
+      if (!(await durunTerminalGone(id))) throw new Refused(new WriterBusy('terminal').message);
       if (!(await terminalGone(row.claudeSessionId))) throw new Refused('端末で動いています。終了すると引き取れます');
       if (table) deps.store.endSegment(id, row.claudeSessionId);
       else {
@@ -298,10 +325,63 @@ export const createConversationsControl = (deps: Deps) => {
       return toConversation(deps.store.get(id) ?? row, liveOf(id));
     });
 
-  /** OS の端末で続ける。持つセッションを止め、止まり終えてから端末で claude --resume を開く。 */
-  const release = (id: string, to: 'terminal' | 'external'): Promise<void> =>
+  /**
+   * 書き手が durun-os の端末なら、その端末が止まり終えたかを確かめて none に戻す。
+   * サーバーを起こし直して端末を失ったときは、表の PID の終わりを OS に待たせる。
+   */
+  const durunTerminalGone = async (id: string): Promise<boolean> => {
+    const w = writers.row(id);
+    if (w?.kind !== 'terminal') return true;
+    if (w.terminal && deps.terminals?.get(w.terminal)?.alive) return false;
+    if (w.pid !== undefined && !(await handover.waitForExit({ pid: w.pid, sessionId: '', cwd: '', updatedAt: 0 }, EXIT_WAIT_MS))) return false;
+    writers.release(id, 'terminal');
+    return true;
+  };
+
+  const runTerminalCommand = deps.terminalCommand ?? ((o: TerminalLaunchOptions) => terminalCommand(o, { platform: deps.platform }));
+
+  /** 書き手が none の会話を、durun-os の端末の claude --resume で続ける。確かめから書き手を置くまで await を挟まない。 */
+  const openInTerminal = (id: string, size: { cols: number; rows: number }, mark: TurnMark): PtyInfo => {
+    const terminals = deps.terminals;
+    const row = deps.store.get(id);
+    if (!terminals || !row) throw new Refused('durun-os の端末がありません');
+    const holder = writers.of(id);
+    if (holder !== 'none') throw new Refused(new WriterBusy(holder).message);
+    const cmd = runTerminalCommand({ conversation: id, claudeSessionId: row.claudeSessionId, cwd: row.cwd });
+    if (!cmd) throw new Refused('PATH に claude が見つかりません');
+    const info = terminals.open({ ...cmd, ...size, title: row.title, conversation: id });
+    writers.claim(id, { kind: 'terminal', startedAt: now(), terminal: info.id, ...(terminals.pidOf(info.id) === undefined ? {} : { pid: terminals.pidOf(info.id) }) });
+    turnMarks.set(id, mark);
+    return info;
+  };
+
+  /** durun-os の端末の TUI が終わった。書き手を none に戻し、持つ会話へ戻す。その時点では SDK を起動しない。 */
+  const terminalExited = async (info: PtyInfo): Promise<void> => {
+    const id = info.conversation;
+    const w = id === undefined ? undefined : writers.row(id);
+    const row = id === undefined ? undefined : deps.store.get(id);
+    if (!id || !row || w?.kind !== 'terminal' || w.terminal !== info.id) return;
+    // まだ見るだけとして読む間に、会話ログを読み直してターンを数える。
+    const mark = turnMarks.get(id);
+    turnMarks.delete(id);
+    const after = mark ? await deps.history.page(id).catch(() => undefined) : undefined;
+    writers.release(id, 'terminal');
+    deps.store.endSegment(id, row.claudeSessionId);
+    const turns = after && mark ? turnsAfter(after.items, mark) : 0;
+    // 開いて閉じただけなら一覧の並びを動かさない。
+    if (turns > 0) {
+      deps.store.touch(id, { updatedAt: now() });
+      void refreshTitle(id);
+    }
+    await deps.history.reload(id).catch(() => undefined);
+    list?.publish(id);
+  };
+  deps.terminals?.onExit((info) => void terminalExited(info).catch(() => undefined));
+
+  /** 端末で続ける。持つセッションを止め、止まり終えてから durun-os の端末か OS の端末で claude --resume を開く。 */
+  const release = (id: string, to: 'terminal' | 'external', size: { cols: number; rows: number } = DEFAULT_SIZE): Promise<PtyInfo | undefined> =>
     once(id, async () => {
-      if (to === 'terminal') throw new Refused('durun-os の端末はまだありません（単位 K）。OS の端末で続けてください');
+      if (to === 'terminal' && !deps.terminals) throw new Refused('durun-os の端末がありません。OS の端末で続けてください');
       const row = deps.store.get(id);
       if (!row && deps.observed?.get(id)) throw new Refused('持つセッションではありません');
       if (!row) throw new NotFound(id);
@@ -309,6 +389,13 @@ export const createConversationsControl = (deps: Deps) => {
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
       if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
       if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId))) throw new Refused('プロセスが止まり終えませんでした');
+      if (to === 'terminal') {
+        const mark = markOf((await deps.history.page(id).catch(() => undefined))?.items ?? []);
+        const info = openInTerminal(id, size, mark);
+        deps.store.endSegment(id, row.claudeSessionId, 'release');
+        changed(id);
+        return info;
+      }
       deps.store.endSegment(id, row.claudeSessionId, 'release');
       try {
         await handover.openTerminal({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
@@ -318,9 +405,27 @@ export const createConversationsControl = (deps: Deps) => {
       } finally {
         changed(id);
       }
+      return undefined;
     });
 
   return {
+    /** durun-os の端末で続けている会話の端末の id。サーバーを起こし直して端末を失っていても、書き手が残る間は返す。 */
+    terminalOf: (id: string): string | undefined => {
+      const w = writers.row(id);
+      return w?.kind === 'terminal' ? (w.terminal ?? '') : undefined;
+    },
+    /** 起こし直したとき、表の書き手のプロセスの生死を確かめ、いなければ none に戻す。 */
+    recoverWriters: async (alive: (pid: number) => Promise<boolean>): Promise<string[]> => {
+      const inTerminal = new Set(deps.store.writers().filter((w) => w.kind === 'terminal').map((w) => w.conversation));
+      const freed = await writers.recover((w) => (w.pid === undefined ? Promise.resolve(false) : alive(w.pid)));
+      // durun-os の端末で続けていた会話は、端末が止まり終えていれば持つ会話へ戻す。
+      for (const id of freed.filter((x) => inTerminal.has(x))) {
+        const row = deps.store.get(id);
+        if (row) deps.store.endSegment(id, row.claudeSessionId);
+        list?.publish(id);
+      }
+      return freed;
+    },
     start,
     send,
     answer,

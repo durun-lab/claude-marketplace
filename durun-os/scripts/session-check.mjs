@@ -3,6 +3,7 @@
 // 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（4 件ほど）残る。要らなければ後で消す。
 // 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 4〜8 分（各項目に上限がある）。
 // 引き取りの項目では OS の端末が開く。案内が出たら、その端末で /exit を打つ（人の操作を 3 分まで待つ）。
+// durun-os の端末の項目は、サーバーが持つ端末で claude --resume を起こし、/exit もスクリプトが打つ（人の操作は要らない）。
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -67,6 +68,7 @@ const connect = async () => {
   const latest = new Map(); // 会話 id -> 最新の Conversation
   const deliveries = new Map(); // 会話 id -> clientId ごとの状態の遷移
   const drafts = new Map(); // 会話 id -> 書き途中の数
+  const ptys = new Map(); // 端末の id -> { output, exit }
   const waiters = new Set();
   const abort = new AbortController();
   const wake = () => waiters.forEach((w) => w());
@@ -84,6 +86,13 @@ const connect = async () => {
       const byClient = deliveries.get(id) ?? new Map();
       for (const d of m.patch.upsert) byClient.set(d.clientId, [...(byClient.get(d.clientId) ?? []), d.state]);
       deliveries.set(id, byClient);
+    }
+    if (m.resource.startsWith('pty/')) {
+      const id = m.resource.slice('pty/'.length);
+      const t = ptys.get(id) ?? { output: '' };
+      if (m.patch.data) t.output += m.patch.data;
+      if (m.patch.exit !== undefined) t.exit = m.patch.exit;
+      ptys.set(id, t);
     }
     if (m.resource.startsWith('conversation/')) {
       const id = m.resource.slice('conversation/'.length);
@@ -105,7 +114,7 @@ const connect = async () => {
       waiters.add(check);
       check();
     });
-  return { server, call, states, latest, deliveries, drafts, waitFor, stop: () => (abort.abort(), server.kill()) };
+  return { server, call, states, latest, deliveries, drafts, ptys, waitFor, stop: () => (abort.abort(), server.kill()) };
 };
 
 /** 会話を始め、履歴と送信の資源を開いておく（開いていない会話の差分は流れない）。 */
@@ -190,6 +199,7 @@ const firstServer = async () => {
     await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
     await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
     await check('引き取り: 端末で続ける → 端末で動いている間の引き取りは断る → /exit の後に引き取ると同じ id で続く', LIMIT.handover, () => handoverFlow(s));
+    await check('durun-os の端末: 端末で続ける → TUI が描かれ、送信と引き取りは断る → /exit で持つ会話に戻り、同じ id で続く', LIMIT.handover, () => durunTerminalFlow(s));
     ctx.items = (await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`)).items;
   } finally {
     s.stop();
@@ -262,6 +272,39 @@ const handoverFlow = async (s) => {
   const users = items.filter((i) => i.kind === 'user').length;
   if (users < 2) throw new Error(`履歴の発言が ${users} 件（端末の前と引き取った後の 2 件以上のはず）`);
   return `断った理由「${refused}」。id ${c.claudeSessionId.slice(0, 8)} のまま、履歴 ${items.length} 件`;
+};
+
+/** 端末の出力から色や位置の指示を外す。TUI の画面の文字を探すため。 */
+const plainText = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)/g, '');
+
+const durunTerminalFlow = async (s) => {
+  const c = await startConversation(s, 'default');
+  const m = mark(s, c.id);
+  await send(s, c.id, PROMPTS.held);
+  await s.waitFor('最初のターンの終わり', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.turn);
+  if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  const pty = await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'terminal', cols: 120, rows: 40 });
+  if (!pty?.id) throw new Error('端末の id が返りませんでした');
+  await s.waitFor('書き手が terminal になる', () => s.latest.get(c.id)?.writer === 'terminal', 15_000);
+  // TUI が最初の画面を描くまで待つ。初めてのディレクトリの信頼の確認が出たら、出力に残るので下の失敗の理由で分かる。
+  await s.waitFor('TUI の描画', () => plainText(s.ptys.get(pty.id)?.output ?? '').trim().length > 0, 60_000);
+  await sleep(5_000);
+  const refusedSend = await send(s, c.id, PROMPTS.held).then(() => undefined, (e) => e.message);
+  if (!refusedSend) throw new Error('端末の間の送信が通りました');
+  const refusedAdopt = await s.call('POST', `/api/host/conversations/${c.id}/adopt`).then(() => undefined, (e) => e.message);
+  if (!refusedAdopt) throw new Error('端末の間の引き取りが通りました');
+  await s.call('POST', `/api/host/ptys/${pty.id}/write`, { data: '/exit\r' });
+  await s.waitFor('TUI の終了', () => s.ptys.get(pty.id)?.exit !== undefined, 60_000).catch((e) => {
+    throw new Error(`${e.message}。端末の末尾: ${plainText(s.ptys.get(pty.id)?.output ?? '').slice(-400)}`);
+  });
+  await s.waitFor('持つ会話に戻る', () => s.latest.get(c.id)?.ownership === 'owned' && s.latest.get(c.id)?.writer === 'none', 15_000);
+  const m2 = mark(s, c.id);
+  await send(s, c.id, PROMPTS.held);
+  await s.waitFor('戻った後のターン', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m2)(), LIMIT.turn);
+  if (failedReason(s, c.id)) throw new Error(`戻った後に failed（${failedReason(s, c.id)}）`);
+  const latest = s.latest.get(c.id);
+  if (latest.claudeSessionId !== c.claudeSessionId) throw new Error(`session id が変わりました（${c.claudeSessionId} → ${latest.claudeSessionId}）`);
+  return `終了コード ${s.ptys.get(pty.id).exit}。断った理由「${refusedSend}」「${refusedAdopt}」`;
 };
 
 const indexFiles = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);

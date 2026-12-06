@@ -81,6 +81,32 @@ export const launchOptions = (opts: LaunchOptions, executable: string, env: Reco
   ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
 });
 
+/** 持つセッションと端末の TUI に共通の環境。同じ関数で作り、端末へ移ってもアカウントと会話の id を変えない。 */
+export const claudeEnv = (platform: PlatformEnv, conversation: ConversationId): Record<string, string | undefined> => ({
+  ...withAccountEnv(stripParentSessionEnv(platform.env)),
+  DURUN_OS_CONVERSATION: conversation,
+});
+
+export type TerminalLaunchOptions = {
+  conversation: ConversationId;
+  claudeSessionId: string;
+  cwd: string;
+  /** --settings と --mcp-config に JSON の文字列で渡す値。ファイルを作らないので環境に残らない。 */
+  settings?: unknown;
+  mcpConfig?: unknown;
+};
+
+export type TerminalCommand = { file: string; args: string[]; cwd: string; env: Record<string, string | undefined> };
+
+/** durun-os の端末で `claude --resume <id>` を起動するコマンド。起動そのものは端末のプロセスの持ち主（サーバー）がする。 */
+export const terminalCommand = (opts: TerminalLaunchOptions, deps: { platform?: PlatformEnv; exists?: (path: string) => boolean } = {}): TerminalCommand | undefined => {
+  const platform = deps.platform ?? currentPlatform();
+  const file = resolveClaudeExecutable(platform, deps.exists);
+  if (!file) return undefined;
+  const args = ['--resume', opts.claudeSessionId, ...(opts.settings === undefined ? [] : ['--settings', JSON.stringify(opts.settings)]), ...(opts.mcpConfig === undefined ? [] : ['--mcp-config', JSON.stringify(opts.mcpConfig)])];
+  return { file, args, cwd: opts.cwd, env: claudeEnv(platform, opts.conversation) };
+};
+
 const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: m.text }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
 
 /** AskUserQuestion の入力から質問を取る。形が違えば空にする。 */
@@ -147,7 +173,7 @@ export const createDriver = (deps: { query?: QueryFn; platform?: PlatformEnv; ex
     }
     const input = createInput();
     const asks = createAsks(on);
-    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, withAccountEnv(stripParentSessionEnv(platform.env)), asks.canUseTool, callbackHooks(on)) });
+    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, claudeEnv(platform, opts.conversation), asks.canUseTool, callbackHooks(on)) });
     void pump(q, (e) => {
       // 待ちを先に片付けてから exit を流す。受け手が exit の後に askEnd を見ないため。
       if (e.kind === 'exit') asks.abortAll(e.error ?? 'プロセスが止まりました');

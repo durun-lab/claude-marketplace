@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { AppManifest, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SendMessage, SessionLite, SettingValue, StartOptions } from '@durun-os/sdk';
+import type { AppManifest, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SendMessage, SessionLite, SettingValue, StartOptions } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -146,6 +146,15 @@ export type ConversationsLink = {
   release: (id: string, to: 'terminal' | 'external') => Promise<void>;
 };
 
+/** durun-os の端末の HTTP の口。出力は bus の資源 pty/<id> で届く。 */
+export type PtyLink = {
+  list: () => Promise<PtyInfo[]>;
+  open: (opts: { conversation?: string; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
+  write: (id: string, data: string) => Promise<void>;
+  resize: (id: string, cols: number, rows: number) => Promise<void>;
+  kill: (id: string) => Promise<void>;
+};
+
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
 export type ShellApi = {
   boot: () => Promise<Boot>;
@@ -155,6 +164,7 @@ export type ShellApi = {
   sessions: () => Promise<SessionLite[]>;
   /** 会話（持つセッション）。HTTP はホストが話し、一覧と履歴の差分は bus の資源で届く。 */
   conversations: ConversationsLink;
+  pty: PtyLink;
   bus: BusLink;
   ready: () => void;
   reportSwitch: (ms: number) => void;

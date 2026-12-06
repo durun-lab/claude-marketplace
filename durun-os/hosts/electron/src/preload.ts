@@ -21,6 +21,13 @@ const api: ShellApi = {
     adopt: (id) => ipcRenderer.invoke('conversations:adopt', id),
     release: (id, to) => ipcRenderer.invoke('conversations:release', id, to),
   },
+  pty: {
+    list: () => ipcRenderer.invoke('pty:list'),
+    open: (opts) => ipcRenderer.invoke('pty:open', opts),
+    write: (id, data) => ipcRenderer.invoke('pty:write', id, data),
+    resize: (id, cols, rows) => ipcRenderer.invoke('pty:resize', id, cols, rows),
+    kill: (id) => ipcRenderer.invoke('pty:kill', id),
+  },
   bus: {
     declare: (apps) => ipcRenderer.send('bus:declare', apps),
     awake: (apps) => ipcRenderer.send('bus:awake', apps),
