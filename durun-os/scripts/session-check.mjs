@@ -20,7 +20,8 @@ const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
 const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000 };
 const PROMPTS = {
   plain: '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。',
-  bash: 'Bash で `echo durun-os-check` を実行してください。',
+  // AskUserQuestion は利用者の許可の設定に関わらず、必ず答えを待つ。Bash などは設定で許可済みだと確認が出ない。
+  ask: 'AskUserQuestion ツールで「好きな色はどれですか」と、赤・青の 2 択で 1 回だけ質問してください。答えを受け取ったら、その色の名前だけを答えてください。',
   held: '「了解」とだけ答えてください。ツールは使わないでください。',
   long: '1 から 300 までの数を、1 行に 1 つずつ省略せずに書いてください。ツールは使わないでください。',
 };
@@ -185,7 +186,7 @@ const firstServer = async () => {
         await sleep(1_000);
       }
     });
-    await check('確認待ちと答え: waiting → 許可 → ツールが動く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
+    await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
     await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
     ctx.items = (await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`)).items;
   } finally {
@@ -197,23 +198,26 @@ const firstServer = async () => {
 const permissionFlow = async (s) => {
   const c = await startConversation(s, 'default');
   const m = mark(s, c.id);
-  await send(s, c.id, PROMPTS.bash);
-  await s
-    .waitFor('確認待ち', () => (s.latest.get(c.id)?.pending?.length ?? 0) > 0 || failedReason(s, c.id) !== undefined, LIMIT.permission)
-    .catch((e) => {
-      throw new Error(`${e.message}（設定が許可済みで確認が出ない可能性）`);
-    });
+  await send(s, c.id, PROMPTS.ask);
+  const asked = () => (s.latest.get(c.id)?.pending?.length ?? 0) > 0;
+  // 確認が出ないままターンが終わったら、上限まで待たずに理由を返す。
+  await s.waitFor('確認待ち', () => asked() || failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.permission);
   if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  if (!asked()) throw new Error('確認が出ないままターンが終わりました');
   const pending = s.latest.get(c.id).pending[0];
+  if (pending.kind !== 'question') throw new Error(`確認の種類が question ではなく ${pending.kind}`);
+  const q = pending.questions[0];
+  const answers = q ? { [q.question]: q.options?.[0]?.label ?? '赤' } : {};
   if (s.latest.get(c.id).state !== 'waiting') throw new Error(`状態が waiting ではなく ${s.latest.get(c.id).state}`);
   const held = await send(s, c.id, PROMPTS.held);
   await s.waitFor('held', () => (s.deliveries.get(c.id)?.get(held.clientId) ?? []).includes('held'), 15_000);
-  await s.call('POST', `/api/host/conversations/${c.id}/answer`, { pendingId: pending.id, answer: { kind: 'permission', allow: true } });
+  const after = mark(s, c.id);
+  await s.call('POST', `/api/host/conversations/${c.id}/answer`, { pendingId: pending.id, answer: { kind: 'question', answers } });
   await s.waitFor('held の送信が流れる', () => ['writing', 'accepted', 'recorded'].some((x) => (s.deliveries.get(c.id)?.get(held.clientId) ?? []).includes(x)), 30_000);
-  await s.waitFor('ターンの終わり', turnDone(s, c.id, m), LIMIT.permission);
+  await s.waitFor('ターンの終わり', turnDone(s, c.id, after), LIMIT.permission);
   const items = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).items;
   if (!items.some((i) => i.kind === 'tool')) throw new Error('履歴にツールの項目がありません');
-  return `pending ${pending.kind}、held の送信は ${(s.deliveries.get(c.id).get(held.clientId)).join(' → ')}`;
+  return `質問「${q?.question ?? '?'}」に「${Object.values(answers)[0] ?? '?'}」と答えた。held の送信は ${(s.deliveries.get(c.id).get(held.clientId)).join(' → ')}`;
 };
 
 const interruptFlow = async (s) => {
@@ -228,9 +232,9 @@ const interruptFlow = async (s) => {
   return `止まるまでに書き途中 ${s.drafts.get(c.id)} 回`;
 };
 
+const indexFiles = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);
+
 const secondServer = async (ctx) => {
-  const files = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);
-  const before = files();
   const s = await connect();
   try {
     await check('履歴: サーバーを起こし直しても履歴が出る', LIMIT.restart, async () => {
@@ -239,11 +243,23 @@ const secondServer = async (ctx) => {
       if (!kinds.includes('user') || !kinds.includes('assistant')) throw new Error(`履歴 ${kinds.join(', ') || '空'}`);
       return `${kinds.length} 件`;
     });
-    await check('索引: 索引のファイルがあり、2 回目の起動でも使われる', LIMIT.restart, async () => {
-      const after = files();
-      if (before.length === 0) throw new Error(`1 回目の後に ${INDEX_DIR} が空でした`);
-      if (!before.every((f) => after.includes(f))) throw new Error('2 回目の起動で索引のファイルが作り直されました');
-      return `${before.length} ファイル`;
+    // 索引は会話ログを初めて読んだときに作る。起こし直して履歴を読んだので、ここでできているはず。
+    ctx.index = indexFiles();
+  } finally {
+    s.stop();
+  }
+};
+
+const thirdServer = async (ctx) => {
+  const s = await connect();
+  try {
+    await check('索引: 起こし直して履歴を読むと索引ができ、次の起動でも同じ索引を使う', LIMIT.restart, async () => {
+      if (!ctx.index?.length) throw new Error(`起こし直して履歴を読んだ後も ${INDEX_DIR} が空でした`);
+      const page = await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`);
+      if (!page.items.length) throw new Error('3 回目の起動で履歴が空でした');
+      const now = indexFiles();
+      if (!ctx.index.every((f) => now.includes(f))) throw new Error('3 回目の起動で索引のファイルが作り直されました');
+      return `${ctx.index.length} ファイル、履歴 ${page.items.length} 件`;
     });
   } finally {
     s.stop();
@@ -254,6 +270,7 @@ console.log(`作業場 ${WORK}（モデル ${MODEL}、ポート ${PORT}）`);
 try {
   const ctx = await firstServer();
   await secondServer(ctx);
+  await thirdServer(ctx);
 } catch (e) {
   results.push({ name: '準備', ok: false, detail: e.message });
   console.log(`通らなかった 準備: ${e.message}`);
