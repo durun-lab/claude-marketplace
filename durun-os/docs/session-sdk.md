@@ -516,6 +516,14 @@ export type PtyHost = {
 足さないもの: `~/.claude/settings.json` の書き換え、既定の資格情報の項目への読み書き、statusLine、全セッションに載る MCP の登録、`crossSessionInbound` の設定、`--settings` のファイル、`--bg` のジョブ。durun-os の MCP ツールとフックは、持つセッションの起動のたびに `query()` のオプションで渡す。
 
 - 足したものは足したときに `footprint.json`（データディレクトリの中）へ書く。アンインストールはこの記録を逆順にたどる。記録に無いものには触らない。今の足跡は `durun-os os footprint` で一覧する。
+実装で決めたこと（`server/src/footprint.ts`、`footprintCommands.ts`）:
+
+- 記録の種類は 4 つ。`file`、`dir`（再帰で消す）、`json-key`（JSON の項目。記録した値と同じときだけ消し、利用者が書き換えていれば `changed` として残す）、`command`（`claude plugin uninstall` のような外すコマンド。シェルを経ない）。
+- 外す結果は `removed`・`missing`・`changed`・`failed`。失敗したものだけ記録に残し、もう一度走らせられる。同じものを足し直したら記録は 1 つにする。
+- 命令は `durun-os os footprint`（一覧）と `os footprint-remove`。後者は `apply: true` のときだけ外し、省略すると予定を見せるだけ。
+- 各所が足すときは `footprint.record(target, note)` を足した直後に呼ぶ。今は足すものが無いので、記録の呼び出しは未配線。
+- 連携のプラグイン（任意）は後で作る。雛形の置き場所は `durun-os/plugins/session-link/`（`.claude-plugin/plugin.json` と `hooks/hooks.json` に http 型のフックを置く）。入れるときは `claude plugin install` を走らせ、`{ kind: 'command', command: 'claude', args: ['plugin', 'uninstall', 'session-link'] }` を記録する。作るのは F（見るだけ）のときで、今は実装しない。
+
 - SDK の `renameSession` と `tagSession` は会話ログに書き込むので使わない。利用者の付けた情報は durun-os の側に持つ。
 
 先行事例は Homebrew の receipt と Windows のインストーラーの記録（足したものを記録し、記録をたどって外す）。避ける例は durun-dashboard（`settings.json` を直接書き、控えのファイルとセッションごとの設定ファイルが残った）。新しく設計するものは次の 1 つ。
