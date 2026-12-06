@@ -3,7 +3,9 @@ import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
 import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { ConfirmLayer } from './Confirm.tsx';
 import { handleKey, startAgentCommands } from './commands.ts';
+import { startDevices } from './devices.ts';
 import { leafFailureView } from './LeafFailure.tsx';
 import { keptRoots, onPreview, outerWin, rootOf, shellState, switchClock } from './ctx.ts';
 
@@ -80,6 +82,7 @@ const Shell = () => {
       </main>
       <Taskbar doc={doc} history={history} metrics={metrics} server={server} />
       <MenuLayer />
+      <ConfirmLayer />
     </div>
   );
 };
@@ -108,5 +111,6 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   startLeafWatch();
   startBus();
   startAgentCommands();
+  startDevices();
   render(<Shell />, root);
 };

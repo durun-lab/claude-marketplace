@@ -2,9 +2,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { appCommands, OS_COMMANDS } from './appCommands.ts';
 import { createRegistry, DURUN_OS_TOOL, text } from './commands.ts';
-import { DATA_DIR } from './config.ts';
-import { createFootprint } from './footprint.ts';
-import { createFootprintCommands } from './footprintCommands.ts';
 import { BROWSER_COMMANDS } from './panes.ts';
 
 const FALLBACK_PROTOCOL = '2025-06-18';
@@ -12,8 +9,7 @@ const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INSTRUCTIONS = 'durun-os は、人間とエージェントが使うデスクトップ環境です。durun-os ツールの command に「<範囲> <操作>」を書いて呼びます。何ができるかは command: "help" で読んでください。durun-os browser の命令は、人間がブラウザペインをこのセッションに貸している間だけ使えます。アプリの命令は、そのアプリの窓が開いていて起きている間だけ効きます。';
 
-const FOOTPRINT_COMMANDS = createFootprintCommands(createFootprint({ dataDir: DATA_DIR }));
-const registry = createRegistry(() => [...OS_COMMANDS, ...FOOTPRINT_COMMANDS,...BROWSER_COMMANDS, ...appCommands()]);
+const registry = createRegistry(() => [...OS_COMMANDS, ...BROWSER_COMMANDS, ...appCommands()]);
 
 type RpcId = string | number | null;
 type RpcMessage = { id?: RpcId; method?: string; params?: Record<string, unknown> };

@@ -411,7 +411,7 @@ stateDiagram-v2
 - アカウントの表。durun-os は id、ラベル、種類、区分（仕事・個人など）、最後に見た身元を持つ。種類は「既定」（環境変数を渡さない。端末のいつものログイン）、「プロファイル」（A）、「API キー」（E）。
 - 置き場所は durun-os のデータディレクトリの `accounts/<id>/` にする。人間が今使っている退避先（`~/.claude-accounts`）とは分ける。退避先は切り替えのたびに項目を消す決まりなので、同じ場所を使うと durun-os のログインが消える。
 - サインインでは、置き場所を指した対話の `claude` を durun-os の端末で開き、人間が `/login` する。サインインは Anthropic の画面で終わり、durun-os が知るのは端末のプロセスが終わったことだけで、身元はそのアカウントで初めて会話を起動したときに覚える。サインアウトも人間が `/logout` する。
-- `/login` で今のログインを失わない仕組み（要点集 03）は要らなくなる。A では置き場所が別なので、足したアカウントへのサインインがほかのログインを上書きしない。既定の項目に対する端末の `/login` は今までどおり上書きするが、durun-os は既定の項目に触れず、守りもしない。フックを足さないので、「環境へのフットプリント」と「フック」の節の決まりは変わらない。
+- `/login` で今のログインを失わない仕組み（要点集 03）は要らなくなる。A では置き場所が別なので、足したアカウントへのサインインがほかのログインを上書きしない。既定の項目に対する端末の `/login` は今までどおり上書きするが、durun-os は既定の項目に触れず、守りもしない。フックを足さないので、「環境に置くもの」と「フック」の節の決まりは変わらない。
 - 身元は持つセッションを起動したついでに `accountInfo()`（`email`、組織の uuid の `organization`、`subscriptionType`。最初の送信の前から返る）で聞いて覚える。聞き直すのは起動、resume、認証の失敗、上限の知らせのときで、身元を読むためだけの起動はしない。覚えている身元と違えば会話に印を出し、次の送信を `held` にして人間に確かめる。既定のアカウントは、外のスクリプトが入れ替えることがあるため。見分けるキーはメールと組織の組にする。
 - 排他（要点集 05）。入れ替えをしないので、資格情報のロックは持たない。サインイン中の置き場所でセッションを起動しないことだけを、サーバーの中で守る。
 - 起動の環境変数は `driver` の 1 つの関数で作る。`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` を外してから、選んだアカウントの分だけを足す。環境変数のトークンは資格情報の項目より優先されるため。
@@ -534,33 +534,30 @@ export type PtyHost = {
 - 会話ごとの書き手の表と、`none` を必ず経る受け渡し。SDK と TUI のどちらも同じ 1 つの関数から、同じ環境変数で起動する。
 - 端末の間も会話を同じ画面で追い、送信欄だけを止める見せ方。端末と `session-chat` を並べて開ける。端末のプロセスへ、フックと MCP を引数の JSON で渡す形。
 
-## 環境へのフットプリント
+## 環境に置くもの
 
-フットプリント（footprint）は、durun-os が利用者の環境に置いたもの（設定・フック・MCP の登録・ファイル）の記録。足したときに `footprint.json` へ書き、後でその記録だけをたどって確実に外せるようにする。記録に無いものは外さない。
+durun-os が利用者の環境に置くものは、次の 3 か所に収める。置くものが事前に分かるので、記録も専用の外し方も要らない。決めた範囲の外には足さない。範囲の中でも、むやみに足さない。
 
-| 足すもの | 場所 | 外し方 |
+| 置き場所 | 置くもの | 外し方 |
 |---|---|---|
-| durun-os のデータ（会話の表、送信の列、索引、トークン） | durun-os のデータディレクトリ | ディレクトリを消す |
-| 持つセッションの会話ログ | `~/.claude/projects`（Claude Code が書く） | 残す。`claude --resume` で続けられる。保持の日数は Claude Code の設定に従う |
-| 連携のプラグイン（任意） | Claude Code のプラグインの置き場 | `claude plugin` で外す |
-| 足したアカウントのログイン | データディレクトリの `accounts/<id>/`。Mac では Claude Code が Keychain に項目を作る | 先に各アカウントで `/logout` して Claude Code に消させ、その後でディレクトリを消す |
+| (a) `~/.durun-os/`（`DURUN_OS_DATA_DIR`） | 会話の表、送信の列、索引、トークン、設定、足したアカウントの置き場所（`accounts/<id>/`。`CLAUDE_SECURESTORAGE_CONFIG_DIR` が指す） | ディレクトリを消す |
+| (b) Claude Code のプラグイン 1 つ（`session-link`） | フックの入口 1 つと、MCP の登録だけ。拡張はこの入口から呼ぶ | `claude plugin uninstall session-link` |
+| (c) 持つセッションと durun-os の端末への起動の引数（`--settings`・`--mcp-config`、SDK のオプション） | MCP のツールとフック。起動のたびに渡す | 何も残らない |
 
-足さないもの: `~/.claude/settings.json` の書き換え、既定の資格情報の項目への読み書き、statusLine、全セッションに載る MCP の登録、`crossSessionInbound` の設定、`--settings` のファイル、`--bg` のジョブ。durun-os の MCP ツールとフックは、持つセッションの起動のたびに `query()` のオプションで渡す。
-
-- 足したものは足したときに `footprint.json`（データディレクトリの中）へ書く。アンインストールはこの記録を逆順にたどる。記録に無いものには触らない。今のフットプリントは `durun-os os footprint` で一覧する。
-実装で決めたこと（`server/src/footprint.ts`、`footprintCommands.ts`）:
-
-- 記録の種類は 4 つ。`file`、`dir`（再帰で消す）、`json-key`（JSON の項目。記録した値と同じときだけ消し、利用者が書き換えていれば `changed` として残す）、`command`（`claude plugin uninstall` のような外すコマンド。シェルを経ない）。
-- 外す結果は `removed`・`missing`・`changed`・`failed`。失敗したものだけ記録に残し、もう一度走らせられる。同じものを足し直したら記録は 1 つにする。
-- 命令は `durun-os os footprint`（一覧）と `os footprint-remove`。後者は `apply: true` のときだけ外し、省略すると予定を見せるだけ。
-- 各所が足すときは `footprint.record(target, note)` を足した直後に呼ぶ。今は足すものが無いので、記録の呼び出しは未配線。
-- 連携のプラグイン（任意）は後で作る。雛形の置き場所は `durun-os/plugins/session-link/`（`.claude-plugin/plugin.json` と `hooks/hooks.json` に http 型のフックを置く）。入れるときは `claude plugin install` を走らせ、`{ kind: 'command', command: 'claude', args: ['plugin', 'uninstall', 'session-link'] }` を記録する。作るのは F（見るだけ）のときで、今は実装しない。
-
+- 例外は足したアカウントのログイン。OS の資格情報の保管庫（Mac は Keychain、Windows は資格情報マネージャー）に、Claude Code が項目を作ることがある。置き場所はアカウントの表から事前に分かるので、消すときは先に各アカウントで `/logout` して Claude Code に消させ、その後で (a) を消す。
+- (b) は任意で、見るだけのセッションに状態を早く届けたいときだけ入れる。フックを足したくなったら、プラグインに足さず、入口の先のサーバー側の関数として足す。
+- 持つセッションの会話ログ（`~/.claude/projects`）は Claude Code が書くもので、durun-os が足したものではない。残す。`claude --resume` で続けられる。
+- 足さないもの: `~/.claude/settings.json` の書き換え、既定の資格情報の項目への読み書き、statusLine、全セッションに載る MCP の登録、`crossSessionInbound` の設定、`--bg` のジョブ。
 - SDK の `renameSession` と `tagSession` は会話ログに書き込むので使わない。利用者の付けた情報は durun-os の側に持つ。
 
-先行事例は Homebrew の receipt と Windows のインストーラーの記録（足したものを記録し、記録をたどって外す）。避ける例は durun-dashboard（`settings.json` を直接書き、控えのファイルとセッションごとの設定ファイルが残った）。新しく設計するものは次の 1 つ。
+先行事例は VS Code の拡張（1 つのディレクトリに収まり、消せば消える）と Homebrew の keg（置き場所が 1 つで、外すときに探さない）。避ける例は durun-dashboard（`settings.json` を直接書き、控えのファイルとセッションごとの設定ファイルが残った）。新しく設計するものは次の 1 つ。
 
 - 「起動のたびに渡す」を唯一の足し方にする。`resume` のたびに渡し直すので、渡す内容は会話の表から毎回組み立てる。
+
+実装の現状（(a) の外に置いているもの）:
+
+- ネイティブ版の画面の保存（レイアウトの木、設定、暗号化した秘密）は、Electron の `userData` の `workspace/` にある。Windows は `%APPDATA%`、Mac は `~/Library/Application Support` の下で、`~/.durun-os/` の外。ブラウザペインのパーティションも `userData` に入る。
+- `~/.durun-os/` に収めるかどうかは、人間が決める。
 
 ## OS の差
 
@@ -617,7 +614,7 @@ export type PtyHost = {
 | PermissionRequest で `-p` やサブエージェントが止まる | 権限は `canUseTool` で受け、フックでは答えない |
 | フックを足す前に始まったセッション、取りこぼしを補えない、サブエージェントからもフックが来る | フックを状態の根拠にしない。欠けは `HookHealth` に出す。`agent_id` つきは分ける |
 | フックの PID が 1、子プロセスが残る、名簿の読みが衝突、OS の判定が散らばる | シェルを経ない。`platform` に集める。名簿は読まない |
-| 全セッションで毎回 curl、全セッションのツールが増える、`settings.json` を書く、設定ファイルが溜まる | 起動のたびにオプションで渡す。足したものは `footprint.json` に記録する |
+| 全セッションで毎回 curl、全セッションのツールが増える、`settings.json` を書く、設定ファイルが溜まる | 起動のたびにオプションで渡す。置く場所は「環境に置くもの」の 3 か所に収める |
 | 追加のアカウントのトークンを `--settings` のファイルで渡す | トークンを渡さない。置き場所を環境変数で指し、Claude Code に読ませる |
 | 非公開の仕様への依存 | 会話ログ、セッション記録、資格情報の置き場所を指す環境変数の 3 つに絞り、`claude-link` に閉じ込める |
 | 端末のセッションに止める・compact・承認を渡す経路がない | 外からはできないと決め、引き取りで持つセッションにする。durun-os の端末では人間が直に操作する |
@@ -639,7 +636,7 @@ export type PtyHost = {
 | E フック | 3 つの口のまとめ、来るはずの数の照合、`HookHealth` | `server`、`claude-link/driver` | 1 |
 | F 見るだけ | 一覧、状態、引き取り、OS の端末で続ける | `claude-link/platform`、`server` | A、G |
 | G OS の差 | `platform` の Windows と Mac の実装とテスト | `claude-link/platform` | 1 |
-| H フットプリント | `footprint.json`、`os footprint`、外す手順、連携のプラグイン | `server` | E |
+| H 環境に置くもの | 置き場所を 3 か所に収める決まり、連携のプラグイン `session-link`（任意。後で作る） | `server` | E |
 | I 画面 | `session-chat` の一覧、履歴、送信欄、答えの画面、フックの印 | `apps/session-chat` | 1（型だけ） |
 | K 端末 | 端末のプロセス、出力の流し直し、書き手の表と受け渡し、capability `pty`、`apps/terminal`（xterm.js） | `server`、`sdk`、`apps/terminal` | 1、F、G |
 | J アカウント | アカウントの表、起動の環境変数、身元の照合、別のアカウントで続ける、テストの隔離 | `claude-link/driver`、`claude-link/platform`、`server` | 1、G |
