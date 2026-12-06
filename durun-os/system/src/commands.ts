@@ -2,10 +2,22 @@
 import type { CommandArg, CommandDecl } from '@durun-os/sdk';
 
 /** 呼び手の種別。人間以外から confirm のコマンドを呼ぶときは、呼ぶ側が人間の確認を通す。 */
-export type Caller = { kind: 'human' | 'device' | 'agent' | 'workflow'; id?: string };
+export type Caller = {
+  kind: 'human' | 'device' | 'agent' | 'workflow';
+  id?: string;
+  /** 人間が確認の画面で許した呼び出し。confirm のコマンドを人間以外が呼べるのは、この印があるときだけ。 */
+  confirmed?: true;
+};
+
+/** 機器やボタンへ返すコマンドの状態（Stream Deck の setState に倣う）。color は名前（red・green・blue・yellow・orange・white）か #rrggbb。 */
+export type CommandState = { on: boolean; color?: string; effect?: 'blink' | 'pulse' };
 
 /** run が false を返したら、効かなかったものとして扱う（キーを OS やページに返すため）。 */
-export type Command<C = unknown> = CommandDecl & { run?: (args: Record<string, unknown>, ctx: C, caller: Caller) => boolean | string | null | void };
+export type Command<C = unknown> = CommandDecl & {
+  run?: (args: Record<string, unknown>, ctx: C, caller: Caller) => boolean | string | null | void;
+  /** 割り当てた引数で呼んだときの状態。機器の LED に映す。無ければ消灯。 */
+  state?: (args: Record<string, unknown>, ctx: C) => CommandState | undefined;
+};
 
 // ─── 引数 ───────────────────────────────────────────────────────────────
 
@@ -38,14 +50,14 @@ export type MouseButton = 'back' | 'forward';
 /** 割り当て表の左辺。key はキーボード、global は OS 全体のショートカット（同じ書き方でホストが受ける）。 */
 export type InputSpec =
   | { kind: 'key' | 'global'; key: string }
-  | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel?: number }
+  | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel?: number; device?: string }
   | { kind: 'osc'; address: string }
   | { kind: 'mouse'; button: MouseButton };
 
 /** 実際に届いた入力。value はつまみやフェーダーの値で、ボタンやキーには無い。 */
 export type InputEvent =
   | { kind: 'key' | 'global'; key: string }
-  | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel: number; value: number }
+  | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel: number; value: number; device?: string }
   | { kind: 'osc'; address: string; value: number }
   | { kind: 'mouse'; button: MouseButton };
 
@@ -83,7 +95,11 @@ export const chordOf = (e: KeyLike): string => {
 
 const inputMatches = (spec: InputSpec, ev: InputEvent): boolean => {
   if ((spec.kind === 'key' || spec.kind === 'global') && (ev.kind === 'key' || ev.kind === 'global')) return spec.kind === ev.kind && normalizeChord(spec.key) === ev.key;
-  if (spec.kind === 'midi' && ev.kind === 'midi') return spec.msg === ev.msg && spec.number === ev.number && (spec.channel === undefined || spec.channel === ev.channel);
+  if (spec.kind === 'midi' && ev.kind === 'midi') {
+    // device はポート名に含まれる文字。機器を絞らない割り当てはどの機器の入力にも当たる。
+    const named = spec.device === undefined || (ev.device ?? '').toLowerCase().includes(spec.device.toLowerCase());
+    return named && spec.msg === ev.msg && spec.number === ev.number && (spec.channel === undefined || spec.channel === ev.channel);
+  }
   if (spec.kind === 'mouse' && ev.kind === 'mouse') return spec.button === ev.button;
   return spec.kind === 'osc' && ev.kind === 'osc' && spec.address === ev.address;
 };
@@ -199,7 +215,12 @@ export const evalWhen = (when: string | undefined, keys: ContextKeys): boolean =
 
 // ─── 表の解決 ───────────────────────────────────────────────────────────
 
-export type Resolved = { command: string; args: Record<string, unknown> };
+export type Resolved = {
+  command: string;
+  args: Record<string, unknown>;
+  /** 割り当てが入力の値を受ける引数。無い割り当てでは、値 0（離した）を呼ばない合図に使う。 */
+  valueArg?: string;
+};
 
 /**
  * 入力に当たる割り当てを、表の後ろから探す（後から足した割り当てが勝つ）。
@@ -222,7 +243,7 @@ export const resolveBinding = (table: readonly Binding[], ev: InputEvent, keys: 
       const from = ev.kind === 'midi' || ev.kind === 'osc' ? INPUT_RANGE[ev.kind] : undefined;
       args[b.valueArg] = range && from ? scaleToRange(ev.value, from, range) : ev.value;
     }
-    return { command: b.command, args };
+    return { command: b.command, args, ...(b.valueArg ? { valueArg: b.valueArg } : {}) };
   }
   return undefined;
 };
@@ -258,7 +279,7 @@ export const allCommands = (): Command[] => [...commands.values()];
 export type CommandOutcome = { ok: true; text?: string } | { ok: false; reason: string; noTarget?: true };
 
 /**
- * コマンドを呼び、結果を返す。confirm のコマンドは、人間の確認の画面ができるまで、人間以外の呼び手には断る。
+ * コマンドを呼び、結果を返す。confirm のコマンドは、人間の確認（caller.confirmed）が無い人間以外の呼び手には断る。
  * run の例外は、人間以外の呼び手には理由として返す。人間の操作では投げ直し、画面のエラーとして見えるようにする。
  */
 export const invokeCommand = <C>(id: string, args: Record<string, unknown>, ctx: C, caller: Caller): CommandOutcome => {
@@ -267,7 +288,7 @@ export const invokeCommand = <C>(id: string, args: Record<string, unknown>, ctx:
   if (!c.run) return { ok: false, reason: `コマンド ${id} は、いまは呼べません。` };
   const bad = checkArgs(c.args, args);
   if (bad) return { ok: false, reason: bad };
-  if (c.confirm && caller.kind !== 'human') return { ok: false, reason: `コマンド ${id} は人間の確認が要ります。人間に操作してもらってください。` };
+  if (c.confirm && caller.kind !== 'human' && !caller.confirmed) return { ok: false, reason: `コマンド ${id} は人間の確認が要ります。人間に操作してもらってください。` };
   try {
     const r = c.run(args, ctx, caller);
     if (r === null) return { ok: false, reason: `コマンド ${id} を受ける窓がありません。そのアプリの窓が開いていないか、休んでいます。`, noTarget: true };
@@ -281,6 +302,54 @@ export const invokeCommand = <C>(id: string, args: Record<string, unknown>, ctx:
 
 /** コマンドを呼ぶ。効いたら真。キーやメニューのように、効いたかだけを知りたい呼び手が使う。 */
 export const runCommand = <C>(id: string, args: Record<string, unknown>, ctx: C, caller: Caller): boolean => invokeCommand(id, args, ctx, caller).ok;
+
+// ─── 機器からの入力と、機器へ返す状態 ───────────────────────────────────
+
+/** confirm のコマンドを人間以外が呼ぶとき、人間に確かめる口。許されたら真。 */
+export type AskConfirm = (command: Command, args: Record<string, unknown>) => Promise<boolean>;
+
+/**
+ * 機器（MIDI・OSC）から届いた入力を割り当て表で引き、コマンドを呼ぶ。confirm のコマンドは ask で人間に確かめてから走らせる。
+ * 割り当てが無い、離す動き（値 0）、確認で断られたときは undefined。
+ */
+export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C, caller: Caller, ask: AskConfirm): Promise<CommandOutcome | undefined> => {
+  const hit = resolveBinding(table, ev, keys, findCommand);
+  if (!hit) return undefined;
+  // ボタンの離す動き（値 0）で 2 度呼ばないため、値 0 を通すのは値を受ける割り当てだけにする。
+  if (!hit.valueArg && 'value' in ev && ev.value === 0) return undefined;
+  const c = findCommand(hit.command);
+  const needsAsk = !!c?.confirm && caller.kind !== 'human';
+  if (needsAsk && !(await ask(c as Command, hit.args))) return undefined;
+  return invokeCommand(hit.command, hit.args, ctx, needsAsk ? { ...caller, confirmed: true } : caller);
+};
+
+/** 割り当て表の midi の入力 1 つと、いま機器へ映す状態。 */
+export type LedWant = { msg: 'cc' | 'note'; number: number; channel?: number; device?: string; state?: CommandState };
+
+/** midi の入力ごとに、その入力で呼ばれるコマンド（when と上書きを解決した後）の状態を引く。状態を持たないコマンドは消灯。 */
+export const ledWants = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C): LedWant[] => {
+  const seen = new Set<string>();
+  const out: LedWant[] = [];
+  for (const b of table) {
+    const i = b.input;
+    if (i.kind !== 'midi') continue;
+    const id = `${i.device ?? ''}|${i.msg}|${i.number}|${i.channel ?? ''}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const ev: InputEvent = { kind: 'midi', msg: i.msg, number: i.number, channel: i.channel ?? 1, value: 127, ...(i.device === undefined ? {} : { device: i.device }) };
+    const hit = resolveBinding(table, ev, keys, findCommand);
+    const c = hit && (findCommand(hit.command) as Command<C> | undefined);
+    let state: CommandState | undefined;
+    try {
+      state = hit && c?.state?.(hit.args, ctx);
+    } catch {
+      // 状態の評価が落ちても、ほかの LED は映す。
+      state = undefined;
+    }
+    out.push({ msg: i.msg, number: i.number, ...(i.channel === undefined ? {} : { channel: i.channel }), ...(i.device === undefined ? {} : { device: i.device }), state });
+  }
+  return out;
+};
 
 // ─── 割り当て表 ─────────────────────────────────────────────────────────
 

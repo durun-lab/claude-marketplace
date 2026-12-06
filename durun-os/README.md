@@ -18,7 +18,7 @@ pnpm check / pnpm test
 
 | 確かめ | 起動の仕方 | 見るところ |
 |---|---|---|
-| 縦の 1 本（本物の claude） | `pnpm session-check [発言]` | 「書き途中」の行が流れ、最後に「通った」と出る。会話ログは `CLAUDE_CONFIG_DIR`（既定 `~/.claude`）の projects に残り、durun-os のデータは一時ディレクトリに置く |
+| 縦の 1 本（本物の claude） | `pnpm session-check [--accounts]` | 「書き途中」の行が流れ、最後に「通った」と出る。`--accounts` は別のアカウントで続ける項目を足し、途中で別のアカウントへのサインインを待つ。会話ログは `CLAUDE_CONFIG_DIR`（既定 `~/.claude`）の projects に残り、durun-os のデータは一時ディレクトリに置く |
 
 ## 触ってほしいこと
 
@@ -69,18 +69,29 @@ DURUN_OS_EVAL="document.documentElement.dataset.skin='98'" DURUN_OS_SHOT=C:/tmp/
 4. 「メモ」の「新しいメモを上に並べる」で、開いているメモの並びがすぐ変わる。値は `<userData>/workspace/settings.json` に、既定から変えたものだけが入る。
 5. 項目を足すには、システムの項目なら `system/src/settings.ts` の `SYSTEM_SETTINGS` に、アプリの項目ならマニフェストの `settings` に 1 つ書く。画面のコードは要らない。
 
+### MIDI と OSC（本物の機器は人間が確かめる）
+
+1. `pnpm sandbox` を開き、コントロールパネルの「入力機器」で「MIDI」を入れる。
+2. Launchpad X をつなぐ（Windows ではポート `MIDIIN2 (LPX MIDI)` と `MIDIOUT2 (LPX MIDI)` を使う）。つなぐとプログラマーモードに入り、下の段のパッド 8 個がデスクトップ 1〜8 として点く（いまのデスクトップが緑、ほかは青、デスクトップが無い分は消灯）。上の段の左 4 つのボタンが白く点く。
+3. 下の段のパッドを押すとそのデスクトップへ切り替わり、緑のパッドが移る。上の段の左から、前のデスクトップ、次のデスクトップ、元に戻す、やり直す。デスクトップを足すと、点くパッドが増える。
+4. 抜き差しすると、挿し直した時点でプログラマーモードに入り直して点く。MIDI を切ると Live モードへ戻る。ポート名が違って点かないときは、開発者ツールのコンソールのエラーと、ポート名を知らせてほしい（プロファイルのポートの判定は `system/src/midiProfiles.ts`）。
+5. OSC はコントロールパネルの「OSC のポート」に 9000 などを入れる（0 は無効）。別の機器から送るときは「OSC の受信元」を「LAN」にする（既定はこの PC だけ）。TouchOSC などから `/durun/desktop/next`、`/durun/desktop/previous`、`/durun/desktop`（0〜1 のフェーダー）を送ると、デスクトップが替わる。
+
 ## 試すための環境変数
 
 | 変数 | 働き |
 |---|---|
 | `DURUN_OS_PORT` / `DURUN_OS_DATA_DIR` | サーバーのポート（既定 7340）とデータの置き場所（既定 `~/.durun-os`） |
-| `DURUN_OS_USER_DATA` | ホストの保存先（既定は Electron の userData） |
+| `DURUN_OS_USER_DATA` | ホストの保存先（既定は `DURUN_OS_DATA_DIR` の下の `electron/`。付けるとそちらが勝つ）。`pnpm sandbox` は一時ディレクトリを指す |
 | `DURUN_OS_AUTOLEND=id:分` | 起動時に最初のペインを貸す |
 | `DURUN_OS_HIDE=minimize\|freeze` | 窓を最小化するか、ペインを画像に替えて、隠れた間の操作を試す |
 | `DURUN_OS_EVAL` | シェルの中でスクリプトを動かす（クリックの代わり） |
 | `DURUN_OS_APPCMD=ミリ秒:back\|forward,…` | 起動してから、Windows の戻る・進む（app-command）を模擬する。ホストの画面のマウスボタンの代わり |
+| `DURUN_OS_EVAL_OUTER` | 外へ出した窓が開くたびに、その窓の画面でスクリプトを動かす（見出しのドラッグの代わり） |
 | `DURUN_OS_SHOT=path` / `DURUN_OS_QUIT_AFTER_SHOT=1` | 起動 4 秒後に画面を撮る（切り離した窓も入る） / 撮ったら終える |
 | `DURUN_OS_SHOT_DELAY=ミリ秒` | 撮るまでの待ちを延ばす |
-| `DURUN_OS_SUSPEND_AFTER=ミリ秒` | 裏に回った葉を suspended に落とすまでの時間。コントロールパネルの「裏に回った窓を休ませるまでの分」（既定 5 分）より勝つ |
+| `DURUN_OS_SUSPEND_AFTER=ミリ秒` | 裏に回った葉を suspended に落とすまでの時間。コントロールパネルの「自動休止」（既定 5 分）より勝つ |
+| `DURUN_OS_DEV=1` | 開発モード。`pnpm start` / `pnpm sandbox` と一緒に使うと、`apps/*/` を ESM にビルドして見張り、動いている葉を保存値を引き継いで差し替える（画面は読み直さない）。普段使いでは付けない |
+| `DURUN_OS_DEV_RELOAD_LIMIT=回数` | 開発モードで、差し替えた回数がこれに達したら画面を作り直す。コントロールパネルの「自動再読み込み」（既定 30）より勝つ。古い版のモジュールがメモリに溜まるため |
 | `DURUN_OS_LOG_METRICS=1` | 2 秒ごとに、メモリ・プロセス数・葉の内訳（active / hidden / suspended / failed）を標準出力へ出す |
 | `DURUN_OS_RESIZE=ミリ秒:幅:高さ` | 起動してから、ホストの窓の大きさを変える（整列の追従を試す） |

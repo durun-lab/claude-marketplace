@@ -10,7 +10,9 @@
 .gallery-buttons { display: flex; gap: 6px; }
 .gallery-scroll { width: 260px; height: 64px; padding: 2px 4px; overflow: scroll; background: var(--window); white-space: normal; }
 /* 見本の中では、スタートメニューとタスクバーを画面の端に固定せずその場に置く。 */
-.gallery-startmenu .ui-startmenu { position: static; min-width: 200px; }
+.gallery-startmenu { position: relative; }
+.gallery-startmenu .ui-startmenu { position: static; }
+.gallery-startmenu .ui-startmenu-sub { bottom: auto; top: 0; }
 .gallery-taskbar { flex: 1 1 100%; }
 .gallery-pad { padding: 8px; }
 .gallery-explorer-parts { display: flex; flex-direction: column; height: 220px; background: var(--face); }

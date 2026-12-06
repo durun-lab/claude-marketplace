@@ -1,7 +1,7 @@
 // システムのコマンドと、既定の割り当て表。メニューとキーが同じコマンドを呼ぶ。
 import { runLeafCommand } from './apps.ts';
 import { activeWorkspace } from './layout.ts';
-import { type Binding, type Command, type MouseButton, registerCommand } from './commands.ts';
+import { type Binding, type Command, type CommandState, type MouseButton, registerCommand } from './commands.ts';
 import type { ContainerLayout, LayoutAction, LayoutDoc, SplitProps } from './types.ts';
 
 /** コマンドが木を読み書きするための窓口。画面側が渡す。 */
@@ -47,14 +47,29 @@ const str = (name: string) => ({ name, type: 'string' as const });
 const num = (name: string) => ({ name, type: 'number' as const });
 const bool = (name: string) => ({ name, type: 'boolean' as const });
 
+/** 押せる印として、いつも白く点ける。 */
+const lit = (): CommandState => ({ on: true, color: 'white' });
+
 const COMMANDS: Command<SystemCtx>[] = [
-  { id: 'edit.undo', title: '元に戻す', args: [], run: (_a, c) => c.dispatch({ type: 'undo' }) },
-  { id: 'edit.redo', title: 'やり直す', args: [], run: (_a, c) => c.dispatch({ type: 'redo' }) },
-  { id: 'nav.back', title: '戻る', args: [], run: (_a, c) => navigate(c, 'back') },
-  { id: 'nav.forward', title: '進む', args: [], run: (_a, c) => navigate(c, 'forward') },
-  { id: 'desktop.next', title: '次のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) + 1) },
-  { id: 'desktop.previous', title: '前のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) - 1) },
-  { id: 'desktop.goto', title: 'デスクトップへ切り替える', args: [{ ...num('n'), range: [1, 9] }], run: (a, c) => switchTo(c, (a.n as number) - 1) },
+  { id: 'edit.undo', title: '元に戻す', args: [], run: (_a, c) => c.dispatch({ type: 'undo' }), state: lit },
+  { id: 'edit.redo', title: 'やり直す', args: [], run: (_a, c) => c.dispatch({ type: 'redo' }), state: lit },
+  { id: 'nav.back', title: '戻る', args: [], run: (_a, c) => navigate(c, 'back'), state: lit },
+  { id: 'nav.forward', title: '進む', args: [], run: (_a, c) => navigate(c, 'forward'), state: lit },
+  { id: 'desktop.next', title: '次のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) + 1), state: lit },
+  { id: 'desktop.previous', title: '前のデスクトップ', args: [], run: (_a, c) => switchTo(c, activeIndex(c.doc()) - 1), state: lit },
+  {
+    id: 'desktop.goto',
+    title: 'デスクトップへ切り替える',
+    args: [{ ...num('n'), range: [1, 9] }],
+    // つまみ（range の変換）から小数で届くので、近い番号へ丸める。
+    run: (a, c) => switchTo(c, Math.round(a.n as number) - 1),
+    // 在るデスクトップだけ点け、いまのデスクトップは緑、ほかは青にする。
+    state: (a, c) => {
+      const n = a.n as number;
+      if (!c.doc().workspaces[n - 1]) return undefined;
+      return { on: true, color: activeIndex(c.doc()) + 1 === n ? 'green' : 'blue' };
+    },
+  },
   {
     id: 'desktop.add',
     title: '新しいデスクトップ',
@@ -107,4 +122,21 @@ export const DEFAULT_BINDINGS: readonly Binding[] = [
   mouse('back', 'nav.back'),
   mouse('forward', 'nav.forward'),
   ...Array.from({ length: 9 }, (_, i) => key(`ctrl+alt+${i + 1}`, 'desktop.goto', { n: i + 1 })),
+];
+
+const pad = (number: number, command: string, args?: Record<string, unknown>, msg: 'note' | 'cc' = 'note'): Binding => ({ input: { kind: 'midi', msg, number, device: 'LPX' }, command, args });
+
+/**
+ * MIDI と OSC の既定の割り当て。Launchpad X のプログラマーモードで、下の段のパッド（ノート 11〜18）がデスクトップ 1〜8、
+ * 上の段のボタン（CC 91〜94）が前後のデスクトップと元に戻す・やり直す。ほかの機器は割り当てを足して使う。
+ */
+export const DEFAULT_DEVICE_BINDINGS: readonly Binding[] = [
+  ...Array.from({ length: 8 }, (_, i) => pad(11 + i, 'desktop.goto', { n: i + 1 })),
+  pad(91, 'desktop.previous', undefined, 'cc'),
+  pad(92, 'desktop.next', undefined, 'cc'),
+  pad(93, 'edit.undo', undefined, 'cc'),
+  pad(94, 'edit.redo', undefined, 'cc'),
+  { input: { kind: 'osc', address: '/durun/desktop/next' }, command: 'desktop.next' },
+  { input: { kind: 'osc', address: '/durun/desktop/previous' }, command: 'desktop.previous' },
+  { input: { kind: 'osc', address: '/durun/desktop' }, command: 'desktop.goto', valueArg: 'n' },
 ];

@@ -2,13 +2,15 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { ConfirmLayer } from './Confirm.tsx';
 import { handleKey, startAgentCommands, startMouseNav } from './commands.ts';
+import { startDevices } from './devices.ts';
 import { leafFailureView } from './LeafFailure.tsx';
 import { keptRoots, onPreview, outerWin, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
-import { onDocArrivedAfterDrop, setDragging, showTileHint } from './drag.ts';
+import { onDocArrivedAfterDrop, onOuterDrag, setDragging, showTileHint } from './drag.ts';
 import { MenuLayer } from './Menu.tsx';
 import { onDocArrived } from './menus.ts';
 import { Node } from './Node.tsx';
@@ -37,9 +39,11 @@ const Shell = () => {
       shellState.boot.states[leafId] = { version, value };
     });
     window.shell.win.onHint(showTileHint);
+    window.shell.win.onOuterDrag(onOuterDrag);
     window.addEventListener('keydown', (e) => {
       if (handleKey(e)) e.preventDefault();
     });
+    startMouseNav();
     startMouseNav();
     requestAnimationFrame(() => requestAnimationFrame(() => window.shell.ready()));
   }, []);
@@ -81,6 +85,7 @@ const Shell = () => {
       </main>
       <Taskbar doc={doc} history={history} metrics={metrics} server={server} />
       <MenuLayer />
+      <ConfirmLayer />
     </div>
   );
 };
@@ -95,7 +100,13 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   startSettings(shellState.boot.settings, list.map((a) => a.manifest));
   // スキンの見た目は data-skin を見る CSS が持つ。ここでは全部の窓の画面で属性を当てるだけにする。
   const applySkin = (): void => {
-    document.documentElement.dataset.skin = String(setting('appearance.skin'));
+    const root = document.documentElement;
+    root.dataset.skin = String(setting('appearance.skin'));
+    const wallpaper = imageUrl('appearance.wallpaper');
+    // 画像なしならスキンの既定の背景を使う。画像があるときだけ CSS が変数を読む。
+    if (wallpaper) root.style.setProperty('--wallpaper', `url("${wallpaper}")`);
+    else root.style.removeProperty('--wallpaper');
+    root.dataset.wallpaper = wallpaper ? String(setting('appearance.wallpaperMode')) : '';
   };
   applySkin();
   onSettings(applySkin);
@@ -109,5 +120,6 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   startLeafWatch();
   startBus();
   startAgentCommands();
+  startDevices();
   render(<Shell />, root);
 };

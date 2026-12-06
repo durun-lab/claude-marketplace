@@ -44,7 +44,7 @@ const Caption = ({ node }: { node: LeafNode }) => {
           {t.icon} {t.title} ▾
         </button>
       }
-      onPointerDown={(e) => dragLive(e, node.id, undefined, (e.currentTarget as HTMLElement).closest<HTMLElement>('.leaf-box') ?? undefined)}
+      onPointerDown={(e) => dragLive(e, node.id, undefined, (e.currentTarget as HTMLElement).closest<HTMLElement>('.leaf-box') ?? undefined, { menu: () => leafMenu(shellState.doc, node.id) })}
       onContextMenu={onContext(() => leafMenu(shellState.doc, node.id))}
       buttons={[
         <TitleButton

@@ -5,7 +5,7 @@ import { dispatch, markSwitch, outerWin, shellState } from './ctx.ts';
 /** マウスの進む・戻るを処理している間だけ、マウスの下の葉を持つ。 */
 let pointer: string | undefined;
 
-const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc), pointerLeaf: () => pointer };
+export const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc), pointerLeaf: () => pointer };
 
 const HUMAN: Caller = { kind: 'human' };
 
@@ -18,7 +18,7 @@ const editing = (t: EventTarget | null): boolean => {
 };
 
 /** when 句から見える場面。 */
-const contextKeys = (target: EventTarget | null): ContextKeys => {
+export const contextKeysFor = (target: EventTarget | null): ContextKeys => {
   const doc = shellState.doc;
   return {
     inputFocus: editing(target),
@@ -30,7 +30,7 @@ const contextKeys = (target: EventTarget | null): ContextKeys => {
 
 /** キーを割り当て表で引いてコマンドを呼ぶ。効いたら真（呼び元が既定の動きを止める）。 */
 export const handleKey = (e: KeyboardEvent): boolean => {
-  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeys(e.target), findCommand);
+  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeysFor(e.target), findCommand);
   return !!hit && runCommand(hit.command, hit.args, systemCtx, HUMAN);
 };
 
@@ -44,7 +44,7 @@ export const handleMouse = (button: MouseButton, leafId: string | undefined, tar
   const dup = lastMouse.button === button && now - lastMouse.at < MOUSE_DEDUPE_MS;
   lastMouse = { button, at: now };
   if (dup) return true;
-  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'mouse', button }, contextKeys(target), findCommand);
+  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'mouse', button }, contextKeysFor(target), findCommand);
   if (!hit) return false;
   pointer = leafId;
   try {

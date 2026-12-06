@@ -6,9 +6,11 @@
 - 人間が触って OK を出したのは 2026-12-07 の版まで（下の「人間が決めたこと」）。
 - `pnpm check`（型検査と依存の向き）は通り、テストは 100 件すべて通る。
 - 確かめ方は、`DURUN_OS_EVAL` の合成の操作と `DURUN_OS_SHOT` の画面。本物のマウスで確かめるのは人間。
-- 木の版は 2。外へ出した窓は省ける項目 `outer` に持つ。設定は木とは別の `settings.json`（版 1）。
+- 木の版は 2。外へ出した窓は省ける項目 `outer` に持つ。設定は木とは別の `settings.json`（版 2）。
 - 2 つ目のモック（ペインをセッションに貸す流れ）は、sandbox のサーバーとエージェント役のスクリプトで通しで動く。本物のセッションからは、まだ試していない。
 - セッションの sdk（設計は `docs/session-sdk.md`）: 縦の 1 本と単位 A（索引）・B（送信の列）・C（確認待ちと答え）・E（フック）・G（OS の差）・I（画面）がブランチ `feature/durun-os-session-sdk` にある。本物の claude で `pnpm session-check` の 7 項目（基本、送信の状態、フック、確認待ちと答え、割り込み、再起動後の履歴、索引）が通った（2026-12-06）。テストは 172 件。
+- 単位 D（compact・clear・fork・rewind、会話の id の列、情報の写し）はブランチ `feature/durun-os-session-ops`。`pnpm session-check` に 4 項目を足したが、本物ではまだ走らせていない。
+- MIDI と OSC（設計は `docs/design.md` の「MIDI と OSC の実装」）: ブランチ `feature/durun-os-midi-osc`。MIDI は画面の Web MIDI（設定「MIDI」）、Launchpad X のプロファイルと LED の出力、OSC はサーバーの UDP（設定「OSC のポート」）、機器から confirm のコマンドを呼ぶ確認まで入った。偽の MIDIAccess と UDP のテストは通る（186 件）。本物の Launchpad X での確かめは人間が `README.md` の手順でする。
 - アプリのコマンドを MCP の `durun-os <アプリ> <操作>` から呼ぶ中継と範囲 `os` は PR #381（`feature/durun-os-mcp-relay`）。sdk のブランチはその上に積んでいる。
 
 ## 再開のしかた
@@ -33,16 +35,19 @@ pnpm sandbox
 |---|---|
 | 読む範囲の案内 | `durun-os/CLAUDE.md`、アプリは `apps/CLAUDE.md`（起動と試し方は `durun-os/README.md`） |
 | 設計書 | `durun-os/docs/design.md` |
+| コンテキストの設計 | `durun-os/docs/context.md`（会話・資料・タスク・メモを束ねる単位。人間が決めたことは末尾の節。まだ実装していない） |
+| 用語集 | `durun-os/docs/glossary.md`（木・葉・デスクトップ・持つセッションなどの言葉と識別子） |
 | 木の操作（素の TS） | `system/src/layout.ts`（アクション、外の窓）、`tree.ts`、`containers.ts`、`arrange.ts`（整列、追従、空き） |
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
 | 設定 | `system/src/settings.ts`（システムの項目のスキーマ）、アプリはマニフェストの `settings`、保存はメイン、画面は `apps/control-panel/` |
 | コマンドとキー | system のコマンドの登録と割り当て表（`when` 付き）、アプリのコマンドは `Mounted.commands` |
+| 認証の仲介 | 保存と許可はメインの `secrets.ts`・`auth.ts`、中継はサーバーの `authBroker.ts`、アプリの口は sdk の `host.auth`（`auth` と `auth.manage`）、画面は `apps/control-panel/src/auth.tsx`。設計は design.md の「認証情報」 |
 | MCP の命令 | `server/src/commands.ts`（表と help）、`appCommands.ts`（アプリと os の命令）、`hostLink.ts`（ホストとの 1 本の道）、ホストの `commandLink.ts`、画面の `shell/src/commands.ts` の `startAgentCommands` |
 | イベントと差分 | `server/src/` の bus（SSE）、ホストの `busLink.ts`、sdk の `ctx.events` と `ctx.host.resources` |
 | スキンと部品 | `ui/src/`（`base.css`、`skins/xp.css`・`skins/98.css`、部品の `*.tsx`）、見本は `apps/ui-gallery/` |
 | シェル | `shell/src/drag.ts`、`regions.ts`、`Frame.tsx`・`Node.tsx`・`Leaf.tsx`・`Taskbar.tsx`・`menus.ts` |
 | undo・redo | `hosts/electron/src/main/main.ts` の `apply` |
-| 外へ出した窓 | `hosts/electron/src/main/outer.ts`、`shell/src/drag.ts` の `tearOff`・`dragOuter` |
+| 外へ出した窓 | `hosts/electron/src/main/outer.ts`、`shell/src/drag.ts` の `tearOff`・`dragOuter`・`onOuterDrag`（ホストへ戻す） |
 | ブラウザペイン | `hosts/electron/src/main/panes.ts`（CDP の許可リスト、最小化中に預ける窓、休ませるときに閉じる） |
 
 ## 人間が決めたこと
@@ -61,7 +66,9 @@ pnpm sandbox
 | 「左右に並べて表示」「上下に並べて表示」は「整列」にまとめる | 整列の中の空きは仮想の「空き」のタイル |
 | ホストの窓の外へ大きくはみ出した窓は、OS の窓として独立させる | 見出しは XP 風を描く。外の窓は 1 組のタイルで、ほかの外の窓をペイン（辺から 30%）かタブとして入れる |
 | スキンは本物の XP と 98 にできるかぎり似せる | 将来使う部品も含めて `ui/` に共通部品として持つ。画像は切り抜かず CSS と SVG で描く |
-| 設定はコントロールパネルに集め、項目を足すだけで画面に出る受け皿にする | 文言は短い項目名だけ（`スキン ◉ Windows XP ○ Windows 98`）。説明文や文章の項目名は書かない |
+| 設定はコントロールパネルに集め、項目を足すだけで画面に出る受け皿にする | 項目名は名詞（`スキン ◉ Windows XP ○ Windows 98`、`自動休止 5 分`）。単位は値の側（`unit`）。説明は項目名に書かず `help` に書き、左の欄に、操作中の項目のものだけを出す |
+| 見出しのダブルクリックで最大化と元のサイズを切り替える（外の窓も、98 も XP も） | ポインタを文書の根に捕まえるので dblclick は届かない。`drag.ts` が 500ms・4px で数える（Windows の既定） |
+| 窓の右ドラッグは整列せずそのまま動かし、短い右クリックはメニュー。割り当てはコントロールパネルの「マウス」の「主ボタン ◉ 左 ○ 右」で入れ替える（Windows 11 の設定に倣う） | 主（既定は左）が整列、副（右）がそのまま動かす。動いたと見なす距離は 4px（Windows の SM_CXDRAG）。外の窓の右ドラッグは合成の操作で未確認 |
 | 「配置を固定する」は持たない | |
 
 技術スタックや層の決めごと（Electron、`durun-os/` として新しく作る、MCP のツールは `durun-os` 1 つ、など）は設計書の「技術スタック」「層の構成」「MCP のツール」の節にある。
@@ -70,7 +77,7 @@ pnpm sandbox
 
 - まず先行事例から学び、先行事例と新規設計を分けて説明する。
 - UI/UX は人間が触って OK を出してから本実装に進む。手触りの指摘は細かく続くので、1 つずつ直して push し、短く返す。
-- 画面の文言は AI くさくしない。短い項目名にし、説明文で補わない。
+- 画面の文言は AI くさくしない。項目名は名詞にし、説明は項目名に混ぜず `help`（左の欄）に書く。
 - 返答は日本語で、結論から短く。選択肢は自信度 % つきで、判断材料を先に出してから聞く。
 - 英語を直訳した造語を使わない。何をするかを説明する言葉で書く。
 - 人間が同じ PC で作業しているので、本物のマウスやキーボードを動かす確かめ方はしない。
@@ -80,13 +87,15 @@ pnpm sandbox
 
 - タブの列やグリッドそのもの（枝）を掴んで動かす手段が無い。ペインどうしの入れ替えも無い。
 - ブラウザの道具の列が、狭い葉ではみ出して隣の窓に重なる。
-- 外の窓: ホストの窓の上で離してもホストへは戻らない（戻すのは右クリックの「別のデスクトップへ」）。右クリックのメニューの最大化・最小化は効かない。外の窓の画面でスクリプトを動かす手段が無く、見出しのドラッグと外の窓の最小化は合成の操作で試していない。
-- スキン: 98 のフォントは MS Sans Serif ではなく Tahoma と MS UI Gothic。XP のメニューとタブの影、XP のスタートメニューの 2 列の形、98 のタスクバーの区切りの線とつまみが無い。壁紙の Bliss はグラデーション。
+- スキン: 98 のフォントは MS Sans Serif ではなく Tahoma と MS UI Gothic。XP のメニューとタブの影、98 のタスクバーの区切りの線とつまみが無い。壁紙の Bliss はグラデーション。
+- 外の窓: 右クリックのメニューの最大化・最小化は効かない。外の窓の最小化は合成の操作で試していない。ホストへ戻すドラッグ（自由配置・ペイン・タブ・別の窓）は `DURUN_OS_EVAL_OUTER` の合成の操作で確かめたが、本物のマウスで、透明に近くした外の窓がポインタを受け続けるかは人間が確かめる。
 - エージェントのアプリのコマンドは、本物のセッションからはまだ試していない（つなぐ方法が未定）。キーのほうは、外へ出した窓の葉へは届かないまま。
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
 - 確認用に立てたサーバーが残ることがある。終わったら止める。
 - 本物の claude を起動する確かめ（`pnpm session-check` など）は、エージェントが走らせると auto モードに止められる。スクリプトを用意し、実行は request_command で人間に頼む。
-- セッションの sdk の粗: 見るだけのセッションの一覧と引き取り（単位 F）が無いので、画面は持つセッションだけを出す。質問の選択肢を画面で選ぶ口、clear・release のボタンは未実装。`sessions.watch` に購読を外す口が無い。
+- セッションの sdk の粗: 質問の選択肢を画面で選ぶ口、clear のボタン、rewind の行き先を選ぶ画面は未実装。スラッシュコマンドの一覧（`commands`）と `setModel` も未実装。`sessions.watch` に購読を外す口が無い。
+- 見るだけのセッション（単位 F）: 端末のターンの途中の書き足しは、セッション記録が変わるまで履歴に出ない。引き取りの session-check の項目は、本物の端末が開いて人間が `/exit` を打つ手順を含むので、まだ走らせていない。Mac の止まり終え待ち（`caffeinate -w`）と Terminal.app は実機で試していない。
+- durun-os の端末（単位 K）: シェルの出力と、葉を閉じて開き直したときの流し直しは、別ポートのサーバーと Electron で撮って確かめた。本物の claude を端末で続ける session-check の項目は、まだ走らせていない。端末の TUI の中の `/clear`・`/branch`・`/resume` で id が変わっても、結び直さない。端末へはフックも MCP もまだ渡していない（渡す口 `--settings`・`--mcp-config` はある）。Mac の node-pty は試していない。
 
 ## 次にすること
 
@@ -94,9 +103,11 @@ pnpm sandbox
 2. 人間に決めてもらうこと（下の「まだ決めていないこと」）を、判断材料を添えて聞く。
 3. セッションを durun-os のサーバーにつなぐ方法は、人間が設計する。判断材料は渡し済み（durun-dashboard の netstat 方式、Claude Code の MCP の置き場所の選択肢、Windows の制約）。
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
-5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、認証の仲介（`safeStorage`）、開発中のアプリの差し替え。どれも、アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に、並べて載せられる。
+5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。開発中のアプリの差し替えは `DURUN_OS_DEV=1` で動く（`hosts/electron/appBuild.ts`、`system/src/devReload.ts`、設計は design.md の「アプリの差し替え」）。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
-7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、H（環境への足跡）、J（アカウント）、K（durun-os の端末）。どれも `feature/durun-os-session-sdk` を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
+7. セッションの sdk の単位（`docs/session-sdk.md` の「実装の順番」）は、D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、H（環境に置くもの）、J（アカウント）、K（durun-os の端末）まで main に入っている。session-check に足した項目のうち本物で走らせていないものは、人間に走らせてもらう。
+8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。
+9. コンテキスト（設計は `docs/context.md`）。「実装の順番」の 1（コンテキストウィンドウの使用量を読めるかの確かめ）と 2（縦に通す 1 本）から始める。会話を durun-os のサーバーにつなぐ方法（3）が先に要る。残量のしきい値の既定の値は、まだ決めていない。
 
 ## まだ決めていないこと
 

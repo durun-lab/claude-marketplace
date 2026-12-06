@@ -1,8 +1,10 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
 import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import { authHost, authManage } from './authClient.ts';
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
+import { PTY_APP, ptyHost } from './pty.ts';
 import { sessionsControl, sessionsHost } from './sessions.ts';
 import { settingsHost } from './settingsClient.ts';
 import type { SystemCtx } from './systemCommands.ts';
@@ -202,6 +204,8 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     liveSessions: caps.has('liveSessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
     resources: caps.has('resources') ? bus.resources : undefined,
     settings: caps.has('settings') ? settingsHost(register) : undefined,
+    pty: caps.has('pty') && appId === PTY_APP ? ptyHost(window.shell.pty, bus.resources) : undefined,
+    auth: caps.has('auth') ? { ...authHost(window.shell.auth, { id: appId, title: mod.manifest.title }), ...(caps.has('auth.manage') ? authManage(window.shell.auth, register) : {}) } : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {
     leafId,
@@ -551,6 +555,71 @@ export const sweepLeaves = async (): Promise<string[]> => {
 export const startLeafWatch = (): (() => void) => {
   const t = setInterval(() => void sweepLeaves(), SWEEP_MS);
   return () => clearInterval(t);
+};
+
+export type ReplaceResult = {
+  /** 起きていて、新しい版で mount し直した葉（落ちていて見えていた葉も含む）。 */
+  remounted: string[];
+  /** 裏で hidden だった葉。古い版を止めて suspended にし、見えたときに新しい版で開く。 */
+  suspended: string[];
+};
+
+/** 葉の要素が、置き場ではなく画面のどこかに付いているか。 */
+const shown = (p: Pooled): boolean => !!p.el.parentElement && p.el.parentElement !== parking;
+
+/**
+ * 開発中のアプリを新しい版に替える。順は、古い版の suspend（保存値）→ dispose → 新しい版を mount。
+ * 木と葉の id は変えず、保存値を ctx.state で渡す。起きている葉だけ mount し直し、hidden の葉は suspended に落として起こさない
+ * （見えたときに新しい版で開く）。suspended の葉は、次に見えたときに登録済みの新しい版で開くので触らない。
+ */
+export const replaceApp = (mod: AppModule): ReplaceResult => {
+  const id = mod.manifest.id;
+  const result: ReplaceResult = { remounted: [], suspended: [] };
+  const targets = [...pool].filter(([, p]) => p.app === id);
+  const stopped: [string, Pooled, boolean][] = [];
+  for (const [leafId, p] of targets) {
+    const dying = p.handle;
+    if (!dying) continue;
+    const awake = life.isAwake(leafId);
+    p.handle = undefined;
+    dying.dispose();
+    p.el.textContent = '';
+    stopped.push([leafId, p, awake]);
+  }
+  registerApp(mod);
+  for (const [leafId, p, awake] of stopped) {
+    if (awake) {
+      startLeaf(leafId, p);
+      result.remounted.push(leafId);
+    } else {
+      life.suspended(leafId);
+      result.suspended.push(leafId);
+    }
+  }
+  // 落ちて「再読み込み」を出している葉は、直した版で自動で立ち上げ直す。
+  for (const [leafId, p] of targets) {
+    if (!p.failed || !shown(p)) continue;
+    clearFailure(p);
+    p.el.textContent = '';
+    p.crashes = 0;
+    startLeaf(leafId, p);
+    result.remounted.push(leafId);
+  }
+  reportCounts();
+  return result;
+};
+
+/** 起きている葉と hidden の葉を全部 dispose して保存値を書く。画面を作り直す前に呼ぶ。葉は suspended になり、作り直した画面で開き直す。 */
+export const flushLeaves = (): void => {
+  for (const [leafId, p] of pool) {
+    const dying = p.handle;
+    if (!dying) continue;
+    p.handle = undefined;
+    dying.dispose();
+    p.el.textContent = '';
+    life.suspended(leafId);
+  }
+  reportCounts();
 };
 
 /** 木から消えた葉を閉じる。 */

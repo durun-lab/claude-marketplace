@@ -13,6 +13,7 @@
 | 枠・タスクバー・並べ方 | `shell/`、`system/` |
 | Electron の窓・ペイン・保存 | `hosts/electron/`、`system/src/types.ts` |
 | MCP のツール・サーバー | `server/` |
+| 言葉の意味（木・葉・持つセッションなど）と識別子 | `docs/glossary.md` |
 
 ## 層と依存の向き
 

@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { AppManifest, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SendMessage, SessionLite, SettingValue, StartOptions } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -34,6 +34,9 @@ export type Workspace = { id: string; name: string; rootId: string };
  * 根は、中の窓を 1 つだけ最大化して持つ自由配置。中の窓の見出しが OS の窓の見出しになる。
  */
 export type OuterWindow = { id: string; rootId: string; bounds: Rect };
+
+/** ホストの窓の上を動く外の窓。x と y はホストの画面の座標、w・h・ox・oy は窓の大きさと掴んだ位置。drop で離した。 */
+export type OuterDrag = { id: string; node: string; x: number; y: number; w: number; h: number; ox: number; oy: number; drop?: boolean };
 
 export type LayoutDoc = {
   version: 2;
@@ -81,6 +84,8 @@ export type LayoutAction =
   | { type: 'outer/open'; node: string; id: string; bounds: Rect }
   | { type: 'outer/close'; id: string }
   | { type: 'outer/bounds'; id: string; bounds: Rect }
+  /** 外の窓の中身をまとめて、ホストの窓の今のデスクトップへ戻す。rect を省くと、外の窓が今ある位置に置く。 */
+  | { type: 'outer/rejoin'; id: string; rect?: Rect }
   | { type: 'ws/add'; name: string }
   | { type: 'ws/switch'; id: string }
   | { type: 'ws/rename'; id: string; name: string }
@@ -118,7 +123,8 @@ export type BusMessage =
   | { kind: 'hello'; epoch: string }
   | { kind: 'event'; name: string; source: string; resource?: string; rev?: number; to: string[] }
   | { kind: 'delta'; resource: string; from: number; to: number; patch: unknown }
-  | { kind: 'reset'; resource: string; rev: number };
+  | { kind: 'reset'; resource: string; rev: number }
+  | { kind: 'osc'; address: string; value: number };
 
 export type BusDecl = { id: string; emits: string[]; subscribes: string[] };
 
@@ -142,6 +148,38 @@ export type ConversationsLink = {
   page: (id: string, opts: PageOptions) => Promise<HistoryPage>;
   interrupt: (id: string) => Promise<void>;
   answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
+  /** POST <id>/<op> の操作（command・compact・clear・fork・rewind・resume・stop・label）。答えの本文をそのまま返す。 */
+  op: (id: string, op: string, body?: unknown) => Promise<unknown>;
+  switchAccount: (id: string, account: string, opts: { confirm?: boolean }) => Promise<SwitchAccountResult>;
+  accounts: () => Promise<Account[]>;
+  addAccount: (opts: AddAccountOptions) => Promise<Account>;
+  removeAccount: (id: string) => Promise<void>;
+  adopt: (id: string) => Promise<Conversation>;
+  release: (id: string, to: 'terminal' | 'external') => Promise<void>;
+};
+
+/** 開発のときだけ、ホストが作った版のアプリ。version が変わるたびに import し直す。 */
+export type DevApp = { id: string; version: string; css: boolean };
+/** reloadLimit は環境変数で決めたときだけ入る。無ければ設定の「デバッグ」の値を使う。 */
+export type DevInfo = { apps: DevApp[]; reloadLimit?: number };
+/** durun-os の端末の HTTP の口。出力は bus の資源 pty/<id> で届く。 */
+export type PtyLink = {
+  list: () => Promise<PtyInfo[]>;
+  open: (opts: { conversation?: string; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
+  write: (id: string, data: string) => Promise<void>;
+  resize: (id: string, cols: number, rows: number) => Promise<void>;
+  kill: (id: string) => Promise<void>;
+};
+
+/** 認証の仲介の窓口。値の権威と許可の確認はメインが持ち、画面は秘密を受け取らない。 */
+export type AuthLink = {
+  list: () => Promise<AuthSnapshot>;
+  request: (app: { id: string; title: string }, provider: string, scope: string) => Promise<boolean>;
+  fetch: (appId: string, provider: string, scope: string, req: BrokeredRequest) => Promise<BrokeredResponse>;
+  setSecret: (provider: string, input: SecretInput) => Promise<void>;
+  removeSecret: (provider: string) => Promise<void>;
+  revoke: (grant: AuthGrant) => Promise<void>;
+  onChange: (fn: (snapshot: AuthSnapshot) => void) => void;
 };
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */
@@ -155,7 +193,9 @@ export type ShellApi = {
   sessions: () => Promise<SessionLite[]>;
   /** 会話（持つセッション）。HTTP はホストが話し、一覧と履歴の差分は bus の資源で届く。 */
   conversations: ConversationsLink;
+  pty: PtyLink;
   bus: BusLink;
+  auth: AuthLink;
   ready: () => void;
   reportSwitch: (ms: number) => void;
   /** 葉の休み方の内訳を知らせる。ホストは全部の窓の分を足して Metrics に載せる。 */
@@ -170,16 +210,23 @@ export type ShellApi = {
     declare: (apps: Pick<AppManifest, 'id' | 'settings'>[]) => void;
     set: (key: string, value: SettingValue) => void;
     reset: (key: string) => void;
+    /** 画像をメインへ渡して保存させ、その項目の値にする。受け付けなければ偽。 */
+    setImage: (key: string, type: string, bytes: ArrayBuffer) => Promise<boolean>;
+    /** URL の画像をメインに取らせて保存させる。取れなければ偽。 */
+    setImageUrl: (key: string, url: string) => Promise<boolean>;
     onChange: (fn: (doc: SettingsDoc) => void) => void;
   };
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
   win: {
-    drag: (id: string, x: number, y: number, ox: number, oy: number) => void;
-    /** 離した。ほかの外の窓の上ならペインかタブとして入る。 */
-    drop: (id: string, x: number, y: number) => void;
+    /** plain が真なら、ほかの外の窓への組み込みとホストへの戻しを見せず、そのまま動かす。 */
+    drag: (id: string, x: number, y: number, ox: number, oy: number, plain?: boolean) => void;
+    /** 離した。ほかの外の窓の上ならペインかタブとして入り、ホストの窓の上ならホストへ戻る。plain なら動かすだけ。 */
+    drop: (id: string, x: number, y: number, ox: number, oy: number, plain?: boolean) => void;
     op: (id: string, op: 'minimize' | 'maximize') => void;
     /** 外の窓がドラッグされてきたとき、この窓のどこに入るか。undefined で消す。 */
     onHint: (fn: (zone: Zone | undefined) => void) => void;
+    /** ホストの窓の上へ外の窓の見出しがドラッグされてきた。行き先はホストの画面が決める。undefined で離れた。 */
+    onOuterDrag: (fn: (d: OuterDrag | undefined) => void) => void;
   };
   /** エージェントが MCP で呼ぶアプリのコマンド。メインが窓の画面へ 1 つずつ渡す。 */
   commands: {
@@ -187,6 +234,13 @@ export type ShellApi = {
     declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
     /** command は「<アプリの id>.<id>」。fn の答えを、ホストがサーバーへ返す。 */
     onCall: (fn: (call: AgentCommandCall) => CommandOutcome) => void;
+  };
+  /** アプリの差し替え。info は開発のときだけ値を返す。 */
+  dev: {
+    info: () => Promise<DevInfo | undefined>;
+    onAppBuilt: (fn: (app: DevApp) => void) => void;
+    /** 画面（レンダラー）を作り直す。古い版のモジュールがメモリに溜まったとき、保存値を書いてから呼ぶ。 */
+    recycle: () => void;
   };
   pane: {
     place: (paneId: string, rect: Rect) => void;

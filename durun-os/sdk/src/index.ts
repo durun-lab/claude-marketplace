@@ -1,5 +1,5 @@
 // アプリが使ってよいものの全部。アプリはこのパッケージだけに依存する（VS Code の vscode.d.ts と同じ考え）。
-import type { ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
+import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
 /** 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。 */
 export type Intent = { action: 'view'; type: string; target?: string };
@@ -22,8 +22,11 @@ export type PaneView = {
   agentDoing?: string;
 };
 
-/** sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。 */
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings';
+/**
+ * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
+ * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
+ */
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -42,8 +45,10 @@ export type SettingValue = string | number | boolean;
 type SettingBase = {
   /** 「範囲.名前」の形。アプリが足す項目は「アプリの id.」で始める。 */
   key: string;
+  /** 項目名。文にせず、機能の名前（名詞）にする。時間・回数・割合は値の側に `unit` で出す。 */
   title: string;
-  description?: string;
+  /** コントロールパネルの左の欄に、この項目を操作しているときだけ出す説明。1〜2 文で、何が起きるかを書く。 */
+  help?: string;
   /** 並べるカテゴリの id。アプリの項目で省くと、そのアプリのカテゴリに入る。 */
   category?: string;
 };
@@ -53,8 +58,10 @@ export type SettingOption = { value: string; label: string; description?: string
 export type SettingSchema =
   | (SettingBase & { type: 'enum'; default: string; options: readonly SettingOption[] })
   | (SettingBase & { type: 'boolean'; default: boolean })
-  | (SettingBase & { type: 'number'; default: number; min?: number; max?: number; step?: number })
-  | (SettingBase & { type: 'string'; default: string });
+  | (SettingBase & { type: 'number'; default: number; min?: number; max?: number; step?: number; /** 値の後ろに出す単位（'分'、'回'、'%'）。 */ unit?: string })
+  | (SettingBase & { type: 'string'; default: string })
+  /** 画像のファイル。値は保存した画像の名前で、空なら画像なし。画像はメインが預かる。 */
+  | (SettingBase & { type: 'image'; default: string });
 
 /** コントロールパネルのカテゴリ（XP のカテゴリの表示に倣う）。 */
 export type SettingCategory = { id: string; title: string; icon: string };
@@ -70,7 +77,49 @@ export type SettingsHost = {
   /** 保存はメインがする。型の合わない値はメインが捨てる。 */
   set: (key: string, value: SettingValue) => void;
   reset: (key: string) => void;
+  /** image 型の項目に画像を渡す。メインが保存し、種類か大きさが合わなければ捨てる。 */
+  setImage: (key: string, file: File) => Promise<void>;
+  /** URL（https のみ）の画像をメインが取って保存する。取れなければ偽。 */
+  setImageUrl: (key: string, url: string) => Promise<boolean>;
+  /** image 型の項目の値を、画面から読める URL にする。空なら undefined。 */
+  imageUrl: (key: string) => string | undefined;
   /** どれかの値が変わったら呼ぶ。解除は dispose のときにシステムがする。 */
+  onChange: (fn: () => void) => void;
+};
+
+// ─── 認証の仲介 ─────────────────────────────────────────────────────────
+// 秘密そのものはアプリに渡さない。アプリは「このプロバイダのこのスコープ」を求め、許されたら仲介の経由で要求を送る（VS Code の AuthenticationProvider と同じ形）。
+
+/** 仲介に頼む要求。ヘッダーの付与と宛先の照合はサーバーがする。 */
+export type BrokeredRequest = { url: string; method?: string; headers?: Record<string, string>; body?: string };
+
+/** 仲介した要求の答え。本文は文字列で、大きすぎると断られる。リダイレクトは辿らず、そのまま返す。 */
+export type BrokeredResponse = { status: number; headers: Record<string, string>; body: string };
+
+/** 許可の記録の 1 行。アプリ × プロバイダ × スコープ。 */
+export type AuthGrant = { app: string; provider: string; scope: string };
+
+/** 登録済みの秘密の見出し。値は含まない。 */
+export type SecretInfo = { provider: string; origins: string[]; header: string };
+
+export type AuthSnapshot = { secrets: SecretInfo[]; grants: AuthGrant[] };
+
+export type SecretInput = { origins: string[]; value: string; header?: string; prefix?: string };
+
+export type AuthHost = {
+  /** 許可を求める。許可済みなら確認を出さずに true。人間が断ると false。 */
+  request: (provider: string, scope: string) => Promise<boolean>;
+  /** 許可済みの provider と scope で要求を送る。宛先が登録した送り先の外、許可が無いときは reject する。 */
+  fetch: (provider: string, scope: string, req: BrokeredRequest) => Promise<BrokeredResponse>;
+};
+
+export type AuthManage = {
+  list: () => Promise<AuthSnapshot>;
+  /** 同じ provider は上書きする。 */
+  setSecret: (provider: string, input: SecretInput) => Promise<void>;
+  removeSecret: (provider: string) => Promise<void>;
+  revoke: (grant: AuthGrant) => Promise<void>;
+  /** 登録か許可が変わったら呼ぶ。 */
   onChange: (fn: () => void) => void;
 };
 
@@ -150,6 +199,8 @@ export type HostFor<M extends AppManifest> = {
   sessions: 'sessions' extends M['capabilities'][number] ? SessionsHost & ('sessions.control' extends M['capabilities'][number] ? SessionsControl : unknown) : undefined;
   liveSessions: 'liveSessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
   settings: 'settings' extends M['capabilities'][number] ? SettingsHost : undefined;
+  pty: 'pty' extends M['capabilities'][number] ? PtyHost : undefined;
+  auth: 'auth' extends M['capabilities'][number] ? AuthHost & ('auth.manage' extends M['capabilities'][number] ? AuthManage : unknown) : undefined;
 };
 
 export type AppContext<M extends AppManifest, S> = {

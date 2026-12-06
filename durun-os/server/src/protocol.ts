@@ -1,4 +1,5 @@
-// サーバーとホスト（Electron のメイン）の間の約束。ホストは型だけを import する。
+// サーバーとホスト（Electron のメイン）の間の約束。ホストは型と定数だけを読む。
+import type { AuthGrant, BrokeredRequest } from '@durun-os/sdk';
 
 export const TOKEN_HEADER = 'x-durun-token';
 export const TOKEN_FILE_NAME = 'native-token';
@@ -9,6 +10,15 @@ export const PATHS = {
   reply: '/api/host/reply/',
   sessions: '/api/host/sessions',
   commands: '/api/host/commands',
+  /** 本文は { port }。0 で OSC の受信を閉じる。 */
+  osc: '/api/host/osc',
+} as const;
+
+export const AUTH_PATHS = {
+  /** POST。メインが持つ秘密と許可の全量を置き換える。サーバーはメモリにだけ持つ。 */
+  state: '/api/host/auth/state',
+  /** POST。本文は AuthFetchBody。 */
+  fetch: '/api/host/auth/fetch',
 } as const;
 
 export type PaneLease = { paneId: string; sessionId: string; expiresAt: number; url: string; title: string };
@@ -57,7 +67,9 @@ export type BusMessage =
   | { kind: 'event'; name: string; source: string; resource?: string; rev?: number; to: string[] }
   | { kind: 'delta'; resource: string; from: number; to: number; patch: unknown }
   /** 続きを渡せない。全量を取り直す。 */
-  | { kind: 'reset'; resource: string; rev: number };
+  | { kind: 'reset'; resource: string; rev: number }
+  /** OSC で届いた入力。保存せず、いまつながっている画面へだけ流す。 */
+  | { kind: 'osc'; address: string; value: number };
 
 export type ResourceSnapshot<V = unknown> = { rev: number; value: V };
 
@@ -67,12 +79,56 @@ export type BusSince = { epoch: string; revs: Record<string, number> };
 /** sessions 資源の差分。 */
 export type SessionsPatch = { upsert: LiveSession[]; remove: string[] };
 
+// ─── durun-os の端末 ─────────────────────────────────────────────
+
+export const PTY_PATHS = {
+  /** GET で一覧、POST で開く（本文は { conversation?, cwd?, cols, rows }）。 */
+  root: '/api/host/ptys',
+  /** <id>/write（{ data }）、<id>/resize（{ cols, rows }）、<id>/kill の頭。どれも POST。 */
+  prefix: '/api/host/ptys/',
+} as const;
+
+/** 資源 pty/<id> の全量。output は覚えている出力の末尾。 */
+export type PtySnapshot = { output: string; alive: boolean; exitCode?: number };
+/** 資源 pty/<id> の差分。出力の続きか、終わり。 */
+export type PtyPatch = { data?: string; exit?: number };
+
 // ─── 会話（持つセッション） ─────────────────────────────────────────────
-// 型は sdk の sessions.ts が持つ。ここは道の名前だけ。
+// 型は sdk の sessions.ts が持つ。ここは道の名前と、ホストが起動する OS の端末の中身だけ。
+
+/** OS の端末を開く起動の中身。サーバー（claude-link の platform）が組み立て、前面にいるホストが起動する。 */
+export type { OsTerminalLaunch } from '@durun-os/claude-link/platform';
 
 export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
-  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt（POST）の頭。 */
+  /**
+   * <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・adopt・release（本文は { to }）・account の頭。
+   * release に launcher: 'caller' を添えると、サーバーは OS の端末を開かず { launch: OsTerminalLaunch } を返す。起動できなければ <id>/release-abort で戻す。
+   */
   prefix: '/api/host/conversations/',
+} as const;
+
+/** POST <id>/<op> で呼ぶ操作のうち、ホストが 1 つの口（conversations:op）で中継するもの。adopt・release・account は専用の口を通す。 */
+export const CONVERSATION_OPS = ['command', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label'] as const;
+export type ConversationOp = (typeof CONVERSATION_OPS)[number];
+// ─── 認証の仲介 ─────────────────────────────────────────────────────────
+
+/** メインが復号してサーバーへ渡す秘密。サーバーはディスクに書かない。 */
+export type BrokerSecret = { provider: string; origins: string[]; header: string; prefix: string; value: string };
+export type AuthState = { secrets: BrokerSecret[]; grants: AuthGrant[] };
+/** 仲介の要求。app はメインが画面から受けた値で、許可の照合に使う。 */
+export type AuthFetchBody = BrokeredRequest & { app: string; provider: string; scope: string };
+
+/** 送り先として登録できるのは https のオリジンだけ。パスや問い合わせは持たせない。サーバーの照合とメインの登録検証が同じ判定を使う。 */
+export const normalizeOrigin = (raw: unknown): string | undefined => {
+  if (typeof raw !== 'string') return undefined;
+  const u = URL.parse(raw);
+  return u && u.protocol === 'https:' && u.origin === raw.replace(/\/$/, '') ? u.origin : undefined;
+};
+
+/** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で消す。会話の切り替えは conversations/<id>/account。 */
+export const ACCOUNT_PATHS = {
+  root: '/api/host/accounts',
+  prefix: '/api/host/accounts/',
 } as const;

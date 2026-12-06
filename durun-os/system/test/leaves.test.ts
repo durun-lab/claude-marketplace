@@ -93,7 +93,7 @@ const counterApp = (id: string, extra: Partial<AppManifest> = {}): AppModule<App
   },
 });
 
-const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0, settings: { version: 1, values: {} } });
+const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0, settings: { version: 2, values: {} } });
 const intent: Intent = { action: 'view', type: 'x' };
 const noop = (): void => undefined;
 const slot = (): HTMLElement => {
@@ -275,4 +275,159 @@ test('ctx.fail で描画後の例外を渡しても、その葉だけが止ま�
   assert.equal(sys.leafCounts().failed, 1);
   assert.equal(sys.leafCounts().active, 1);
   assert.ok(reports.at(-1)?.failed === 1, 'Metrics に内訳が届く');
+});
+
+// ─── 開発中の差し替え ───────────────────────────────────────────────────
+
+/** 版ごとに suspend・dispose・mount を log に残す。保存値は版の 10 倍。 */
+const hotApp = (v: number, extra: Partial<AppManifest> = {}): AppModule =>
+  ({
+    manifest: manifest('hot', extra),
+    mount: (_el: unknown, ctx: AppContext<AppManifest, Counter>) => {
+      log.push(`mount hot@${v} state=${JSON.stringify(ctx.state)}`);
+      return { suspend: () => (log.push(`suspend hot@${v}`), { n: v * 10 }), dispose: () => void log.push(`dispose hot@${v}`) };
+    },
+  }) as unknown as AppModule;
+
+test('差し替えは、古い版の suspend → 保存値 → dispose → 新しい版の mount の順で、保存値を ctx.state で渡す', () => {
+  sys.registerApp(hotApp(1));
+  const b = boot();
+  show(slot(), 'h', 'hot', b);
+  log.length = 0;
+  const r = sys.replaceApp(hotApp(2));
+  assert.deepEqual(log, ['suspend hot@1', 'dispose hot@1', 'mount hot@2 state={"n":10}']);
+  assert.deepEqual(r, { remounted: ['h'], suspended: [] });
+  assert.deepEqual(b.states.h, { version: 1, value: { n: 10 } });
+  assert.equal(sys.isLeafAwake('h'), true, '葉の id は変わらず起きたまま');
+});
+
+test('差し替えで、別のアプリの葉には触らない', () => {
+  sys.registerApp(hotApp(1));
+  const b = boot();
+  show(slot(), 'h', 'hot', b);
+  show(slot(), 'c', 'counter', b);
+  log.length = 0;
+  sys.replaceApp(hotApp(2));
+  assert.ok(!log.some((l) => l.includes('counter')));
+});
+
+test('差し替えで、hidden の葉は古い版を止めて suspended にし、起こさない。見えたら新しい版で開く', () => {
+  sys.registerApp(hotApp(1));
+  const b = boot();
+  const s = slot();
+  show(s, 'h', 'hot', b);
+  sys.hideLeaf(s, 'h');
+  log.length = 0;
+  const r = sys.replaceApp(hotApp(2));
+  assert.deepEqual(log, ['suspend hot@1', 'dispose hot@1'], '新しい版は mount しない');
+  assert.deepEqual(r, { remounted: [], suspended: ['h'] });
+  assert.deepEqual(sys.leafCounts(), { active: 0, hidden: 0, suspended: 1, failed: 0 });
+  assert.equal(sys.isLeafAwake('h'), false);
+  show(slot(), 'h', 'hot', b);
+  assert.equal(log.at(-1), 'mount hot@2 state={"n":10}');
+});
+
+test('差し替えで、suspended の葉は何もせず、見えたときに新しい版で開く', async () => {
+  sys.registerApp(hotApp(1));
+  const b = boot();
+  const s = slot();
+  show(s, 'h', 'hot', b);
+  sys.hideLeaf(s, 'h');
+  t = 5 * MIN;
+  await sys.sweepLeaves();
+  log.length = 0;
+  const r = sys.replaceApp(hotApp(2));
+  assert.deepEqual(log, []);
+  assert.deepEqual(r, { remounted: [], suspended: [] });
+  show(slot(), 'h', 'hot', b);
+  assert.deepEqual(log, ['mount hot@2 state={"n":10}']);
+});
+
+test('差し替えで、落ちて表示されている葉は、直した版で立ち上げ直す', async () => {
+  sys.registerApp({
+    manifest: manifest('fixme'),
+    mount: () => {
+      throw new Error('壊れた版');
+    },
+  } as unknown as AppModule);
+  show(slot(), 'f', 'fixme', boot());
+  await Promise.resolve();
+  assert.equal(sys.leafCounts().failed, 1);
+  const r = sys.replaceApp({ manifest: manifest('fixme'), mount: () => ({ suspend: () => ({ n: 0 }) }) } as unknown as AppModule);
+  assert.deepEqual(r.remounted, ['f']);
+  assert.deepEqual(sys.leafCounts(), { active: 1, hidden: 0, suspended: 0, failed: 0 });
+});
+
+test('flushLeaves は起きている葉と hidden の葉の保存値を書き、suspended にする', () => {
+  sys.registerApp(hotApp(1));
+  const b = boot();
+  const s = slot();
+  show(s, 'h', 'hot', b);
+  show(slot(), 'h2', 'hot', b);
+  sys.hideLeaf(s, 'h');
+  log.length = 0;
+  sys.flushLeaves();
+  assert.deepEqual(log, ['suspend hot@1', 'dispose hot@1', 'suspend hot@1', 'dispose hot@1']);
+  assert.deepEqual(sys.leafCounts(), { active: 0, hidden: 0, suspended: 2, failed: 0 });
+});
+
+type Built = { id: string; version: string; css: boolean };
+const built = (id: string, version: string): Built => ({ id, version, css: false });
+const hotModules: Record<string, AppModule> = {};
+const devDeps = {
+  importModule: async (url: string) => ({ hotApp: hotModules[new URL(url, 'http://x').searchParams.get('v') ?? ''], other: 1 }),
+  applyStyle: () => undefined,
+};
+const devStub = () => {
+  let fire: ((a: Built) => void) | undefined;
+  let recycled = 0;
+  const api = { info: async () => undefined, onAppBuilt: (fn: (a: Built) => void) => void (fire = fn), recycle: () => void recycled++ };
+  return { api, build: (a: Built) => fire?.(a), recycled: () => recycled };
+};
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+test('通知を受けると新しい版を import して差し替える。回数が目安に達したら、保存値を書いて画面を作り直す', async () => {
+  const dr = await import('../src/devReload.ts');
+  sys.registerApp(hotApp(1));
+  show(slot(), 'h', 'hot', boot());
+  hotModules['2'] = hotApp(2);
+  hotModules['3'] = hotApp(3);
+  const stub = devStub();
+  dr.startDevReload(stub.api as never, { apps: [], reloadLimit: 2 }, devDeps);
+  log.length = 0;
+  stub.build(built('hot', '2'));
+  await settle();
+  assert.deepEqual(log, ['suspend hot@1', 'dispose hot@1', 'mount hot@2 state={"n":10}']);
+  assert.equal(stub.recycled(), 0);
+  stub.build(built('hot', '3'));
+  await settle();
+  assert.deepEqual(log.slice(-3), ['mount hot@3 state={"n":20}', 'suspend hot@3', 'dispose hot@3'], '2 回目の差し替えのあと、保存値を書く');
+  assert.equal(stub.recycled(), 1);
+});
+
+test('宣言（manifest）が変わった版は差し替えず、保存値を書いて画面を作り直す', async () => {
+  const dr = await import('../src/devReload.ts');
+  sys.registerApp(hotApp(1));
+  show(slot(), 'h', 'hot', boot());
+  hotModules['9'] = hotApp(9, { title: '名前が変わった' });
+  const stub = devStub();
+  dr.startDevReload(stub.api as never, { apps: [], reloadLimit: 99 }, devDeps);
+  log.length = 0;
+  stub.build(built('hot', '9'));
+  await settle();
+  assert.deepEqual(log, ['suspend hot@1', 'dispose hot@1']);
+  assert.equal(stub.recycled(), 1);
+});
+
+test('AppModule の無いビルドは捨てて、動いている版を残す', async () => {
+  const dr = await import('../src/devReload.ts');
+  sys.registerApp(hotApp(1));
+  show(slot(), 'h', 'hot', boot());
+  const stub = devStub();
+  dr.startDevReload(stub.api as never, { apps: [], reloadLimit: 99 }, { ...devDeps, importModule: async () => ({ x: 1 }) });
+  log.length = 0;
+  stub.build(built('hot', 'bad'));
+  await settle();
+  assert.deepEqual(log, []);
+  assert.equal(sys.isLeafAwake('h'), true);
 });

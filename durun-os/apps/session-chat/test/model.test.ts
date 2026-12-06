@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Can, Conversation, Item } from '@durun-os/sdk';
-import { applyHistory, hookDetail, inputSummary, prependOlder, whyNot } from '../src/model.ts';
+import type { Account, Can, Conversation, Item } from '@durun-os/sdk';
+import { accountLabel, applyAccounts, applyHistory, hookDetail, inputSummary, prependOlder, whyNot } from '../src/model.ts';
 
 const item = (seq: number, extra: Partial<Item> = {}): Item => ({ id: `i${seq}`, seq, kind: 'assistant', at: seq, parts: [], ...extra });
 
@@ -31,4 +31,16 @@ test('入力は 1 行にして長ければ切る', () => {
 
 test('フックの詳細は種類ごとに来た数と来るはずだった数を並べる', () => {
   assert.equal(hookDetail({ state: 'degraded', byEvent: { Stop: { expected: 3, received: 2, failed: 1 } } }), 'Stop 2/3（失敗 1）');
+});
+
+test('見出しのアカウント: ラベルと区分、上限の状態を出し、身元が無ければ分からない', () => {
+  const work: Account = { id: 'p1', label: '仕事', kind: 'profile', group: 'work', limit: { state: 'warning', utilization: 0.82, seenAt: 1 }, identity: { email: 'a@x.com', plan: 'max', seenAt: 1 } };
+  assert.deepEqual(accountLabel({ account: 'p1' } as Conversation, [work]), { text: '仕事（work） 上限が近い 82%', detail: '身元 a@x.com max' });
+  assert.deepEqual(accountLabel({ account: 'default' } as Conversation, [{ id: 'default', label: '既定', kind: 'default' }]), { text: '既定', detail: '身元 分からない' });
+  assert.deepEqual(accountLabel({ account: 'default' } as Conversation, []), { text: '既定', detail: '身元 分からない' });
+});
+
+test('アカウントの差分は同じ id を置き換え、消えたものを除く', () => {
+  const a = (id: string, label = id): Account => ({ id, label, kind: 'profile' });
+  assert.deepEqual(applyAccounts([a('x'), a('y')], { upsert: [a('y', 'Y')], remove: ['x'] }), [a('y', 'Y')]);
 });
