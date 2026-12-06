@@ -1,6 +1,8 @@
 // MCP のツールは durun-os 1 つ。命令は「durun-os <範囲> <操作>」の 2 段で、範囲はアプリの id か os。
 // git や gh、kubectl と同じく、名詞（範囲）の下に動詞（操作）を置き、help で下の段を一覧する。
 
+import type { HostReply } from './protocol.ts';
+
 type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 export type ToolResult = { content: ToolContent[]; isError?: boolean };
 
@@ -20,6 +22,18 @@ const HELP = 'help';
 
 export const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) });
 
+/** ホストの答えをツールの結果にする。 */
+export const replyToResult = (reply: HostReply): ToolResult => {
+  if (reply.error) return text(reply.error, true);
+  const content: ToolContent[] = [];
+  if (reply.text) content.push({ type: 'text', text: reply.text });
+  if (reply.image) content.push({ type: 'image', data: reply.image, mimeType: 'image/png' });
+  return content.length ? { content } : text('ok');
+};
+
+/** 範囲と操作の名前の決まり。小文字とハイフンだけで、操作の help は予約。 */
+export const validName = (scope: string, verb: string): boolean => NAME.test(scope) && NAME.test(verb) && verb !== HELP;
+
 /** 命令の文字列を段に分ける。先頭の durun-os は書いても書かなくてもよい。 */
 export const parseCommand = (command: string): string[] => {
   const parts = command.trim().split(/\s+/).filter(Boolean);
@@ -31,11 +45,14 @@ const usage = (c: Command): string => {
   return [`  durun-os ${c.scope} ${c.verb} — ${c.summary}`, ...args].join('\n');
 };
 
-export const createRegistry = (commands: Command[]) => {
-  for (const c of commands) if (!NAME.test(c.scope) || !NAME.test(c.verb) || c.verb === HELP) throw new Error(`命令の名前が決まりに合わない: ${c.scope} ${c.verb}`);
-  const scopes = [...new Set(commands.map((c) => c.scope))];
+/** 命令の表。アプリの命令はホストがつないでいる間だけあるので、表は呼ぶたびに source から読む。 */
+export const createRegistry = (source: Command[] | (() => Command[])) => {
+  const list = typeof source === 'function' ? source : () => source;
+  for (const c of list()) if (!validName(c.scope, c.verb)) throw new Error(`命令の名前が決まりに合わない: ${c.scope} ${c.verb}`);
 
   const help = (scope?: string): ToolResult => {
+    const commands = list();
+    const scopes = [...new Set(commands.map((c) => c.scope))];
     if (!scope) {
       const lines = scopes.map((s) => `  durun-os ${s} …（${commands.filter((c) => c.scope === s).length} 個の操作）`);
       return text(['durun-os <範囲> <操作> で呼ぶ。範囲ごとの操作は durun-os <範囲> help で読む。', ...lines].join('\n'));
@@ -50,7 +67,7 @@ export const createRegistry = (commands: Command[]) => {
       if (!scope || scope === HELP) return help();
       if (!verb || verb === HELP) return help(scope);
       if (rest.length) return text(`命令は durun-os <範囲> <操作> の 2 段です。引数は args に渡してください: ${rest.join(' ')}`, true);
-      const found = commands.find((c) => c.scope === scope && c.verb === verb);
+      const found = list().find((c) => c.scope === scope && c.verb === verb);
       if (!found) return text(`durun-os ${scope} ${verb} はありません。durun-os ${scope} help で一覧を読んでください。`, true);
       return found.run(sessionId, args);
     },

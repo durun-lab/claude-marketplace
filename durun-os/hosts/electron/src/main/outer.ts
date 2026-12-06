@@ -79,6 +79,12 @@ export const createOuters = (opts: Options) => {
     },
     idOf: (wc: WebContents): string | undefined => [...wins].find(([, w]) => w.webContents === wc)?.[0],
     all: (): BrowserWindow[] => [...wins.values()].filter((w) => !w.isDestroyed()),
+    /** 木の outer の順に並べた外の窓。 */
+    ordered: (): BrowserWindow[] =>
+      (opts.doc().outer ?? []).flatMap((o) => {
+        const w = wins.get(o.id);
+        return w && !w.isDestroyed() ? [w] : [];
+      }),
     /** アプリを終える。外の窓が閉じても、木から外さない（次に開いたとき元の場所に出す）。 */
     quit: (): void => {
       quitting = true;

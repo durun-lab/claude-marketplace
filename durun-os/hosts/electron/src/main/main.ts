@@ -4,10 +4,12 @@ import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
 import type { AppManifest, Rect, SettingValue } from '@durun-os/sdk';
-import { TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { type AppCommands, type HostCall, type HostReply, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { linkBus } from './busLink.ts';
+import { createCommandLink } from './commandLink.ts';
 import { createOuters } from './outer.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
@@ -133,11 +135,19 @@ const outers = createOuters({
   release: (w) => panes.release(w),
 });
 
+const runAgentCommand = createCommandLink(() => [win, ...outers.ordered()].flatMap((w) => (w && !w.isDestroyed() ? [w.webContents] : [])));
+
+const answerAgent = async (c: HostCall): Promise<HostReply> => {
+  if (c.type === 'command') return runAgentCommand(c);
+  if (c.type === 'os') return { text: JSON.stringify(describeWindows(doc), null, 2) };
+  return panes.run(c.paneId, c.sessionId, c.method, c.params ?? {});
+};
+
 let serverStatus: ServerStatus | undefined;
 const link = linkServer({
   base: SERVER,
   tokenFile: join(DATA_DIR, TOKEN_FILE_NAME),
-  onCall: (c) => panes.run(c.paneId, c.sessionId, c.method, c.params ?? {}),
+  onCall: (c) => answerAgent(c),
   onStatus: (s) => {
     serverStatus = s;
     send('server', s);
@@ -166,6 +176,9 @@ const registerIpc = (): void => {
     if (settings.reset(key)) broadcast('settings', settings.doc());
   });
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
+  ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
+    if (e.sender === win?.webContents) link.setCommands(apps);
+  });
   ipcMain.on('state', (e, leafId: string, version: number, value: unknown) => {
     store.saveState(leafId, version, value);
     // 葉が別の窓へ移ったとき、移った先の画面が今の中身で開けるよう、ほかの画面にも知らせる。

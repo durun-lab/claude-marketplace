@@ -35,6 +35,7 @@ pnpm sandbox
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
 | 設定 | `system/src/settings.ts`（システムの項目のスキーマ）、アプリはマニフェストの `settings`、保存はメイン、画面は `apps/control-panel/` |
 | コマンドとキー | system のコマンドの登録と割り当て表（`when` 付き）、アプリのコマンドは `Mounted.commands` |
+| MCP の命令 | `server/src/commands.ts`（表と help）、`appCommands.ts`（アプリと os の命令）、`hostLink.ts`（ホストとの 1 本の道）、ホストの `commandLink.ts`、画面の `shell/src/commands.ts` の `startAgentCommands` |
 | イベントと差分 | `server/src/` の bus（SSE）、ホストの `busLink.ts`、sdk の `ctx.events` と `ctx.host.resources` |
 | スキンと部品 | `ui/src/`（`base.css`、`skins/xp.css`・`skins/98.css`、部品の `*.tsx`）、見本は `apps/ui-gallery/` |
 | シェル | `shell/src/drag.ts`、`regions.ts`、`Frame.tsx`・`Node.tsx`・`Leaf.tsx`・`Taskbar.tsx`・`menus.ts` |
@@ -79,6 +80,7 @@ pnpm sandbox
 - ブラウザの道具の列が、狭い葉ではみ出して隣の窓に重なる。
 - 外の窓: ホストの窓の上で離してもホストへは戻らない（戻すのは右クリックの「別のデスクトップへ」）。右クリックのメニューの最大化・最小化は効かない。外の窓の画面でスクリプトを動かす手段が無く、見出しのドラッグと外の窓の最小化は合成の操作で試していない。
 - スキン: 98 のフォントは MS Sans Serif ではなく Tahoma と MS UI Gothic。XP のメニューとタブの影、XP のスタートメニューの 2 列の形、98 のタスクバーの区切りの線とつまみが無い。壁紙の Bliss はグラデーション。
+- エージェントのアプリのコマンドは、本物のセッションからはまだ試していない（つなぐ方法が未定）。キーのほうは、外へ出した窓の葉へは届かないまま。
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
 - 確認用に立てたサーバーが残ることがある。終わったら止める。
 
@@ -88,7 +90,8 @@ pnpm sandbox
 2. 人間に決めてもらうこと（下の「まだ決めていないこと」）を、判断材料を添えて聞く。
 3. セッションを durun-os のサーバーにつなぐ方法を調べ、案を出して人間に聞く。
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
-5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、認証の仲介（`safeStorage`）、開発中のアプリの差し替え。
+5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、認証の仲介（`safeStorage`）、開発中のアプリの差し替え。どれも、アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に、並べて載せられる。
+6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
 
 ## まだ決めていないこと
 

@@ -41,13 +41,13 @@ g.window = {
 };
 
 const sys = await import('../src/apps.ts');
-const { bindingTable, chordOf, findCommand, resolveBinding, runCommand } = await import('../src/commands.ts');
+const { bindingTable, chordOf, findCommand, invokeCommand, registerCommand, resolveBinding, runCommand } = await import('../src/commands.ts');
 const { DEFAULT_BINDINGS, registerSystemCommands } = await import('../src/systemCommands.ts');
 const { frontLeaves } = await import('../src/layout.ts');
 registerSystemCommands();
 
 const calls: string[] = [];
-let answer: boolean | void = undefined;
+let answer: boolean | string | void = undefined;
 const manifest: AppManifest = {
   id: 'memo',
   title: 'memo',
@@ -150,4 +150,38 @@ test('コマンドが false を返したら、効かなかったものとして�
   answer = false;
   assert.equal(press(docWith(['a']), CTRL_ALT_N), false);
   assert.deepEqual(calls, ['a']);
+});
+
+const AGENT = { kind: 'agent', id: 's1' } as const;
+const ctxOf = (doc: LayoutDoc) => ({ doc: () => doc, dispatch: () => undefined, markSwitch: () => undefined, frontLeaves: () => frontLeaves(doc) });
+
+test('エージェントの呼び出しには、アプリが返した文字列を結果として返す', () => {
+  open('a');
+  answer = 'メモ 3 件';
+  assert.deepEqual(invokeCommand('memo.focus-input', {}, ctxOf(docWith(['a'])), AGENT), { ok: true, text: 'メモ 3 件' });
+});
+
+test('起きている葉がなければ、エージェントには理由を返す', () => {
+  const sa = open('a');
+  sys.hideLeaf(sa, 'a');
+  const r = invokeCommand('memo.focus-input', {}, ctxOf(docWith(['a'])), AGENT);
+  assert.equal(r.ok, false);
+  assert.match(r.ok ? '' : r.reason, /休んでいます/);
+  assert.equal(r.ok ? undefined : r.noTarget, true);
+});
+
+test('confirm のコマンドは、人間には効き、エージェントには断る', () => {
+  let ran = 0;
+  registerCommand({ id: 'test.wipe', title: '消す', args: [], confirm: true, run: () => void ran++ });
+  assert.equal(invokeCommand('test.wipe', {}, undefined, AGENT).ok, false);
+  assert.equal(invokeCommand('test.wipe', {}, undefined, { kind: 'human' }).ok, true);
+  assert.equal(ran, 1);
+});
+
+test('引数が合わなければ理由を返し、例外はエージェントには理由に、人間には投げ直す', () => {
+  registerCommand({ id: 'test.need', title: '要る', args: [{ name: 'n', type: 'number' }], run: () => true });
+  assert.deepEqual(invokeCommand('test.need', {}, undefined, AGENT), { ok: false, reason: 'n が要ります' });
+  registerCommand({ id: 'test.boom', title: '落ちる', args: [], run: () => { throw new Error('boom'); } });
+  assert.match(String((invokeCommand('test.boom', {}, undefined, AGENT) as { reason: string }).reason), /boom/);
+  assert.throws(() => invokeCommand('test.boom', {}, undefined, { kind: 'human' }), /boom/);
 });

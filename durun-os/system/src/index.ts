@@ -3,6 +3,7 @@ export * from './layout.ts';
 export * from './apps.ts';
 export { DEFAULT_SUSPEND_AFTER_MS } from './lifecycle.ts';
 export * from './commands.ts';
+export { describeWindows, type LeafInfo, type WindowsReport } from './describe.ts';
 export { DEFAULT_BINDINGS, nextDesktopName, registerSystemCommands, type SystemCtx } from './systemCommands.ts';
 export { appBusApi, type BusClient, createBusClient } from './bus.ts';
 export * from './settings.ts';

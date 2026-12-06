@@ -8,6 +8,8 @@
 - 保存値の形を変えたら `stateVersion` を上げ、`migrate` で古い版を読み替える。
 - 人が変えたくなる値は、マニフェストの `settings` にスキーマで書く（キーは「アプリの id.」で始める）。コントロールパネルに自動で出る。読み書きと購読は capability `settings` の `ctx.host.settings`。
 - 見た目は `src/style.css` に書き、クラス名はアプリの id で始める。ボタン・入力・一覧・タブなどは sdk の部品を使い、色はトークン（`var(--face)` `var(--window)` `var(--hilite)` など）で書く。スキン（XP と 98）を替えても馴染むようにするため。部品の一覧は `apps/ui-gallery/`。
-- エージェントから呼べる操作は、セッションから `durun-os <アプリの id> <操作>` で呼ぶ。操作の名前は動詞で、小文字とハイフンだけにする（設計書の「命令の決まり」）。MCP のツールをアプリで足さない。
+- 外から呼べる操作は、マニフェストの `commands` に宣言し、`mount` が返す `commands` に実行する関数を書く。宣言するだけで、キー（`key`）とセッションの `durun-os <アプリの id> <操作>` の両方から呼べる。操作の名前は動詞で、小文字とハイフンだけにする（設計書の「命令の決まり」）。MCP のツールをアプリで足さない。
+  - 関数が文字列を返すと、エージェントにはそれが結果として渡る。`false` は「効かなかった」。
+  - 消すなど取り返しのつかない操作は `confirm: true` にする。人間の確認の画面ができるまで、エージェントからは呼べない。
 - 新しいアプリを載せるには、`hosts/electron/src/renderer/entry.ts` の一覧と `hosts/electron/package.json` の依存に足す。
 - 例: `apps/notes/`（storage と stateVersion、アプリの設定の項目）、`apps/control-panel/`（settings）、`apps/browser/`（browserPane）、`apps/session-chat/`（互換のアプリ）。

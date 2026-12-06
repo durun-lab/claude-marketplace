@@ -4,7 +4,9 @@ import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
 import { handleMcp } from './mcp.ts';
-import { answerCall, setLeases, streamHost } from './panes.ts';
+import { setAppCommands } from './appCommands.ts';
+import { answerCall, streamHost } from './hostLink.ts';
+import { setLeases } from './panes.ts';
 import { BUS_PATHS, PATHS } from './protocol.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
 import { issueToken } from './token.ts';
@@ -75,7 +77,8 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
     const r = emitFromBody(bus, body);
     return r.error ? json(res, { error: r.error }, r.status) : void res.writeHead(r.status).end();
   }
-  if (path === PATHS.leases)return void (setLeases(body), res.writeHead(204).end());
+  if (path === PATHS.leases) return void (setLeases(body), res.writeHead(204).end());
+  if (path === PATHS.commands) return void (setAppCommands(body), res.writeHead(204).end());
   if (path.startsWith(PATHS.reply)) return void res.writeHead(answerCall(path.slice(PATHS.reply.length), body) ? 204 : 404).end();
   throw new HttpError(404, 'not found');
 };

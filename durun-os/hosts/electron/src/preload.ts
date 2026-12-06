@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { History, LayoutDoc, ShellApi } from '@durun-os/system/types';
+import type { AgentCommandCall, History, LayoutDoc, ShellApi } from '@durun-os/system/types';
 
 const on = <T>(channel: string, fn: (v: T) => void): void => {
   ipcRenderer.on(channel, (_e, v: T) => fn(v));
@@ -37,6 +37,10 @@ const api: ShellApi = {
     drop: (id, x, y) => ipcRenderer.send('win:drop', id, x, y),
     op: (id, op) => ipcRenderer.send('win:op', id, op),
     onHint: (fn) => on('drop:hint', fn),
+  },
+  commands: {
+    declare: (apps) => ipcRenderer.send('commands:declare', apps),
+    onCall: (fn) => on<AgentCommandCall & { id: string }>('command:call', ({ id, ...call }) => ipcRenderer.send('command:reply', id, fn(call))),
   },
   pane: {
     place: (id, rect) => ipcRenderer.send('pane:place', id, rect),

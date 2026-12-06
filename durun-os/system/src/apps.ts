@@ -174,7 +174,7 @@ export type LeafHandle = {
   dispose: (save?: boolean) => void;
   setVisible: (visible: boolean) => void;
   /** アプリのコマンドを実行する。このアプリが持っていないコマンドは undefined。 */
-  command: (id: string, args: Record<string, unknown>) => boolean | undefined;
+  command: (id: string, args: Record<string, unknown>) => boolean | string | undefined;
 };
 
 export type MountHooks = { fail: (error: unknown) => void; discardState?: boolean };
@@ -230,7 +230,8 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
       const fn = mounted.commands?.[id];
       if (!fn) return undefined;
       try {
-        return fn(args) !== false;
+        const r = fn(args);
+        return typeof r === 'string' ? r : r !== false;
       } catch (e) {
         hooks.fail(e);
         return false;
@@ -299,14 +300,15 @@ export const leafCounts = (): LeafCounts => life.counts();
  * アプリのコマンドを、そのアプリの起きている葉へ届ける。front は手前の葉から並べた葉の id（frontLeaves）で、先に当たる葉が受ける。
  * front に無い葉（別のデスクトップの keepAlive など）は後ろに回す。起きている葉がない、またはコマンドを持たないときは false。
  */
-export const runAppCommand = (front: readonly string[], appId: string, localId: string, args: Record<string, unknown>): boolean => {
+/** 受ける葉がこの画面に無ければ null。外へ出した窓の画面がほかにあるとき、呼び手が次の画面へ回すため。 */
+export const runAppCommand = (front: readonly string[], appId: string, localId: string, args: Record<string, unknown>): boolean | string | null => {
   for (const leafId of new Set([...front, ...pool.keys()])) {
     const p = pool.get(leafId);
     if (p?.app !== appId || !life.isAwake(leafId)) continue;
     const r = p.handle?.command(localId, args);
     if (r !== undefined) return r;
   }
-  return false;
+  return null;
 };
 
 /** 起きている葉を持つアプリ。サーバーのバスは、ここに無いアプリへイベントを配らない。 */
