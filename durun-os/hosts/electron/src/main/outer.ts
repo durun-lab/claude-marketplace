@@ -1,18 +1,24 @@
 // ホストの窓の外へ出した窓。木の outer に合わせて OS の窓を開け閉めし、見出しのドラッグで画面の上を動かす。
 // ほかの外の窓の上で離したら、その窓の 1 組のタイルにペインかタブとして入れる。
+// ホストの窓の上では、位置をホストの画面へ中継し、ホストの中でのドラッグと同じ判定で行き先を決めて入れてもらう。
 import type { BrowserWindow, WebContents } from 'electron';
 import type { Rect } from '@durun-os/sdk';
 import { paneZoneAt } from '@durun-os/system/layout';
-import type { LayoutAction, LayoutDoc, OuterWindow, Zone } from '@durun-os/system/types';
+import type { LayoutAction, LayoutDoc, OuterDrag, OuterWindow, Zone } from '@durun-os/system/types';
 
 type Options = {
   doc: () => LayoutDoc;
   apply: (a: LayoutAction) => void;
   /** 外の窓の OS の窓を作る。シェルを読み込み、見出しの無い窓にする。 */
   create: (o: OuterWindow) => BrowserWindow;
+  /** ホストの窓。外の窓をこの上で離すと、ホストへ戻す。 */
+  host: () => BrowserWindow | null;
   /** 閉じる窓に載っているペインを逃がす。 */
   release: (w: BrowserWindow) => void;
 };
+
+/** ホストの組み替えを見せる間、掴んでいる窓は消しておく（Chrome がタブの列へ戻すときと同じ）。0 にせず、ポインタを受け続けさせる。 */
+const HIDDEN_OPACITY = 0.01;
 
 const inside = (b: Rect, x: number, y: number): boolean => x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
 
@@ -59,6 +65,38 @@ export const createOuters = (opts: Options) => {
   };
 
   /** 外の窓の根が最大化して持つ、ただ 1 つの中の窓。 */
+  /** ポインタ（画面の座標）がホストの窓の中なら、ホストの画面の座標。 */
+  const hostAt = (x: number, y: number): { w: BrowserWindow; x: number; y: number } | undefined => {
+    const w = opts.host();
+    if (!w || w.isDestroyed() || w.isMinimized() || !w.isVisible()) return undefined;
+    const b = w.getContentBounds();
+    return inside(b, x, y) ? { w, x: x - b.x, y: y - b.y } : undefined;
+  };
+  /** いまホストの画面へ中継している外の窓。 */
+  let overHost: string | undefined;
+  const leaveHost = (): void => {
+    if (!overHost) return;
+    const w = wins.get(overHost);
+    if (w && !w.isDestroyed()) w.setOpacity(1);
+    const h = opts.host();
+    if (h && !h.isDestroyed()) h.webContents.send('outer:drag', undefined);
+    overHost = undefined;
+  };
+  /** ホストの画面へ位置を送る。ホストの中で掴んだ窓から始まったドラッグ（引き抜いた直後）は、ホストの画面が自分で判定するので送らない。 */
+  const relayToHost = (id: string, x: number, y: number, ox: number, oy: number, drop: boolean): boolean => {
+    const at = hostAt(x, y);
+    const node = tileOf(id);
+    const w = wins.get(id);
+    if (!at || !node || !w || w.isDestroyed()) return false;
+    const b = w.getContentBounds();
+    const d: OuterDrag = { id, node, x: at.x, y: at.y, w: b.width, h: b.height, ox, oy, drop };
+    overHost = id;
+    w.setOpacity(HIDDEN_OPACITY);
+    at.w.webContents.send('outer:drag', d);
+    if (drop) overHost = undefined;
+    return true;
+  };
+
   const tileOf = (id: string): string | undefined => {
     const d = opts.doc();
     const root = d.nodes[d.outer?.find((o) => o.id === id)?.rootId ?? ''];
@@ -70,6 +108,8 @@ export const createOuters = (opts: Options) => {
     sync: (): void => {
       const list = opts.doc().outer ?? [];
       for (const o of list) if (!wins.has(o.id)) open(o);
+      // ホストの上で離したのに戻らなかった窓（当てられなかったとき）は、見えるように戻す。
+      for (const [id, w] of wins) if (id !== overHost && !w.isDestroyed() && w.getOpacity() < 1) w.setOpacity(1);
       for (const [id, w] of wins) {
         if (list.some((o) => o.id === id)) continue;
         closing.add(id);
@@ -89,7 +129,8 @@ export const createOuters = (opts: Options) => {
     quit: (): void => {
       quitting = true;
     },
-    drag: (id: string, x: number, y: number, ox: number, oy: number, plain = false): void => {
+    /** relay が真なら、ホストの窓の上でホストの画面へ位置を中継する。plain が真なら、組み込みも中継もせずそのまま動かす。 */
+    drag: (id: string, x: number, y: number, ox: number, oy: number, relay: boolean, plain = false): void => {
       const w = wins.get(id);
       if (!w || w.isDestroyed()) return;
       if (w.isMaximized()) w.unmaximize();
@@ -104,11 +145,16 @@ export const createOuters = (opts: Options) => {
       if (plain) return;
       const t = targetAt(id, x, y);
       hint(t?.id, t?.zone);
+      if (!t && relay && relayToHost(id, x, y, ox, oy, false)) return;
+      leaveHost();
     },
-    drop: (id: string, x: number, y: number, plain = false): void => {
+    drop: (id: string, x: number, y: number, ox: number, oy: number, relay: boolean, plain = false): void => {
       dragSizes.delete(id);
       const t = plain ? undefined : targetAt(id, x, y);
       hint(undefined);
+      // 入れる先はホストの画面が決めて木へ送る。木が届いて外の窓が閉じるまで、消したままにする。
+      if (!plain && !t && relay && relayToHost(id, x, y, ox, oy, true)) return;
+      leaveHost();
       const node = tileOf(id);
       const target = t && tileOf(t.id);
       if (node && target) return opts.apply({ type: 'relocate', node, to: { kind: 'dock', target, zone: t.zone } });

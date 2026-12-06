@@ -1,0 +1,56 @@
+# durun-os 用語集
+
+文書とコードで使う言葉の意味。右の列はコードの識別子。新しい用語を足すときはここへ 1〜2 行で書き、同じものを別の言葉で呼ばない。
+
+## 画面の構造
+
+| 用語 | 識別子 | 意味 |
+|---|---|---|
+| 作業場 | — | durun-os 全体のこと（人間とエージェントが同じ場所で働く）。次のデスクトップとは別で、レイアウトの単位としては使わない |
+| デスクトップ | `Workspace` | 仮想デスクトップ。1 つごとに木の根を 1 つ持つ。コードは `workspace`、文書は「デスクトップ」 |
+| 木 | `LayoutDoc`、`LayoutNode` | レイアウト全体。葉と枝でできる。変更は必ず `LayoutAction` に通す |
+| 葉 | `LeafNode`、leaf | 木の末端。アプリ 1 つと、開き直す `Intent` を持つ |
+| 枝 | `ContainerNode`、container | 子を並べる節。並べ方（`ContainerLayout`）は `free`・`split`・`tabs`・`grid` |
+| タブ | `tabs`、`TabsProps` | 枝の並べ方の 1 つ。子のうち 1 つだけを出す |
+| 整列 | `arrange.ts` | 自由配置の枠が、辺を共有してタイルのように揃っている状態。画面の大きさが変わっても割合を保つ（`fitRects`） |
+| 空き | `arrange.ts` | 整列した枠の中にできた空の長方形。1 つだけのときに限り、枠を伸ばして埋められる |
+| 外の窓 | `OuterWindow` | ホストの窓の外へ出した、OS の窓。木の一部を根にして持つ |
+| ペイン | pane、`PaneView` | ブラウザペイン。ホストが持つ `WebContentsView`。葉の中身として置き、貸し出し（lease）でセッションに操作させる |
+| 休ませる | `hidden`、`suspended`、`failed` | 見えない葉の段階。`hidden` は要素を残して止め、`suspended` は保存値を取って要素の中身を捨てる。`failed` は例外で止まった状態で別扱い |
+| 起きている葉 | `isLeafAwake` | `active` の葉だけ。イベントの配信先を絞る |
+
+## アプリとシステム
+
+| 用語 | 識別子 | 意味 |
+|---|---|---|
+| アプリ | `defineApp`、`AppId` | マニフェストと mount でできる、葉に載る部品。依存は `@durun-os/sdk` だけ |
+| Intent | `Intent` | 「何をどう開くか」の要求。葉に持たせて、開き直しや通知から開くのに使う |
+| capability | マニフェストの `capabilities` | アプリが宣言した、ホストの機能の窓口（`storage`・`notify`・`open` など）。宣言したものだけ受け取る |
+| ホスト | `hosts/electron` | 窓・通知・保存・ブラウザペインなど OS に近い機能を持つ層 |
+| システム | `system/` | 登録・起動・木・保存・コマンド・イベントを持つ層。ホストとの約束は `system/src/types.ts` |
+| 資源 | resource、`defineResource` | サーバーが持つ、名前で読める値（例: `conversations`）。画面は一覧と差分で追う |
+| rev | `rev` | 資源ごとの版の番号。再接続したとき、続きの差分だけを受け取るのに使う |
+| 命令 | `Command`、`durun-os <範囲> <操作>` | MCP の唯一のツール `durun-os` から呼ぶ操作。範囲はアプリの id か `os` |
+
+## セッション
+
+| 用語 | 識別子 | 意味 |
+|---|---|---|
+| 会話 | `Conversation`、`ConversationId` | durun-os が表に持つ Claude Code の 1 つながりの会話。id は durun-os が決め、中身の Claude Code の session id は `segments` が持つ |
+| segments | `segments` の表 | 会話に属する Claude Code の session id の列と、会話ログの場所。`/clear` や再開で session id が変わっても、会話の id は変わらない |
+| 持つセッション | `ownership: 'owned'`、`driver` | durun-os が Agent SDK の `query()` で起動し、発言・権限の答え・compact などを握るセッション |
+| 見るだけのセッション | `ownership: 'observed'` | 人間が端末などで起動したもの。会話ログとセッション記録から一覧と状態だけを読み、操作はしない |
+| 引き取り | `adopt`（端末へ戻すのは `release`、区切りの `ended_by = 'release'`） | 見るだけのセッションを、止まり終えたのを確かめてから `resume` し、持つセッションにすること |
+| 書き手 | `sdk`・`terminal`・`none` | 会話ログに書くプロセス。会話ごとに 1 つだけにして、2 つが同時に書かないようにする |
+| 送信 | `Delivery`、`Sender` | 発言を会話へ届ける操作と、その列。送り手は `human`・`app`・`agent`・`workflow` |
+| 確認待ち | `Pending` | 権限や質問への答えを待っている状態。答えるまで残す |
+| フック | `HookEvent`、`HookHealth` | Claude Code のイベントの通知。状態の根拠にはせず、来るはずの数と照らして欠けを `HookHealth` に出す |
+| 環境に置くもの | `docs/session-sdk.md` の同名の節 | durun-os が利用者の環境に置いてよい場所の決まり。データディレクトリ、プラグイン 1 つ（`session-link`）、起動の引数の 3 か所に収める |
+
+## 文書でそろえた言葉
+
+- 「作業場」は durun-os 全体を指すときだけ使う。レイアウトの単位は「デスクトップ」にそろえた（`design.md` の `LayoutDoc` のコメントを直した）。
+- 「足跡」は「環境に置くもの」にそろえた。
+- 次の言い回しの揺れは、意味が文脈で分かるので直していない。見つけたら上の言葉にそろえる。
+  - 会話と「セッション」: 利用者の目に見える単位は「会話」、Claude Code のプロセスや session id を指すときは「セッション」。
+  - 窓: 枠（`frame`、自由配置の中の子）、外の窓（OS の窓）、ホストの窓（Electron のウィンドウ）を使い分ける。

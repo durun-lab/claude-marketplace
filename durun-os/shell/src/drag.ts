@@ -2,7 +2,7 @@
 // どこへ置くかは regions.ts が、掴んでいる窓が無いとしたときの配置で決める。
 // 窓がこの画面の外へ大きくはみ出したら、その場で OS の窓として切り離し、離すまでポインタに付いて動かす（Chrome のタブを引き抜くのと同じ）。
 import type { Rect } from '@durun-os/sdk';
-import { type ClickMark, DRAG_THRESHOLD, type Edge, type FreeProps, isDoubleClick, type LayoutAction, type LayoutDoc, moveModeOf, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
+import { type ClickMark, DRAG_THRESHOLD, type Edge, type FreeProps, isDoubleClick, type LayoutAction, type LayoutDoc, moveModeOf, type OuterDrag, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
 import { dispatch, rootOf, setPreview, shellState } from './ctx.ts';
 import { type MenuItem, openMenu } from './Menu.tsx';
 import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot, tileShapes } from './regions.ts';
@@ -143,11 +143,11 @@ const outsideRatio = (g: Grab, ev: PointerEvent): number => {
 };
 const pointerOut = (ev: PointerEvent): boolean => ev.clientX < 0 || ev.clientY < 0 || ev.clientX >= window.innerWidth || ev.clientY >= window.innerHeight;
 /** ポインタが画面の外にあり、窓が設定の割合よりはみ出したら切り離す。戻すのは、ポインタが画面に戻り、はみ出しが次の割合を割ったとき。 */
-const tearOffRatio = (): number => Number(setting('windows.tearOffRatio'));
+const tearOffRatio = (): number => Number(setting('windows.tearOffThreshold')) / 100;
 const TEAR_BACK = 0.3;
 const newWinId = (): string => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** 外へ出した窓の見出しを掴んで、OS の窓そのものを動かす。整列のボタンなら、ほかの外の窓の上で離すと、その窓のペインかタブになる。 */
+/** 外へ出した窓の見出しを掴んで、OS の窓そのものを動かす。整列のボタンなら、ほかの外の窓の上で離すとその窓のペインかタブになり、ホストの窓の上で離すとホストへ戻る。 */
 export const dragOuter = (e: PointerEvent, id: string, clicks: TitleClicks = {}): void => {
   const mode = moveModeOf(e.button, swapped());
   if (!mode) return;
@@ -163,7 +163,7 @@ export const dragOuter = (e: PointerEvent, id: string, clicks: TitleClicks = {})
       window.shell.win.drag(id, ev.screenX, ev.screenY, ox, oy, plain);
     },
     (_dx, _dy, ev) => {
-      if (moved) return window.shell.win.drop(id, ev.screenX, ev.screenY, plain);
+      if (moved) return window.shell.win.drop(id, ev.screenX, ev.screenY, ox, oy, plain);
       if (e.button === 2) return clicks.menu && openMenu(e.clientX, e.clientY, clicks.menu());
       if (clicks.onDouble && doubleClicked(id, e)) clicks.onDouble();
     },
@@ -193,6 +193,17 @@ const grabOf = (base: LayoutDoc, node: string, from: HTMLElement | undefined, x:
   const h = r?.height ? r.height + FRAME_CHROME_H : DEFAULT_FLOAT[1];
   const ox = r ? Math.min(Math.max(x - r.left, GRAB_MIN_X), w - GRAB_W) : GRAB_MIN_X;
   return { w, h, ox, oy: TITLE_H / 2 };
+};
+
+/** ポインタの下の行き先を決め、塗り分けと、離したときと同じ配置を描く。ホストの中のドラッグと、外の窓を戻すドラッグで共有する。 */
+const liveStep = (base: LayoutDoc, snap: Snapshot, node: string, grab: Grab, x: number, y: number, prev: LayoutAction | undefined): { action: LayoutAction | undefined; ws: string | undefined } => {
+  const region = regionAt(base, snap, node, x, y);
+  const ws = region?.kind === 'ws' ? region.id : undefined;
+  markWs(region?.kind === 'ws' ? region.el : undefined);
+  const action = region && region.kind !== 'ws' ? actionFor(base, snap, node, region, grab, x, y) : prev;
+  showShapes(region && region.kind !== 'ws' ? regionShapes(region, snap) : []);
+  setPreview(action && !ws ? reduce(base, action, newPreviewId) : base);
+  return { action, ws };
 };
 
 let previewId = 0;
@@ -286,15 +297,11 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       if (!snap) return;
       if (mode === 'plain') {
         // そのまま動かす。ポインタの下の窓や端を見ず、掴んだ位置のまま置く。
+        ws = undefined;
         action = actionFor(base, snap, node, { kind: 'desk' }, grab, ev.clientX, ev.clientY);
         return setPreview(action ? reduce(base, action, newPreviewId) : base);
       }
-      const region = regionAt(base, snap, node, ev.clientX, ev.clientY);
-      ws = region?.kind === 'ws' ? region.id : undefined;
-      markWs(region?.kind === 'ws' ? region.el : undefined);
-      if (region && region.kind !== 'ws') action = actionFor(base, snap, node, region, grab, ev.clientX, ev.clientY);
-      showShapes(region && region.kind !== 'ws' ? regionShapes(region, snap) : []);
-      setPreview(action && !ws ? reduce(base, action, newPreviewId) : base);
+      ({ action, ws } = liveStep(base, snap, node, grab, ev.clientX, ev.clientY, action));
     },
     (_dx, _dy, ev) => {
       markWs(undefined);
@@ -307,7 +314,7 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       if (torn) {
         // 離した後も、木が届くまでは切り離した後の木を描き続ける。
         dropped = true;
-        return window.shell.win.drop(torn, ev.screenX, ev.screenY, mode === 'plain');
+        return window.shell.win.drop(torn, ev.screenX, ev.screenY, grab?.ox ?? 0, grab?.oy ?? 0, mode === 'plain');
       }
       const final: LayoutAction | undefined = ws ? { type: 'ws/send', node, id: ws } : action;
       if (!final) return setPreview(undefined);
@@ -316,4 +323,38 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
     },
     e.button,
   );
+};
+
+/** 外の窓をホストの窓の上へ持ってきている間の、行き先の判定。 */
+let fromOuter: { id: string; snap?: Snapshot; action?: LayoutAction; ws?: string } | undefined;
+
+/**
+ * 外の窓の見出しがホストの窓の上を動いている（メインが位置を中継する）。ホストの中で掴んだときと同じ 9 領域で行き先を決めて描き、離したら入れる。
+ * 外の窓の中身（ペインやタブを含む 1 組のタイル）をまとめて 1 つの窓として扱う。
+ */
+export const onOuterDrag = (d: OuterDrag | undefined): void => {
+  if (!d) {
+    if (!fromOuter) return;
+    fromOuter = undefined;
+    markWs(undefined);
+    showShapes([]);
+    setDragging(false);
+    setPreview(undefined);
+    return;
+  }
+  const base = shellState.doc;
+  if (fromOuter?.id !== d.id) fromOuter = { id: d.id };
+  setDragging(true);
+  fromOuter.snap ??= takeSnapshot(base, d.node);
+  const grab: Grab = { w: d.w, h: d.h, ox: d.ox, oy: d.oy };
+  if (fromOuter.snap) Object.assign(fromOuter, liveStep(base, fromOuter.snap, d.node, grab, d.x, d.y, fromOuter.action));
+  if (!d.drop) return;
+  const { ws, action } = fromOuter;
+  fromOuter = undefined;
+  markWs(undefined);
+  showShapes([]);
+  setDragging(false);
+  dropped = true;
+  // 行き先が決まらなかったときも、外の窓の今の位置でホストへ戻す。
+  dispatch(ws ? { type: 'ws/send', node: d.node, id: ws } : (action ?? { type: 'outer/rejoin', id: d.id }));
 };
