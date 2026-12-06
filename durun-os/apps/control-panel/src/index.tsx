@@ -14,6 +14,7 @@ import {
   LinkButton,
   MenuBar,
   type SettingCategory,
+  type SettingSchema,
   type SettingsHost,
   SplitView,
   StatusBar,
@@ -60,7 +61,9 @@ type Host = { settings: SettingsHost; auth: AuthHost & AuthManage };
 
 const categoriesOf = (host: Host): SettingCategory[] => [...host.settings.categories(), AUTH_CATEGORY];
 
-const Fields = ({ host, category }: { host: Host; category: string }) =>
+type OnActive = (key: string | undefined) => void;
+
+const Fields = ({ host, category, onActive }: { host: Host; category: string; onActive: OnActive }) =>
   category === AUTH_CATEGORY.id ? (
     <AuthSection auth={host.auth} />
   ) : (
@@ -69,7 +72,7 @@ const Fields = ({ host, category }: { host: Host; category: string }) =>
         .schemas()
         .filter((s) => s.category === category)
         .map((s) => (
-          <Field key={s.key} schema={s} settings={host.settings} />
+          <Field key={s.key} schema={s} settings={host.settings} onActive={onActive} />
         ))}
     </div>
   );
@@ -82,7 +85,7 @@ const Home = ({ categories, model }: { categories: SettingCategory[]; model: Mod
   </IconGrid>
 );
 
-const Body = ({ host, model }: { host: Host; model: Model }) => {
+const Body = ({ host, model, onActive }: { host: Host; model: Model; onActive: OnActive }) => {
   const s = model.get();
   const categories = categoriesOf(host);
   if (s.view === 'classic') {
@@ -93,7 +96,7 @@ const Body = ({ host, model }: { host: Host; model: Model }) => {
             <Heading level={2} icon={c.icon}>
               {c.title}
             </Heading>
-            <Fields host={host} category={c.id} />
+            <Fields host={host} category={c.id} onActive={onActive} />
           </section>
         ))}
       </>
@@ -104,15 +107,24 @@ const Body = ({ host, model }: { host: Host; model: Model }) => {
   return (
     <>
       <Heading icon={cat.icon}>{cat.title}</Heading>
-      <Fields host={host} category={cat.id} />
+      <Fields host={host} category={cat.id} onActive={onActive} />
     </>
   );
 };
 
-const SidePane = ({ host, model, current }: { host: Host; model: Model; current?: SettingCategory }) => {
+/** 操作中の項目のヘルプ。何も操作していないか、help を持たない項目なら出さない。 */
+const HelpBox = ({ schema }: { schema?: SettingSchema }) =>
+  schema?.help ? (
+    <TaskBox title={schema.title}>
+      <p class="ui-taskbox-text">{schema.help}</p>
+    </TaskBox>
+  ) : null;
+
+const SidePane = ({ host, model, current, active }: { host: Host; model: Model; current?: SettingCategory; active?: SettingSchema }) => {
   const classic = model.get().view === 'classic';
   return (
     <>
+      <HelpBox schema={active} />
       <TaskBox title={ROOT}>
         <LinkButton onClick={() => model.setView(classic ? 'category' : 'classic')}>{classic ? 'カテゴリの表示に切り替える' : 'クラシック表示に切り替える'}</LinkButton>
       </TaskBox>
@@ -138,6 +150,9 @@ const View = ({ host, model }: { host: Host; model: Model }) => {
   const categories = categoriesOf(host);
   const cat = categories.find((c) => c.id === s.category);
   const classic = s.view === 'classic';
+  const [activeKey, onActive] = useState<string | undefined>();
+  // 見えていない分野の項目のヘルプは出さない（分野を移ると行ごと消え、focusout が来ないため）。
+  const active = host.settings.schemas().find((x) => x.key === activeKey && (classic || x.category === cat?.id));
   const count = classic ? host.settings.schemas().length : cat ? host.settings.schemas().filter((x) => x.category === cat.id).length : categories.length;
   return (
     <div class="control-panel">
@@ -155,8 +170,8 @@ const View = ({ host, model }: { host: Host; model: Model }) => {
       />
       <Toolbar items={[{ id: 'back', icon: '←', label: '戻る', disabled: classic || !cat, onClick: model.home }]} />
       <AddressBar label="アドレス" value={!classic && cat ? `${ROOT} › ${cat.title}` : ROOT} />
-      <SplitView side={<SidePane host={host} model={model} current={cat} />}>
-        <Body host={host} model={model} />
+      <SplitView side={<SidePane host={host} model={model} current={cat} active={active} />}>
+        <Body host={host} model={model} onActive={onActive} />
       </SplitView>
       <StatusBar fields={[{ text: !classic && cat?.id === AUTH_CATEGORY.id ? AUTH_CATEGORY.title : `${count} ${classic || cat ? '件の設定' : '個のオブジェクト'}`, fill: true }]} />
     </div>

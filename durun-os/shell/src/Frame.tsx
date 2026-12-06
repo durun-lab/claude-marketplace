@@ -25,8 +25,10 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
   /** 見出しを掴むと、掴んでいる間から枠そのものが動き、ほかの葉の上では組み込まれた配置を描く。 */
   const moveTitle = (e: PointerEvent): void => {
     if ((e.target as HTMLElement).closest('button')) return;
-    if (win) dragOuter(e, win);
-    else dragLive(e, id);
+    // ダブルクリックは、ポインタを文書の根に捕まえるため見出しの dblclick が届かないので、ここで数える。
+    const clicks = { onDouble: toggleMax, menu: () => frameMenu(doc, parent, id) };
+    if (win) dragOuter(e, win, clicks);
+    else dragLive(e, id, undefined, undefined, clicks);
   };
 
   /** 縁を掴むと大きさを変える。辺を共有する枠（整列しているとき）は、タイルの仕切りと同じく一緒に動く。 */
@@ -52,7 +54,6 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
         icon={iconOf(doc, id)}
         title={titleOf(doc, id)}
         onPointerDown={moveTitle}
-        onDblClick={toggleMax}
         onContextMenu={onContext(() => frameMenu(doc, parent, id))}
         buttons={[
           <TitleButton key="min" kind="min" onClick={minimize} />,

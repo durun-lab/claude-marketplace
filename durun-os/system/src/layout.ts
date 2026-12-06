@@ -157,6 +157,26 @@ const openOuter = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'outer/open'
   return { ...put(detach(doc, a.node), box(rootId, 'free', [a.node], props)), outer: [...(doc.outer ?? []), w] };
 };
 
+/** 見出しの掴める幅と高さ。戻した窓の見出しがデスクトップの中に残るよう寄せるときに使う。 */
+const REJOIN_GRAB = { width: 120, height: 28 };
+
+/** 外の窓の 1 組のタイルを、ホストの窓の今のデスクトップへ浮かせて戻す。位置は外の窓の今の位置を、ホストの窓から見た座標にしたもの。 */
+const rejoinOuter = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'outer/rejoin' }>, newId: NewId): LayoutDoc => {
+  const w = doc.outer?.find((o) => o.id === a.id);
+  const tileId = containerOf(doc, w?.rootId ?? '', 'free')?.children[0];
+  const desk = containerOf(doc, activeWorkspace(doc).rootId, 'free');
+  if (!w || !tileId || !desk) return doc;
+  const host = doc.windows[0]?.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
+  let rect = a.rect ?? { x: w.bounds.x - host.x, y: w.bounds.y - host.y, width: w.bounds.width, height: w.bounds.height };
+  const area = (desk.props as FreeProps).area;
+  if (area) {
+    const width = Math.min(rect.width, area.width);
+    const height = Math.min(rect.height, area.height);
+    rect = { width, height, x: Math.min(Math.max(0, rect.x), Math.max(0, area.width - REJOIN_GRAB.width)), y: Math.min(Math.max(0, rect.y), Math.max(0, area.height - REJOIN_GRAB.height)) };
+  }
+  return relocate(doc, tileId, { kind: 'float', parent: desk.id, rect }, newId);
+};
+
 /** 中身が無くなった外の窓を閉じる。中の窓は 1 つだけで、いつも最大化しておく。 */
 const tidyOuter = (doc: LayoutDoc): LayoutDoc => {
   if (!doc.outer?.length) return doc;
@@ -231,6 +251,8 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       const w = doc.outer?.find((o) => o.id === a.id);
       return w ? { ...dropSubtree(doc, w.rootId), outer: doc.outer?.filter((o) => o.id !== a.id) } : doc;
     }
+    case 'outer/rejoin':
+      return rejoinOuter(doc, a, newId);
     case 'outer/bounds':
       return doc.outer?.some((o) => o.id === a.id) ? { ...doc, outer: doc.outer.map((o) => (o.id === a.id ? { ...o, bounds: a.bounds } : o)) } : doc;
     default:

@@ -142,6 +142,7 @@ input:focus-visible + .ui-check-box + span, input:focus-visible + .ui-radio-box 
 .ui-viewpane { flex: 1; min-width: 0; padding: 12px 18px; overflow: auto; background: var(--window); }
 .ui-taskbox { margin-bottom: 10px; overflow: hidden; }
 .ui-taskbox-head { padding: 4px 8px; font-weight: 700; }
+.ui-taskbox-text { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .ui-taskbox-body { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 4px 8px 8px; }
 .ui-link { padding: 0; border: 0; background: none; text-align: left; cursor: default; }
 .ui-link:hover:not(:disabled) { text-decoration: underline; }

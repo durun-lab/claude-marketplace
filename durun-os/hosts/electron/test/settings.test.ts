@@ -19,7 +19,7 @@ test('書いた値はファイルに残り、開き直しても読める', () =>
     const a = createSettings(dir);
     assert.equal(a.set('appearance.skin', '98'), true);
     const saved = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
-    assert.deepEqual(saved, { version: 1, values: { 'appearance.skin': '98' } });
+    assert.deepEqual(saved, { version: 2, values: { 'appearance.skin': '98' } });
     assert.deepEqual(createSettings(dir).doc().values, { 'appearance.skin': '98' });
   });
 });
@@ -47,7 +47,7 @@ test('壊れたファイルは空の設定で開き、外したアプリの値�
   withDir((dir) => {
     writeFileSync(join(dir, 'settings.json'), '{ broken');
     assert.deepEqual(createSettings(dir).doc().values, {});
-    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ version: 1, values: { 'gone.app': 1 } }));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ version: 2, values: { 'gone.app': 1 } }));
     const s = createSettings(dir);
     s.set('appearance.skin', '98');
     assert.deepEqual(s.doc().values, { 'gone.app': 1, 'appearance.skin': '98' });
