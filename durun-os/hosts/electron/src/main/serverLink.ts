@@ -1,7 +1,7 @@
 // サーバーとの道。起動ごとのトークンをファイルから読み、SSE でエージェントの呼び出し（ペイン、アプリのコマンド、OS の問い）を受け、HTTP で答える。
 import { readFileSync } from 'node:fs';
-import type { SessionLite } from '@durun-os/sdk';
-import { type AppCommands, type HostCall, type HostReply, type LiveSession, type PaneLease, PATHS, TOKEN_HEADER } from '@durun-os/server/protocol';
+import type { BrokeredResponse, SessionLite } from '@durun-os/sdk';
+import { type AppCommands, AUTH_PATHS, type AuthFetchBody, type AuthState, type HostCall, type HostReply, type LiveSession, type PaneLease, PATHS, TOKEN_HEADER } from '@durun-os/server/protocol';
 import type { ServerStatus } from '@durun-os/system/types';
 import { readSse } from './sse.ts';
 
@@ -9,12 +9,16 @@ const RECONNECT_MS = 3000;
 const FETCH_TIMEOUT_MS = 3000;
 /** 会話ログが大きいと履歴の読みに時間がかかるので、ほかの問いより長く待つ。 */
 const CONVERSATION_TIMEOUT_MS = 15_000;
+/** 仲介した先の応答を待つので、サーバーの待ち（20 秒）より少し長くする。 */
+const AUTH_TIMEOUT_MS = 25_000;
 
 type Options = {
   base: string;
   tokenFile: string;
   onCall: (call: HostCall) => Promise<HostReply>;
   onStatus: (s: ServerStatus) => void;
+  /** つながるたびに呼ぶ。サーバーが持つ写し（秘密など）を送り直す。 */
+  onConnected: () => void;
 };
 
 export const linkServer = (opts: Options) => {
@@ -32,6 +36,14 @@ export const linkServer = (opts: Options) => {
   // サーバーは切れると表の写しを捨てるので、つなぐたびに送り直す。
   const pushCommands = (): void => {
     if (token && apps) void post(PATHS.commands, { apps });
+  };
+
+  /** サーバーの答えをそのまま返し、失敗は理由つきで reject する。 */
+  const json = async (method: 'GET' | 'POST', path: string, body: unknown, timeoutMs: number): Promise<unknown> => {
+    const res = await fetch(`${opts.base}${path}`, { method, headers: headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(timeoutMs) });
+    const value = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new Error(value.error ?? `${path} ${res.status}`);
+    return value;
   };
 
   const status = (state: ServerStatus['state']): void => opts.onStatus({ base: opts.base, state });
@@ -61,6 +73,7 @@ export const linkServer = (opts: Options) => {
       status('connected');
       pushLeases();
       pushCommands();
+      opts.onConnected();
       await readSse(res.body, handle);
     } catch {
       // 落ちたら下でつなぎ直す。
@@ -80,12 +93,10 @@ export const linkServer = (opts: Options) => {
       pushLeases();
     },
     /** 会話の口。サーバーの答えをそのまま返し、失敗は理由つきで reject する。 */
-    conversations: async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> => {
-      const res = await fetch(`${opts.base}${path}`, { method, headers: headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(CONVERSATION_TIMEOUT_MS) });
-      const value = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(value.error ?? `${path} ${res.status}`);
-      return value;
-    },
+    conversations: (method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> => json(method, path, body, CONVERSATION_TIMEOUT_MS),
+    /** 秘密と許可の全量を渡す。サーバーはメモリにだけ置く。届かなくても、つなぎ直しのときに onConnected で送り直す。 */
+    pushAuth: async (state: AuthState): Promise<void> => void (token && (await post(AUTH_PATHS.state, state))),
+    authFetch: (body: AuthFetchBody): Promise<BrokeredResponse> => json('POST', AUTH_PATHS.fetch, body, AUTH_TIMEOUT_MS) as Promise<BrokeredResponse>,
     sessions: async (): Promise<SessionLite[]> => {
       try {
         const res = await fetch(`${opts.base}${PATHS.sessions}`, { headers: headers(), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
