@@ -1,5 +1,7 @@
-// 一覧と履歴の差分の当て方。描画から分けて、素の TS で持つ。
-import type { Conversation, ConversationsPatch, HistoryPatch, Item, Part } from '@durun-os/sdk';
+// 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
+import type { Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op } from '@durun-os/sdk';
+
+const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
 
 /** 書き途中から確定への置き換えは同じ id の update で届く。無い id の update は末尾に足す。 */
 export const applyHistory = (items: Item[], p: HistoryPatch): Item[] => {
@@ -8,7 +10,13 @@ export const applyHistory = (items: Item[], p: HistoryPatch): Item[] => {
   const next = items.filter((i) => !removed.has(i.id)).map((i) => updates.get(i.id) ?? i);
   const known = new Set(next.map((i) => i.id));
   const added = [...(p.update ?? []), ...(p.append ?? [])].filter((i) => !known.has(i.id));
-  return [...next, ...new Map(added.map((i) => [i.id, i])).values()].sort((a, b) => a.seq - b.seq);
+  return [...next, ...new Map(added.map((i) => [i.id, i])).values()].sort(bySeq);
+};
+
+/** 古い分のページを前に足す。すでにある id は今の中身を残す。 */
+export const prependOlder = (items: Item[], older: Item[]): Item[] => {
+  const known = new Set(items.map((i) => i.id));
+  return [...older.filter((i) => !known.has(i.id)), ...items].sort(bySeq);
 };
 
 export const applyList = (list: Conversation[], p: ConversationsPatch): Conversation[] => {
@@ -27,10 +35,28 @@ const STATE_LABEL: Record<Conversation['state'], string> = {
 };
 export const stateLabel = (c: Conversation): string => STATE_LABEL[c.state];
 
-/** 1 つの Part を、本文として出す文字にする。ツールは名前だけを出す。 */
-export const partText = (p: Part): string => {
-  if (p.type === 'text' || p.type === 'thinking') return p.text;
-  if (p.type === 'toolUse') return `[${p.name}]`;
-  if (p.type === 'toolResult') return p.text;
-  return `[${p.label}]`;
+export const ownerLabel = (c: Conversation): string => (c.ownership === 'owned' ? '持つ' : '見るだけ');
+
+const HOOK_LABEL: Record<HookHealth['state'], string> = { ok: '正常', degraded: '一部欠け', silent: '無音', off: '未接続' };
+export const hookLabel = (h: HookHealth): string => HOOK_LABEL[h.state];
+
+/** フックの種類ごとの、来た数 / 来るはずだった数。 */
+export const hookDetail = (h: HookHealth): string =>
+  Object.entries(h.byEvent)
+    .map(([name, c]) => `${name} ${c.received}/${c.expected}${c.failed ? `（失敗 ${c.failed}）` : ''}`)
+    .join('\n');
+
+/** できない操作の理由。できるなら undefined。 */
+export const whyNot = (c: Conversation, op: Op): string | undefined => {
+  const v = c.can[op];
+  return v === true ? undefined : v.no;
+};
+
+const SUMMARY_MAX = 80;
+
+/** ツールの入力を 1 行にする。長ければ切る。 */
+export const inputSummary = (input: unknown): string => {
+  const s = typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
+  const one = s.replace(/\s+/g, ' ');
+  return one.length > SUMMARY_MAX ? `${one.slice(0, SUMMARY_MAX)}…` : one;
 };
