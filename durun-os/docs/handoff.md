@@ -35,6 +35,7 @@ pnpm sandbox
 |---|---|
 | 読む範囲の案内 | `durun-os/CLAUDE.md`、アプリは `apps/CLAUDE.md`（起動と試し方は `durun-os/README.md`） |
 | 設計書 | `durun-os/docs/design.md` |
+| コンテキストの設計 | `durun-os/docs/context.md`（会話・資料・タスク・メモを束ねる単位。人間が決めたことは末尾の節。まだ実装していない） |
 | 用語集 | `durun-os/docs/glossary.md`（木・葉・デスクトップ・持つセッションなどの言葉と識別子） |
 | 木の操作（素の TS） | `system/src/layout.ts`（アクション、外の窓）、`tree.ts`、`containers.ts`、`arrange.ts`（整列、追従、空き） |
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
@@ -106,6 +107,7 @@ pnpm sandbox
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
 7. セッションの sdk の単位（`docs/session-sdk.md` の「実装の順番」）は、D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、H（環境に置くもの）、J（アカウント）、K（durun-os の端末）まで main に入っている。session-check に足した項目のうち本物で走らせていないものは、人間に走らせてもらう。
 8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。
+9. コンテキスト（設計は `docs/context.md`）。「実装の順番」の 1（コンテキストウィンドウの使用量を読めるかの確かめ）と 2（縦に通す 1 本）から始める。会話を durun-os のサーバーにつなぐ方法（3）が先に要る。残量のしきい値の既定の値は、まだ決めていない。
 
 ## まだ決めていないこと
 
