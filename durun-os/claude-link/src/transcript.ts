@@ -97,10 +97,16 @@ const mergeAssistant = (bodies: ItemBody[]): ItemBody[] =>
     return out;
   }, []);
 
+/**
+ * 枝の上にあるが、会話としては見せない行。attachment は Claude Code が裏で足す文脈（日付、環境、指示など）、
+ * system は compact の境界のほかはフックの集計などの内部の記録。知らない種類の行は unknown として残す。
+ */
+const hiddenLine = (l: Line): boolean => l.type === 'attachment' || (l.type === 'system' && l.subtype !== 'compact_boundary');
+
 /** 会話ログの全文から、今の枝の項目を古い順に返す。 */
 export const itemsFromTranscript = (text: string): { items: Item[]; unreadable: number } => {
   const { lines, unreadable } = parseLines(text);
-  const items = mergeAssistant(mainChain(lines).map(itemOfLine)).map((b, seq) => ({ ...b, seq }));
+  const items = mergeAssistant(mainChain(lines).filter((l) => !hiddenLine(l)).map(itemOfLine)).map((b, seq) => ({ ...b, seq }));
   return { items, unreadable };
 };
 

@@ -53,6 +53,25 @@ test('読めない行は数え、compact の要約は境界として出す', () 
   assert.equal(items.at(-1)?.kind, 'compact');
 });
 
+test('裏で足す文脈（attachment）と内部の system の行は出さず、知らない種類の行は unknown で残す', () => {
+  const extra = [
+    { type: 'attachment', uuid: 'x1', parentUuid: 'a3', timestamp: at(7), attachment: { type: 'date' } },
+    { type: 'system', subtype: 'stop_hook_summary', uuid: 'x2', parentUuid: 'x1', timestamp: at(8) },
+    { type: 'novel-kind', uuid: 'x3', parentUuid: 'x2', timestamp: at(9) },
+  ];
+  const { items } = itemsFromTranscript(text([...LINES, ...extra]));
+  assert.deepEqual(
+    items.map((i) => [i.id, i.kind]),
+    [
+      ['u1', 'user'],
+      ['msg_1', 'assistant'],
+      ['r1', 'tool'],
+      ['msg_2', 'assistant'],
+      ['x3', 'unknown'],
+    ],
+  );
+});
+
 test('readHistory は末尾のページを返し、before で古い分を読む', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'transcript-'));
   const path = join(dir, 's.jsonl');
