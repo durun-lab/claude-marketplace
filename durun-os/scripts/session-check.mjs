@@ -442,14 +442,19 @@ const rewindFlow = async (s, ctx) => {
   if (text() !== '二') throw new Error(`2 回目の書き込みの後のファイルが「${text()}」`);
   const users = (await historyOf(s, c.id)).filter((i) => i.kind === 'user');
   const second = users.at(-1);
+  if (!second) throw new Error('履歴に発言がありません');
   await op(s, c.id, 'rewind', { to: second.id, files: true, as: 'inPlace' });
   if (text() !== '一') throw new Error(`rewind の後のファイルが「${text()}」（期待「一」）`);
   if ((await historyOf(s, c.id)).some((i) => i.id === second.id)) throw new Error('戻った先の発言が履歴に残っています');
   await turn(s, c.id, PROMPTS.held);
   const after = await historyOf(s, c.id);
   if (after.some((i) => i.id === second.id)) throw new Error('続きを話した後、捨てた枝が今の枝に戻りました');
-  // fork した会話で、写してきた発言へのファイルの rewind は断る。
-  const copied = (await historyOf(s, ctx.fork.id)).filter((i) => i.kind === 'user').at(-2);
+  // fork した会話で、写してきた発言（分かれ目の項目より前の発言）へのファイルの rewind は断る。
+  if (!ctx.fork) throw new Error('fork の項目が通っていないので、fork より前の確かめができません');
+  const forked = await historyOf(s, ctx.fork.id);
+  const point = forked.find((i) => i.id === ctx.fork.origin.at);
+  const copied = point && forked.filter((i) => i.kind === 'user' && i.seq < point.seq).at(-1);
+  if (!copied) throw new Error(`fork 先の履歴に写してきた発言がありません: ${forked.map((i) => i.kind).join(', ')}`);
   const refused = await op(s, ctx.fork.id, 'rewind', { to: copied.id, files: true, as: 'inPlace' }).then(() => undefined, (e) => e.message);
   if (!refused?.includes('分岐より前')) throw new Error(`fork より前へのファイルの rewind を断りませんでした: ${refused ?? '通った'}`);
   return `ファイルは「二」→「一」、続きの後の履歴 ${after.length} 件。fork より前は「${refused.split(': ').at(-1)}」で断った`;

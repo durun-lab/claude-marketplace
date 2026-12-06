@@ -81,6 +81,25 @@ test('last-prompt の leafUuid が最後の行より後ろにあれば、その�
   assert.deepEqual(ids(await createTranscriptReader().readHistory(write(lines))), ['u1', 'msg_1', 'r1', 'msg_2']);
 });
 
+test('fork が末尾に足す custom-title（parentUuid を持たない行）は葉にせず、写した会話の最後の項目を今の枝にする', async () => {
+  // 実物の fork 先の会話ログ（clear の後の会話を fork した）の行の形を写した見本。
+  const lines = [
+    { type: 'api-request-route', route: 'x' },
+    { ...user('m1', null, 1, '<local-command-caveat>…</local-command-caveat>'), isMeta: true },
+    user('c1', 'm1', 2, '<command-name>/clear</command-name>'),
+    { type: 'system', subtype: 'local_command', uuid: 's1', parentUuid: 'c1', timestamp: at(3), content: '<local-command-stdout></local-command-stdout>' },
+    user('u1', 's1', 4, '「了解」とだけ答えてください。'),
+    { type: 'attachment', uuid: 't1', parentUuid: 'u1', timestamp: at(5), attachment: {} },
+    say('a1', 't1', 6, 'msg_A'),
+    { type: 'atis-latch' },
+    { type: 'custom-title', sessionId: 'x', customTitle: '題（分岐）', uuid: 'ct', timestamp: at(7) },
+  ];
+  const r = createTranscriptReader();
+  const path = write(lines);
+  assert.equal((await r.readHistory(path)).items.at(-1)?.id, 'msg_A');
+  assert.deepEqual(await r.locate(path), { item: 'msg_A', kind: 'assistant', index: 5, before: 't1', last: 'a1' });
+});
+
 test('compact の境界は要約つきの 1 項目にし、境界より前もページ送りで読める', async () => {
   const lines = [
     user('u1', null, 1),

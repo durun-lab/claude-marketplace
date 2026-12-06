@@ -294,7 +294,8 @@ export const createHistory = ({ store, bus, platform, rowOf = store.get, observe
         return sender ? { ...i, sender } : i;
       });
       const append = items.filter((i) => !known.has(i.id));
-      const update = items.filter((i) => known.has(i.id) && JSON.stringify(known.get(i.id)?.parts) !== JSON.stringify(i.parts));
+      // 間に項目が入ると後ろの seq がずれるので、中身か seq の変わった項目を update で流す（画面は seq で並べる）。
+      const update = items.filter((i) => known.has(i.id) && (known.get(i.id)?.seq !== i.seq || JSON.stringify(known.get(i.id)?.parts) !== JSON.stringify(i.parts)));
       cache.items = items;
       cache.hasMore = read.hasMore;
       if (remove.length) cache.drafts.clear();

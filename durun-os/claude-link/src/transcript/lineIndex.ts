@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { atOf, classify, type Line, type RowKind } from './lines.ts';
 
 /** 索引の作り方の番号。変えると既存の索引を捨てて作り直す。 */
-export const INDEX_VERSION = 1;
+export const INDEX_VERSION = 2;
 const CHUNK_BYTES = 4 * 1024 * 1024;
 const HEAD_BYTES = 64;
 const VIEW_LIMIT = 4;
@@ -88,7 +88,8 @@ export const openLineIndex = (path: string, dbFile: string, stats: Stats) => {
     }
     const next = { ...m, nonblank: m.nonblank + 1 };
     if (line.type === 'last-prompt' && line.leafUuid) return { ...next, leafUuid: line.leafUuid, leafOff: off };
-    if (!line.uuid || line.isSidechain) return next;
+    // 会話の鎖の行は根でも parentUuid（null）を持つ。持たない行（fork が末尾に足す custom-title など）は付帯の記録なので、葉にしない。
+    if (!line.uuid || line.isSidechain || !('parentUuid' in line)) return next;
     const kind = classify(line);
     const parent = line.parentUuid ?? (line.subtype === 'compact_boundary' ? (line.logicalParentUuid ?? null) : null);
     const p = parent ? (q.parentOf.get(parent) as Row | undefined) : undefined;

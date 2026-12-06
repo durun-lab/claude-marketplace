@@ -94,6 +94,8 @@ export const createConversationsControl = (deps: Deps) => {
   const lastExit = new Map<string, string | undefined>();
   /** conversation_reset の理由。次に届く新しい id の init を、この理由で列に足す。 */
   const resets = new Map<string, string>();
+  /** ターンの途中で compact_boundary が届いた会話。ターンの終わりに履歴を会話ログから読み直す。 */
+  const compacted = new Set<string>();
   let list: ConversationList | undefined;
   /** プロセスが止まり終えるのを待っている手続き（端末で続ける）。 */
   const exitWaiters = new Map<string, (() => void)[]>();
@@ -138,7 +140,8 @@ export const createConversationsControl = (deps: Deps) => {
     // サーバーを止めた後に届く事実は、閉じた表に書けないので捨てる。次の起動の突き合わせが拾う。
     if (closing) return;
     deps.hooks?.feed(id, e);
-    if (e.kind === 'hook' || e.kind === 'compact' || e.kind === 'authFailed') return;
+    if (e.kind === 'compact') return void compacted.add(id);
+    if (e.kind === 'hook' || e.kind === 'authFailed') return;
     if (e.kind === 'identity' || e.kind === 'rateLimit') return onAccountFact(id, e);
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
@@ -168,9 +171,14 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'result') {
       // 戻った先からの続きが会話ログに書かれたので、次からは今の葉で読めばよい。
       if (running.get(id)?.resumedAt) deps.store.clearRewind(id);
-      changed(id, { state: 'idle', ...(e.error ? { reason: e.error } : {}) });
-      void queue.verify(id).catch(() => undefined);
-      return void refreshTitle(id);
+      const finish = (): void => {
+        changed(id, { state: 'idle', ...(e.error ? { reason: e.error } : {}) });
+        void queue.verify(id).catch(() => undefined);
+        void refreshTitle(id);
+      };
+      // compact の境界と要約はストリームの項目にならず、会話ログにだけ載る。入力待ちを知らせる前に、手元の履歴を会話ログから読み直す。
+      if (compacted.delete(id)) return void deps.history.reload(id).catch(() => undefined).then(finish);
+      return finish();
     }
     running.delete(id);
     // exit はプロセスが止まり終えた知らせなので、ここで書き手を none に戻す。

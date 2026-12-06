@@ -94,6 +94,40 @@ test('compact はスラッシュコマンドとして流し、同じ id の init
   s.service.close();
 });
 
+test('compact のターンが終わったら、会話ログから読み直して区切りの項目を履歴に入れてから idle にする', async () => {
+  const s = setup();
+  const c = await s.start();
+  s.log(c.claudeSessionId, BASE);
+  await s.service.prepareResource(`conversation/${c.id}`);
+  await s.post(c.id, 'compact');
+  const l = s.launches[0];
+  // 実物では compact_boundary はストリームの項目にならず、要約とコマンドの行は uuid の違う user の項目として届く。
+  l.emit({ kind: 'compact' });
+  l.emit({ kind: 'item', item: { id: 'stream-cmd', kind: 'user', at: 9, parts: [{ type: 'text', text: '<command-name>/compact</command-name>' }] } });
+  // 実物の会話ログの形: 境界は parentUuid が null で、logicalParentUuid で前の鎖につながる。
+  const more = [
+    { type: 'system', subtype: 'stop_hook_summary', uuid: 'h1', parentUuid: 'a2', timestamp: at(5) },
+    { type: 'system', subtype: 'compact_boundary', uuid: 'b1', parentUuid: null, logicalParentUuid: 'h1', timestamp: at(6), content: 'Conversation compacted' },
+    { type: 'user', uuid: 'cs', parentUuid: 'b1', timestamp: at(7), isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: '要約' } },
+    { type: 'user', uuid: 'cv', parentUuid: 'cs', timestamp: at(8), isMeta: true, message: { role: 'user', content: '<local-command-caveat>' } },
+    { type: 'user', uuid: 'cc', parentUuid: 'cv', timestamp: at(9), message: { role: 'user', content: '<command-name>/compact</command-name>' } },
+    { type: 'user', uuid: 'co', parentUuid: 'cc', timestamp: at(10), message: { role: 'user', content: '<local-command-stdout>Compacted</local-command-stdout>' } },
+  ];
+  appendFileSync(join(s.logDir, `${c.claudeSessionId}.jsonl`), more.map((x) => `${JSON.stringify(x)}\n`).join(''));
+  // idle を知らせた時点で、手元の履歴はもう読み直してある。
+  let atIdle: HistoryPage | undefined;
+  s.bus.connect((m) => {
+    if (m.kind === 'delta' && m.resource === 'conversations' && (m.patch as { upsert: Conversation[] }).upsert[0]?.state === 'idle') atIdle ??= structuredClone(s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage);
+  });
+  l.emit({ kind: 'result', ok: true });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await s.get(c.id)).state, 'idle');
+  assert.ok(atIdle?.items.some((i) => i.kind === 'compact'));
+  const live = s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage;
+  assert.deepEqual(live.items.map((i) => [i.seq, i.id, i.kind]), [[0, 'u1', 'user'], [1, 'msg_1', 'assistant'], [2, 'u2', 'user'], [3, 'msg_2', 'assistant'], [4, 'b1', 'compact'], [5, 'cv', 'notice'], [6, 'cc', 'user'], [7, 'co', 'user']]);
+  s.service.close();
+});
+
 test('clear の後は同じ会話に新しい id を連ね、履歴は区切りを挟んで通し番号でつながる', async () => {
   const first = setup();
   const c = await first.start();
