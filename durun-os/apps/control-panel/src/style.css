@@ -7,3 +7,4 @@
 .control-panel-label { flex: none; width: 13em; }
 .control-panel-options { display: flex; gap: 16px; }
 .control-panel-number { display: flex; align-items: center; gap: 8px; max-width: 360px; }
+.control-panel-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }

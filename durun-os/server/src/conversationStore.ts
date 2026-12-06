@@ -13,6 +13,8 @@ export type SegmentRow = { conversation: string; claudeSessionId: string; transc
 export type OriginRow = { conversation: string; source: string; at: string; kind: 'fork' | 'rewind'; sourceSession: string; sourcePoint?: string; leaf?: string };
 /** その場の rewind で、次の起動の resumeSessionAt に渡す行。起動して続きが書かれたら消す。 */
 export type RewindRow = { conversation: string; claudeSessionId: string; at: string };
+/** 会話ログに今書いているプロセス。行が無ければ書き手は none。 */
+export type WriterRow = { conversation: string; kind: 'sdk' | 'terminal'; pid?: number; startedAt: number; terminal?: string };
 
 export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed';
 export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: { kind: string; id?: string }; state: DeliveryState; reason?: string; createdAt: number };
@@ -37,6 +39,9 @@ CREATE TABLE IF NOT EXISTS rewinds (conversation TEXT PRIMARY KEY, claude_sessio
 CREATE TABLE IF NOT EXISTS deliveries (
   client_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, conversation TEXT NOT NULL, text TEXT NOT NULL, sender TEXT NOT NULL,
   state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS writers (
+  conversation TEXT PRIMARY KEY, kind TEXT NOT NULL, pid INTEGER, started_at INTEGER NOT NULL, terminal TEXT
 );`;
 
 type Raw = Record<string, string | number | null>;
@@ -58,6 +63,14 @@ const segmentOf = (r: Raw): SegmentRow => ({
   startedBy: String(r.started_by),
   startedAt: Number(r.started_at),
   ...(r.ended_by === null ? {} : { endedBy: String(r.ended_by) }),
+});
+
+const writerOf = (r: Raw): WriterRow => ({
+  conversation: String(r.conversation),
+  kind: String(r.kind) === 'terminal' ? 'terminal' : 'sdk',
+  ...(r.pid === null ? {} : { pid: Number(r.pid) }),
+  startedAt: Number(r.started_at),
+  ...(r.terminal === null ? {} : { terminal: String(r.terminal) }),
 });
 
 const deliveryOf = (r: Raw): DeliveryRow => ({
@@ -161,6 +174,16 @@ export const createConversationStore = (path: string) => {
         ? db.prepare('SELECT * FROM deliveries ORDER BY created_at, rowid').all()
         : db.prepare('SELECT * FROM deliveries WHERE conversation = ? ORDER BY created_at, rowid').all(opts.conversation)) as Raw[];
       return rows.map(deliveryOf).filter((d) => opts.settled || !SETTLED.includes(d.state));
+    },
+    writer: (conversation: string): WriterRow | undefined => {
+      const r = db.prepare('SELECT * FROM writers WHERE conversation = ?').get(conversation) as Raw | undefined;
+      return r && writerOf(r);
+    },
+    writers: (): WriterRow[] => (db.prepare('SELECT * FROM writers').all() as Raw[]).map(writerOf),
+    /** 書き手を置く。undefined で none に戻す。受け渡しの決まりは writers.ts が守る。 */
+    setWriter: (conversation: string, w: Omit<WriterRow, 'conversation'> | undefined): void => {
+      if (!w) return void db.prepare('DELETE FROM writers WHERE conversation = ?').run(conversation);
+      db.prepare('INSERT OR REPLACE INTO writers VALUES (?, ?, ?, ?, ?)').run(conversation, w.kind, w.pid ?? null, w.startedAt, w.terminal ?? null);
     },
     close: (): void => db.close(),
   };

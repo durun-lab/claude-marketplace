@@ -47,10 +47,17 @@ export type HookCount = { expected: number; received: number; failed: number; la
 export type HookHealth = { state: 'ok' | 'degraded' | 'silent' | 'off'; byEvent: Record<string, HookCount> };
 export type HookEvent = { conversation: ConversationId; name: string; at: number; payload: unknown; from: 'callback' | 'stream' | 'http' };
 
+/** 会話の会話ログに今書いてよいプロセス。sdk は持つセッション、terminal は durun-os の端末の TUI、none は止まっている。 */
+export type Writer = 'sdk' | 'terminal' | 'none';
+
 export type Conversation = {
   id: ConversationId;
   ownership: 'owned' | 'observed';
   state: ConversationState;
+  /** 書き手。durun-os が見ていない端末や OS の端末で動いているときは none。 */
+  writer: Writer;
+  /** durun-os の端末で続けているときの端末の id。 */
+  terminal?: string;
   /** 今の Claude Code の session id。同定には使わず、表示と「端末で続ける」に使う。 */
   claudeSessionId: string;
   cwd: string;
@@ -126,6 +133,28 @@ export type SessionsHost = {
   label: (id: ConversationId, key: string, value: string | undefined) => Promise<void>;
   /** アカウントの表。身元と上限は起動のついでに覚えた値で、読むために起動しない。 */
   accounts: { list: () => Promise<Account[]>; watch: (w: ResourceWatcher<Account[], AccountsPatch>) => void };
+};
+
+/** durun-os の端末。プロセスはサーバーが持ち、葉を閉じても生きている。 */
+export type PtyInfo = { id: string; title: string; conversation?: ConversationId; cwd: string; alive: boolean; exitCode?: number };
+export type PtyListener = {
+  data: (chunk: string) => void;
+  exit: (code: number) => void;
+  /** 続きを渡せず、覚えている末尾から流し直す直前に呼ぶ。端末の画面を消してから受け直す。 */
+  reset?: () => void;
+};
+
+/** capability pty。宣言できるのは端末のアプリだけ（任意のコマンドを実行できるため）。 */
+export type PtyHost = {
+  list: () => Promise<PtyInfo[]>;
+  /** conversation を渡すと、その会話を端末で続ける。省くとシェルを開く。 */
+  open: (opts: { conversation?: ConversationId; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
+  /** 覚えている出力の末尾を先に流し、続きを渡す。解除は dispose のときにシステムがする。 */
+  attach: (id: string, on: PtyListener) => void;
+  write: (id: string, data: string) => void;
+  resize: (id: string, cols: number, rows: number) => void;
+  /** 動いていれば止め、止まっていれば一覧から外す。 */
+  kill: (id: string) => Promise<void>;
 };
 
 /** capability sessions.control。起動を伴う操作はこちらにだけ置く。 */

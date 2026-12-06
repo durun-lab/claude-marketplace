@@ -15,19 +15,21 @@ const RULES = {
   ui: { packages: [], external: ['preact'] },
   system: { packages: ['sdk'], external: [] },
   shell: { packages: ['system', 'sdk'], external: ['preact'] },
-  server: { packages: ['claude-link', 'sdk'], typesOnly: ['sdk'], external: ['node:*'] },
+  server: { packages: ['claude-link', 'sdk'], typesOnly: ['sdk'], external: ['node-pty', 'node:*'] },
   'claude-link': { packages: ['sdk'], typesOnly: ['sdk'], external: ['@anthropic-ai/claude-agent-sdk', 'node:*'] },
   'hosts/electron': { packages: ['sdk', 'system', 'shell', 'server', 'apps/*'], external: ['electron', 'node:*'] },
+  // 端末の葉だけが xterm.js で描く。ほかのアプリは sdk の部品で描く。
+  'apps/terminal': { packages: ['sdk'], external: ['preact', '@xterm/xterm', '@xterm/addon-fit'] },
   'apps/*': { packages: ['sdk'], external: ['preact'] },
 };
 
 const packageDirs = () => {
-  const dirs = [];
+  const dirs = new Set();
   for (const key of Object.keys(RULES)) {
-    if (!key.endsWith('/*')) dirs.push(key);
-    else for (const d of readdirSync(join(ROOT, key.slice(0, -2)))) if (statSync(join(ROOT, key.slice(0, -2), d)).isDirectory()) dirs.push(`${key.slice(0, -2)}/${d}`);
+    if (!key.endsWith('/*')) dirs.add(key);
+    else for (const d of readdirSync(join(ROOT, key.slice(0, -2)))) if (statSync(join(ROOT, key.slice(0, -2), d)).isDirectory()) dirs.add(`${key.slice(0, -2)}/${d}`);
   }
-  return dirs;
+  return [...dirs];
 };
 
 const nameToDir = new Map(

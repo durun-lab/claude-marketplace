@@ -131,6 +131,34 @@ export const launchOptions = (opts: LaunchOptions, executable: string, env: Reco
   ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
 });
 
+/** 持つセッションと端末の TUI に共通の環境。同じ関数で作り、端末へ移ってもアカウントと会話の id を変えない。 */
+export const claudeEnv = (platform: PlatformEnv, conversation: ConversationId, account?: AccountEnv): Record<string, string | undefined> => ({
+  ...launchEnv(platform.env, account),
+  DURUN_OS_CONVERSATION: conversation,
+});
+
+export type TerminalLaunchOptions = {
+  conversation: ConversationId;
+  claudeSessionId: string;
+  cwd: string;
+  /** 省くと既定のアカウント。持つセッションと同じアカウントを渡す。 */
+  account?: AccountEnv;
+  /** --settings と --mcp-config に JSON の文字列で渡す値。ファイルを作らないので環境に残らない。 */
+  settings?: unknown;
+  mcpConfig?: unknown;
+};
+
+export type TerminalCommand = { file: string; args: string[]; cwd: string; env: Record<string, string | undefined> };
+
+/** durun-os の端末で `claude --resume <id>` を起動するコマンド。起動そのものは端末のプロセスの持ち主（サーバー）がする。 */
+export const terminalCommand = (opts: TerminalLaunchOptions, deps: { platform?: PlatformEnv; exists?: (path: string) => boolean } = {}): TerminalCommand | undefined => {
+  const platform = deps.platform ?? currentPlatform();
+  const file = resolveClaudeExecutable(platform, deps.exists);
+  if (!file) return undefined;
+  const args = ['--resume', opts.claudeSessionId, ...(opts.settings === undefined ? [] : ['--settings', JSON.stringify(opts.settings)]), ...(opts.mcpConfig === undefined ? [] : ['--mcp-config', JSON.stringify(opts.mcpConfig)])];
+  return { file, args, cwd: opts.cwd, env: claudeEnv(platform, opts.conversation, opts.account) };
+};
+
 const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: m.text }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
 
 /** AskUserQuestion の入力から質問を取る。形が違えば空にする。 */
@@ -206,7 +234,7 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
     }
     const input = createInput();
     const asks = createAsks(on);
-    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, launchEnv(platform.env, opts.account), asks.canUseTool, callbackHooks(on)) });
+    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, claudeEnv(platform, opts.conversation, opts.account), asks.canUseTool, callbackHooks(on)) });
     let exited = false;
     // 身元を読むためだけの起動はしないので、起動・上限の知らせ・認証の失敗のついでに聞き直す。
     const askIdentity = (): void => {
