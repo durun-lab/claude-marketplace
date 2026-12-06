@@ -9,6 +9,7 @@ const manifest = defineApp({
   title: 'メモ',
   icon: '📝',
   capabilities: ['storage', 'settings'],
+  events: { emits: ['notes.changed'], subscribes: [] },
   stateVersion: 2,
   defaultSize: [320, 360],
   // アプリも設定の項目を足せる。カテゴリを省いたので、コントロールパネルでは「メモ」の分野に入る。
@@ -67,7 +68,15 @@ export const notesApp: AppModule<typeof manifest, NotesState> = {
   manifest,
   migrate: (old, from) => (from === 1 && typeof old === 'string' ? { items: [], draft: old } : undefined),
   mount: (el, ctx) => {
-    const model = createModel(ctx.state ?? { items: [], draft: '' }, ctx.host.storage.save);
+    const initial = ctx.state ?? { items: [], draft: '' };
+    let items = initial.items;
+    // 下書きの入力のたびには出さず、確定したメモが変わったときだけ知らせる。
+    const save = (s: NotesState): void => {
+      ctx.host.storage.save(s);
+      if (s.items !== items) ctx.events.emit('notes.changed');
+      items = s.items;
+    };
+    const model = createModel(initial, save);
     render(<View model={model} settings={ctx.host.settings} />, el);
     return { suspend: () => model.get(), dispose: () => render(null, el) };
   },
