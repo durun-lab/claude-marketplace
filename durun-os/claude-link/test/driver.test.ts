@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { createDriver, type DriverEvent, launchEnv, type QueryFn } from '../src/driver.ts';
+import { claudeEnv, createDriver, type DriverEvent, launchEnv, type QueryFn, terminalCommand } from '../src/driver.ts';
 import type { PlatformEnv } from '../src/platform.ts';
 
 const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', HOME: '/h' }, home: '/h' };
@@ -187,6 +187,20 @@ test('子の環境: 親のセッションの値とアカウントの値を外し
   createDriver({ query, platform: { ...platform, env }, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, () => undefined);
   await settle();
   assert.deepEqual(Object.keys(seen.options?.env ?? {}).sort(), ['DURUN_OS_CONVERSATION', 'HOME', 'PATH']);
+});
+
+test('端末の TUI: 持つセッションと同じ環境で、PATH の claude を --resume で起動し、フックと MCP は引数の JSON で渡す', () => {
+  const env = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 't', HOME: '/h' };
+  const p = { ...platform, env };
+  const cmd = terminalCommand({ conversation: 'c1', claudeSessionId: 'cs1', cwd: '/w', settings: { hooks: {} }, mcpConfig: { mcpServers: {} } }, { platform: p, exists });
+  assert.deepEqual(cmd?.args, ['--resume', 'cs1', '--settings', '{"hooks":{}}', '--mcp-config', '{"mcpServers":{}}']);
+  assert.equal(cmd?.cwd, '/w');
+  assert.deepEqual(cmd?.env, claudeEnv(p, 'c1'));
+  assert.deepEqual(Object.keys(cmd?.env ?? {}).sort(), ['DURUN_OS_CONVERSATION', 'HOME', 'PATH']);
+  assert.deepEqual(terminalCommand({ conversation: 'c1', claudeSessionId: 'cs1', cwd: '/w' }, { platform: p, exists })?.args, ['--resume', 'cs1']);
+  assert.equal(terminalCommand({ conversation: 'c1', claudeSessionId: 'cs1', cwd: '/w' }, { platform: p, exists: () => false }), undefined);
+  // 持つセッションと同じアカウントで端末を開く。
+  assert.equal(terminalCommand({ conversation: 'c1', claudeSessionId: 'cs1', cwd: '/w', account: { kind: 'profile', dir: '/acc/1' } }, { platform: p, exists })?.env.CLAUDE_SECURESTORAGE_CONFIG_DIR, '/acc/1');
 });
 
 test('起動の環境変数: トークンの変数を外し、選んだアカウントの分だけを足す', () => {

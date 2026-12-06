@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   claudeConfigDir,
+  defaultShell,
   findTranscript,
   isPidAlive,
   isRecordAlive,
@@ -234,6 +235,14 @@ test('OS の端末を開くときは、親のセッションの環境変数を�
   assert.equal(got[0].env.CLAUDECODE, undefined);
   assert.equal(got[0].env.CLAUDE_CONFIG_DIR, '/c');
   await assert.rejects(openOsTerminal({ ...mac, os: 'linux' }, { cwd: '/w', claudeSessionId: 'abc' }), /この OS の端末はまだ扱えません/);
+});
+
+test('素の端末のシェル: Windows は COMSPEC、Mac と Linux は SHELL のログインシェル。無ければ OS の既定', () => {
+  assert.deepEqual(defaultShell({ os: 'win32', env: { COMSPEC: 'C:\\Windows\\system32\\cmd.exe' }, home: 'C:\\Users\\me' }), { file: 'C:\\Windows\\system32\\cmd.exe', args: [] });
+  assert.deepEqual(defaultShell({ os: 'win32', env: {}, home: 'C:\\Users\\me' }), { file: 'cmd.exe', args: [] });
+  assert.deepEqual(defaultShell({ os: 'darwin', env: { SHELL: '/opt/homebrew/bin/fish' }, home: '/Users/me' }), { file: '/opt/homebrew/bin/fish', args: ['-l'] });
+  assert.deepEqual(defaultShell({ os: 'darwin', env: {}, home: '/Users/me' }), { file: '/bin/zsh', args: ['-l'] });
+  assert.deepEqual(defaultShell({ os: 'linux', env: {}, home: '/home/me' }), { file: '/bin/bash', args: ['-l'] });
 });
 
 test('runCommand は非同期に標準出力を返す', async () => {

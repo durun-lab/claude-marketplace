@@ -90,6 +90,7 @@ pnpm sandbox
 - 本物の claude を起動する確かめ（`pnpm session-check` など）は、エージェントが走らせると auto モードに止められる。スクリプトを用意し、実行は request_command で人間に頼む。
 - セッションの sdk の粗: 質問の選択肢を画面で選ぶ口、clear のボタンは未実装。`sessions.watch` に購読を外す口が無い。
 - 見るだけのセッション（単位 F、ブランチ `feature/durun-os-session-watch`）: 端末のターンの途中の書き足しは、セッション記録が変わるまで履歴に出ない。引き取りの session-check の項目は、本物の端末が開いて人間が `/exit` を打つ手順を含むので、まだ走らせていない。Mac の止まり終え待ち（`caffeinate -w`）と Terminal.app は実機で試していない。
+- durun-os の端末（単位 K、ブランチ `feature/durun-os-session-terminal`。F の上に積んだ）: シェルの出力と、葉を閉じて開き直したときの流し直しは、別ポートのサーバーと Electron で撮って確かめた。本物の claude を端末で続ける session-check の項目は、まだ走らせていない。端末の TUI の中の `/clear`・`/branch`・`/resume` で id が変わっても、結び直さない。端末へはフックも MCP もまだ渡していない（渡す口 `--settings`・`--mcp-config` はある）。Mac の node-pty は試していない。
 
 ## 次にすること
 
@@ -99,7 +100,7 @@ pnpm sandbox
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
 5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: 開発中のアプリの差し替え。アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に載せられる。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
-7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: D（compact・clear・fork・rewind と同一性）、H（環境への足跡）、J（アカウント）、K（durun-os の端末）。F（見るだけのセッション、引き取り）は `feature/durun-os-session-watch`。どれも `feature/durun-os-session-sdk` を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
+7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: D（compact・clear・fork・rewind と同一性）、H（環境への足跡）。F（見るだけのセッション、引き取り）、J（アカウント）、K（durun-os の端末）は main に入っている。残りも main を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
 8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。
 
 ## まだ決めていないこと

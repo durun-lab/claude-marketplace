@@ -4,7 +4,7 @@ import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session } from 'electron';
 import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
-import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_PATHS, type HostCall, type HostReply, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_PATHS, type HostCall, type HostReply, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
@@ -237,6 +237,12 @@ const registerIpc = (): void => {
     const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);
   });
+  const ptyPath = (id: string, op: string): string => `${PTY_PATHS.prefix}${encodeURIComponent(id)}/${op}`;
+  ipcMain.handle('pty:list', () => link.conversations('GET', PTY_PATHS.root));
+  ipcMain.handle('pty:open', (_e, opts: { conversation?: string; cwd?: string; cols: number; rows: number }) => link.conversations('POST', PTY_PATHS.root, opts));
+  ipcMain.handle('pty:write', async (_e, id: string, data: string) => void (await link.conversations('POST', ptyPath(id, 'write'), { data })));
+  ipcMain.handle('pty:resize', async (_e, id: string, cols: number, rows: number) => void (await link.conversations('POST', ptyPath(id, 'resize'), { cols, rows })));
+  ipcMain.handle('pty:kill', async (_e, id: string) => void (await link.conversations('POST', ptyPath(id, 'kill'), {})));
   ipcMain.on('ready', (e) => {
     // 起動の計測と試しのスクリプトは、ホストの窓が描き終えたときだけ。
     if (e.sender !== win?.webContents) return;

@@ -79,6 +79,20 @@ export type BusSince = { epoch: string; revs: Record<string, number> };
 /** sessions 資源の差分。 */
 export type SessionsPatch = { upsert: LiveSession[]; remove: string[] };
 
+// ─── durun-os の端末 ─────────────────────────────────────────────
+
+export const PTY_PATHS = {
+  /** GET で一覧、POST で開く（本文は { conversation?, cwd?, cols, rows }）。 */
+  root: '/api/host/ptys',
+  /** <id>/write（{ data }）、<id>/resize（{ cols, rows }）、<id>/kill の頭。どれも POST。 */
+  prefix: '/api/host/ptys/',
+} as const;
+
+/** 資源 pty/<id> の全量。output は覚えている出力の末尾。 */
+export type PtySnapshot = { output: string; alive: boolean; exitCode?: number };
+/** 資源 pty/<id> の差分。出力の続きか、終わり。 */
+export type PtyPatch = { data?: string; exit?: number };
+
 // ─── 会話（持つセッション） ─────────────────────────────────────────────
 // 型は sdk の sessions.ts が持つ。ここは道の名前だけ。
 
