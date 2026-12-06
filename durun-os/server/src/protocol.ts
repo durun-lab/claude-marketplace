@@ -1,5 +1,5 @@
 // サーバーとホスト（Electron のメイン）の間の約束。ホストは型と定数だけを読む。
-import type { AuthGrant, BrokeredRequest } from '@durun-os/sdk';
+import type { AuthGrant, BrokeredRequest, Intent } from '@durun-os/sdk';
 
 export const TOKEN_HEADER = 'x-durun-token';
 export const TOKEN_FILE_NAME = 'native-token';
@@ -30,8 +30,10 @@ export type CommandCall = { type: 'command'; id: string; sessionId: string; comm
 export type OsMethod = 'windows';
 /** OS 全体の問い。ホストのメインが木から答える。 */
 export type OsCall = { type: 'os'; id: string; sessionId: string; method: OsMethod };
+/** 会話が出した Intent で葉を開く。ホストのメインが、Intent の context と同じコンテキストの葉の隣に開く。 */
+export type OpenCall = { type: 'open'; id: string; intent: Intent };
 /** サーバーからホストへ送る、エージェントの呼び出し。ホストは同じ id で reply へ答えを POST する。 */
-export type HostCall = PaneCall | CommandCall | OsCall;
+export type HostCall = PaneCall | CommandCall | OsCall | OpenCall;
 export type HostReply = { text?: string; image?: string; error?: string };
 export type PaneReply = HostReply;
 
@@ -126,6 +128,12 @@ export const normalizeOrigin = (raw: unknown): string | undefined => {
   const u = URL.parse(raw);
   return u && u.protocol === 'https:' && u.origin === raw.replace(/\/$/, '') ? u.origin : undefined;
 };
+
+/** コンテキスト。GET で一覧（ContextSummary[]）、GET <id> で中身（Context）、GET <id>/docs/<資料の id> で資料の本文（ContextDoc）。差分は資源 contexts と context/<id>。 */
+export const CONTEXT_PATHS = {
+  root: '/api/host/contexts',
+  prefix: '/api/host/contexts/',
+} as const;
 
 /** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で消す。会話の切り替えは conversations/<id>/account。 */
 export const ACCOUNT_PATHS = {

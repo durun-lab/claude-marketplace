@@ -84,10 +84,15 @@ const deliveryOf = (r: Raw): DeliveryRow => ({
   createdAt: Number(r.created_at),
 });
 
-/** path に ':memory:' を渡すと、ファイルを作らない（テスト用）。 */
-export const createConversationStore = (path: string) => {
+/** 会話の表とコンテキストの表が使う 1 つの SQLite。path に ':memory:' を渡すと、ファイルを作らない（テスト用）。 */
+export const openDatabase = (path: string): DatabaseSync => {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+  return new DatabaseSync(path);
+};
+
+/** 文字列を渡すとその場所を開く。開いた SQLite を渡すと、ほかの表と同じファイルに置く。 */
+export const createConversationStore = (target: string | DatabaseSync) => {
+  const db = typeof target === 'string' ? openDatabase(target) : target;
   db.exec(SCHEMA);
   return {
     all: (): ConversationRow[] => (db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all() as Raw[]).map(rowOf),

@@ -1,0 +1,13 @@
+{
+  "name": "@durun-os/app-doc",
+  "private": true,
+  "version": "0.0.0",
+  "description": "資料。コンテキストに足した資料の本文を出す",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*",
+    "preact": "^10.29.8"
+  }
+}

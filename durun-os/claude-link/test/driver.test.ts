@@ -202,6 +202,18 @@ test('チェックポイントをいつも有効にし、その場の rewind は
   assert.equal(seen.options?.resumeSessionAt, undefined);
 });
 
+test('MCP サーバーと確認なしのツールを起動の引数で渡し、渡さなければ何も足さない', async () => {
+  const { query, seen } = fakeQuery();
+  const driver = createDriver({ query, platform, exists });
+  const mcpServers = { 'durun-os': { type: 'http' as const, url: 'http://127.0.0.1:7340/mcp/c1' } };
+  driver.launch({ ...launchArgs, mcpServers, allowedTools: ['mcp__durun-os__durun-os'] }, () => undefined);
+  assert.deepEqual(seen.options?.mcpServers, mcpServers);
+  assert.deepEqual(seen.options?.allowedTools, ['mcp__durun-os__durun-os']);
+  driver.launch(launchArgs, () => undefined);
+  assert.equal(seen.options?.mcpServers, undefined);
+  assert.equal(seen.options?.allowedTools, undefined);
+});
+
 test('rewindFiles は query の結果を写し、失敗は理由つきの ok: false にする', async () => {
   const calls: string[] = [];
   let fail = false;

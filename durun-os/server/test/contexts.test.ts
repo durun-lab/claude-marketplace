@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { Driver, LaunchOptions } from '@durun-os/claude-link/driver';
+import type { PlatformEnv } from '@durun-os/claude-link/platform';
+import type { Context, ContextDoc, ContextPatch, ContextsPatch, ContextSummary } from '@durun-os/sdk/contexts';
+import type { Conversation } from '@durun-os/sdk/sessions';
+import { createBus } from '../src/bus.ts';
+import { createConversationStore } from '../src/conversationStore.ts';
+import { createConversations } from '../src/conversationsHttp.ts';
+import type { BusMessage } from '../src/protocol.ts';
+
+const fakeDriver = () => {
+  const launches: LaunchOptions[] = [];
+  const driver: Driver = {
+    launch: (opts, on) => {
+      launches.push(opts);
+      return { send: () => undefined, interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
+    },
+    fork: async () => 'forked',
+  };
+  return { driver, launches };
+};
+
+const open = (dir: string, extra: Partial<Parameters<typeof createConversations>[0]> = {}) => {
+  const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: join(dir, 'claude') }, home: dir };
+  const bus = createBus({ epoch: 'e' });
+  const got: BusMessage[] = [];
+  bus.connect((m) => void got.push(m));
+  const fake = fakeDriver();
+  const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined, observed: { sessions: async () => [], records: () => [] }, ...extra });
+  const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
+  const start = async (prompt?: string) => (await call('POST', '/api/host/conversations', { cwd: dir, ...(prompt ? { prompt } : {}) })).body as Conversation;
+  return { bus, got, service, call, start, ...fake };
+};
+
+const deltas = <P>(got: BusMessage[], resource: string): P[] => got.flatMap((m) => (m.kind === 'delta' && m.resource === resource ? [m.patch as P] : []));
+
+test('会話を始めると、会話 1 つだけのコンテキストができ、会話の値と資源に出る', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const s = open(dir);
+  const c = await s.start();
+  assert.ok(c.context);
+  const listed = ((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0];
+  assert.equal(listed?.context, c.context);
+  const summary = (s.bus.snapshot('contexts')?.value as ContextSummary[])[0];
+  assert.equal(summary?.id, c.context);
+  assert.equal(summary?.name, c.title);
+  assert.deepEqual(summary?.conversations, [c.id]);
+  assert.deepEqual(deltas<ContextsPatch>(s.got, 'contexts').at(-1)?.upsert.map((x) => x.id), [c.context]);
+  const one = s.bus.snapshot(`context/${c.context}`)?.value as Context;
+  assert.deepEqual(one.members.map((m) => [m.conversation, m.startedBy.kind]), [[c.id, 'human']]);
+  assert.deepEqual(one.refs, []);
+  s.service.close();
+});
+
+test('資料を足すと、本文をファイルに置いて列に足し、差分を流す。起こし直しても残る', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const first = open(dir);
+  const c = await first.start();
+  const id = c.context as string;
+  const ref = first.service.contexts.addDoc(id, { title: '設計', body: '# 見出し\n本文', addedBy: { kind: 'agent', id: c.id } });
+  assert.deepEqual(ref.intent, { action: 'view', type: 'doc', target: ref.id, context: id });
+  const patch = deltas<ContextPatch>(first.got, `context/${id}`).at(-1);
+  assert.deepEqual(patch?.refs?.upsert.map((r) => r.title), ['設計']);
+  assert.ok(first.got.some((m) => m.kind === 'event' && m.name === 'context.changed' && m.resource === `context/${id}`));
+  first.service.close();
+
+  const second = open(dir);
+  const read = (await second.call('GET', `/api/host/contexts/${id}`)).body as Context;
+  assert.deepEqual(read.refs.map((r) => [r.id, r.title, r.addedBy.id]), [[ref.id, '設計', c.id]]);
+  const doc = (await second.call('GET', `/api/host/contexts/${id}/docs/${ref.id}`)).body as ContextDoc;
+  assert.equal(doc.body, '# 見出し\n本文');
+  assert.equal(((await second.call('GET', '/api/host/contexts')).body as ContextSummary[]).length, 1);
+  assert.equal((second.bus.snapshot(`context/${id}`)?.value as Context).refs.length, 1);
+  assert.equal((await second.call('GET', `/api/host/contexts/${id}/docs/nope`)).status, 404);
+  assert.equal((await second.call('GET', '/api/host/contexts/nope')).status, 404);
+  second.service.close();
+});
+
+test('ほかのコンテキストの資料の id では本文を返さない', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const s = open(dir);
+  const a = await s.start('一つ目');
+  const b = await s.start('二つ目');
+  assert.notEqual(a.context, b.context);
+  const ref = s.service.contexts.addDoc(a.context as string, { title: 't', body: 'b', addedBy: { kind: 'human' } });
+  assert.equal(s.service.contexts.doc(b.context as string, ref.id), undefined);
+  assert.equal(s.service.contexts.doc(a.context as string, ref.id)?.body, 'b');
+  s.service.close();
+});
+
+test('コンテキストより前に作った会話は、起動のときに会話 1 つずつのコンテキストへ移す', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const old = createConversationStore(join(dir, 'data', 'conversations.db'));
+  old.insert({ id: 'old1', claudeSessionId: 's1', cwd: dir, title: '古い会話', createdAt: 10, updatedAt: 20, labels: {} });
+  old.insert({ id: 'old2', claudeSessionId: 's2', cwd: dir, title: 'もう一つ', createdAt: 11, updatedAt: 21, labels: {} });
+  old.close();
+  const s = open(dir);
+  const list = (await s.call('GET', '/api/host/conversations')).body as Conversation[];
+  const contexts = s.service.contexts.list();
+  assert.equal(contexts.length, 2);
+  for (const c of list) {
+    const ctx = contexts.find((x) => x.id === c.context);
+    assert.deepEqual(ctx?.conversations, [c.id]);
+    assert.equal(ctx?.name, c.title);
+  }
+  s.service.close();
+  // 2 回目の起動では作り直さない。
+  const again = open(dir);
+  assert.deepEqual(again.service.contexts.list().map((c) => c.id).sort(), contexts.map((c) => c.id).sort());
+  again.service.close();
+});
+
+test('持つセッションの起動に、会話ごとの MCP の URL と確認なしのツールを渡す', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const s = open(dir, { mcp: (id) => ({ mcpServers: { 'durun-os': { type: 'http', url: `http://x/mcp/${id}` } }, allowedTools: ['mcp__durun-os__durun-os'] }) });
+  const c = await s.start('こんにちは');
+  assert.equal(s.launches.length, 1);
+  assert.deepEqual(s.launches[0]?.mcpServers, { 'durun-os': { type: 'http', url: `http://x/mcp/${c.id}` } });
+  assert.deepEqual(s.launches[0]?.allowedTools, ['mcp__durun-os__durun-os']);
+  assert.deepEqual(s.service.callerOf(c.id), { sessionId: c.claudeSessionId, conversation: c.id });
+  assert.equal(s.service.callerOf('nope'), undefined);
+  s.service.close();
+});

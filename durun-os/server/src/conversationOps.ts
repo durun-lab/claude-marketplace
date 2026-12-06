@@ -12,7 +12,7 @@ const FORK_MARK = '（分岐）';
 const NOT_HERE = 'その項目は今の会話にありません（clear より前か、別の枝です）';
 const FILES_BEFORE_FORK = '分岐より前の時点には、ファイルを戻せません。分岐した会話はファイルの変更の履歴を持ちません';
 
-type Deps = { store: ConversationStore; platform: PlatformEnv; driver: Driver; history: History; control: ConversationsControl; now?: () => number };
+type Deps = { store: ConversationStore; platform: PlatformEnv; driver: Driver; history: History; control: ConversationsControl; contextOf: (conversation: string) => string | undefined; now?: () => number };
 
 export type RewindOptions = { to: ItemId; files: boolean; as: 'inPlace' | 'fork' };
 
@@ -33,7 +33,9 @@ export const createConversationOps = (deps: Deps) => {
   const branch = async (row: ConversationRow, kind: 'fork' | 'rewind', at: ItemId, upTo: string): Promise<Conversation> => {
     const title = row.title.endsWith(FORK_MARK) ? row.title : `${row.title}${FORK_MARK}`;
     const claudeSessionId = await deps.driver.fork(row.claudeSessionId, { upTo, title });
-    const id = control.insert({ claudeSessionId, cwd: row.cwd, title, labels: { ...row.labels }, startedBy: kind, extrasFrom: row.id });
+    // 分かれた会話は同じ仕事の別の案なので、元と同じコンテキストに入れる。
+    const context = deps.contextOf(row.id);
+    const id = control.insert({ claudeSessionId, cwd: row.cwd, title, labels: { ...row.labels }, startedBy: kind, extrasFrom: row.id, ...(context ? { context } : {}) });
     // fork 先の行は uuid が振り直されるので、分かれ目は fork 先の最後の行の uuid でも覚える。
     const leaf = (await locateItem(transcriptOf(store, platform, rowOf(id))))?.last;
     store.setOrigin({ conversation: id, source: row.id, at, kind, sourceSession: row.claudeSessionId, sourcePoint: upTo, ...(leaf ? { leaf } : {}) });

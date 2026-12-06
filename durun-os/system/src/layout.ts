@@ -3,7 +3,7 @@ import type { Intent, Rect } from '@durun-os/sdk';
 import { alignRects, fitRects } from './arrange.ts';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
 import { cloneSubtree, closeNode, containerOf, detach, dropSubtree, isRoot, type NewId, parentOf, place, relocate, subtreeIds, workspaceOf } from './tree.ts';
-import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type SplitProps, type TabsProps, type Workspace } from './types.ts';
+import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type Place, type SplitProps, type TabsProps, type Workspace } from './types.ts';
 
 export { outerOf, parentOf, workspaceOf, within } from './tree.ts';
 export { PANE_EDGE, paneZoneAt } from './arrange.ts';
@@ -215,6 +215,8 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       const next = place(put(doc, leaf(id, a.app, a.intent)), id, a.to, newId);
       return parentOf(next, id) ? next : doc;
     }
+    case 'openIntent':
+      return reduceTree(doc, { type: 'open', app: a.intent.type, intent: a.intent, to: intentPlace(doc, a.intent, a.near) }, newId);
     case 'relocate':
       return relocate(doc, a.node, a.to, newId);
     case 'close':
@@ -334,6 +336,29 @@ export const restore = (past: LayoutDoc, now: LayoutDoc): LayoutDoc => {
 export const leavesOf = (doc: LayoutDoc, app?: string): string[] => Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && (!app || n.app === app) ? [n.id] : []));
 
 export const activeWorkspace = (doc: LayoutDoc): Workspace => doc.workspaces.find((w) => w.id === doc.windows[0]?.workspace) ?? (doc.workspaces[0] as Workspace);
+
+/** 隣が見つからないとき、今のデスクトップに浮かせる矩形。 */
+const INTENT_RECT: Rect = { x: 48, y: 48, width: 640, height: 480 };
+
+/**
+ * Intent で開く葉の置き場所。near の葉があればその右に、無ければ同じコンテキストの葉の右に置く。
+ * 同じコンテキストの葉は、見えている手前の葉を先に、続けて今のデスクトップと外の窓の葉から探す。見えないデスクトップには開かない。
+ * どれも無ければ、今のデスクトップに浮かせる。
+ */
+export const intentPlace = (doc: LayoutDoc, intent: Intent, near?: string): Place => {
+  const beside = (target: string): Place => ({ kind: 'dock', target, zone: 'right' });
+  if (near && doc.nodes[near]?.kind === 'leaf') return beside(near);
+  const ws = activeWorkspace(doc);
+  if (intent.context) {
+    const visible = [...frontLeaves(doc), ...leavesUnder(doc, [ws.rootId, ...(doc.outer ?? []).map((o) => o.rootId)])];
+    const same = visible.find((id) => {
+      const n = doc.nodes[id];
+      return n?.kind === 'leaf' && n.intent.context === intent.context;
+    });
+    if (same) return beside(same);
+  }
+  return { kind: 'float', parent: ws.rootId, rect: INTENT_RECT };
+};
 
 /**
  * 画面に出ている葉を、手前にあるものから並べる（VS Code の「フォーカスのあるエディタ」に当たる葉を先頭に置く）。

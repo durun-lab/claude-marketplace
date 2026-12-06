@@ -1,0 +1,107 @@
+// コンテキストの表。会話の表と同じ SQLite に置き、会話の id で結ぶ。資料の本文は表に入れず、ファイルに置く（docFiles）。
+import type { DatabaseSync } from 'node:sqlite';
+import type { ContextMember, ContextRef, DocIntent } from '@durun-os/sdk/contexts';
+import type { Sender } from '@durun-os/sdk/sessions';
+
+export type ContextRow = { id: string; name: string; goal: string; state: 'open' | 'closed'; createdAt: number; updatedAt: number };
+export type MemberRow = ContextMember & { context: string };
+export type RefRow = ContextRef & { context: string };
+
+// 会話は必ず 1 つのコンテキストに属するので、会話の id を members の主キーにする。
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS contexts (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, goal TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'open',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS context_members (
+  conversation TEXT PRIMARY KEY, context TEXT NOT NULL, role TEXT, started_by TEXT NOT NULL, joined_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS context_refs (
+  id TEXT PRIMARY KEY, context TEXT NOT NULL, kind TEXT NOT NULL, intent TEXT NOT NULL, title TEXT NOT NULL,
+  added_by TEXT NOT NULL, added_at INTEGER NOT NULL
+);`;
+
+type Raw = Record<string, string | number | null>;
+
+const contextOf = (r: Raw): ContextRow => ({
+  id: String(r.id),
+  name: String(r.name),
+  goal: String(r.goal),
+  state: r.state === 'closed' ? 'closed' : 'open',
+  createdAt: Number(r.created_at),
+  updatedAt: Number(r.updated_at),
+});
+
+const memberOf = (r: Raw): MemberRow => ({
+  context: String(r.context),
+  conversation: String(r.conversation),
+  ...(r.role === null ? {} : { role: String(r.role) }),
+  startedBy: JSON.parse(String(r.started_by)) as Sender,
+  joinedAt: Number(r.joined_at),
+});
+
+const refOf = (r: Raw): RefRow => ({
+  context: String(r.context),
+  id: String(r.id),
+  kind: 'doc',
+  intent: JSON.parse(String(r.intent)) as DocIntent,
+  title: String(r.title),
+  addedBy: JSON.parse(String(r.added_by)) as Sender,
+  addedAt: Number(r.added_at),
+});
+
+/** 会話の表（conversations）がある SQLite を受ける。 */
+export const createContextStore = (db: DatabaseSync) => {
+  db.exec(SCHEMA);
+  const tx = <T>(fn: () => T): T => {
+    db.exec('BEGIN');
+    try {
+      const r = fn();
+      db.exec('COMMIT');
+      return r;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  };
+  const insertContext = (c: ContextRow): void => {
+    db.prepare('INSERT INTO contexts VALUES (?, ?, ?, ?, ?, ?)').run(c.id, c.name, c.goal, c.state, c.createdAt, c.updatedAt);
+  };
+  const insertMember = (m: MemberRow): void => {
+    db.prepare('INSERT OR REPLACE INTO context_members VALUES (?, ?, ?, ?, ?)').run(m.conversation, m.context, m.role ?? null, JSON.stringify(m.startedBy), m.joinedAt);
+  };
+  return {
+    all: (): ContextRow[] => (db.prepare('SELECT * FROM contexts ORDER BY updated_at DESC').all() as Raw[]).map(contextOf),
+    get: (id: string): ContextRow | undefined => {
+      const r = db.prepare('SELECT * FROM contexts WHERE id = ?').get(id) as Raw | undefined;
+      return r && contextOf(r);
+    },
+    /** コンテキストと最初の会話を 1 回の書き込みで確定させる。会話がどこにも属さない時間を作らない。 */
+    create: (c: ContextRow, first: MemberRow): void => tx(() => (insertContext(c), insertMember(first))),
+    join: (m: MemberRow, updatedAt: number): void =>
+      tx(() => {
+        insertMember(m);
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(updatedAt, m.context);
+      }),
+    members: (context: string): MemberRow[] => (db.prepare('SELECT * FROM context_members WHERE context = ? ORDER BY joined_at, rowid').all(context) as Raw[]).map(memberOf),
+    memberOf: (conversation: string): MemberRow | undefined => {
+      const r = db.prepare('SELECT * FROM context_members WHERE conversation = ?').get(conversation) as Raw | undefined;
+      return r && memberOf(r);
+    },
+    /** 会話の表にあって、どのコンテキストにも属さない会話。古い順。 */
+    orphans: (): { id: string; title: string; createdAt: number }[] =>
+      (db.prepare('SELECT id, title, created_at FROM conversations WHERE id NOT IN (SELECT conversation FROM context_members) ORDER BY created_at, rowid').all() as Raw[]).map((r) => ({ id: String(r.id), title: String(r.title), createdAt: Number(r.created_at) })),
+    addRef: (r: RefRow): void =>
+      tx(() => {
+        db.prepare('INSERT INTO context_refs VALUES (?, ?, ?, ?, ?, ?, ?)').run(r.id, r.context, r.kind, JSON.stringify(r.intent), r.title, JSON.stringify(r.addedBy), r.addedAt);
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(r.addedAt, r.context);
+      }),
+    refs: (context: string): RefRow[] => (db.prepare('SELECT * FROM context_refs WHERE context = ? ORDER BY added_at, rowid').all(context) as Raw[]).map(refOf),
+    ref: (id: string): RefRow | undefined => {
+      const r = db.prepare('SELECT * FROM context_refs WHERE id = ?').get(id) as Raw | undefined;
+      return r && refOf(r);
+    },
+  };
+};
+
+export type ContextStore = ReturnType<typeof createContextStore>;

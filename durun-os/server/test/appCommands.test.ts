@@ -4,7 +4,7 @@ import { appCommands, describeArg, OS_COMMANDS, setAppCommands } from '../src/ap
 import { createRegistry } from '../src/commands.ts';
 
 const registry = createRegistry(() => [...OS_COMMANDS, ...appCommands()]);
-const textOf = async (command: string) => (await registry.run('s1', command, {})).content.map((c) => (c.type === 'text' ? c.text : '')).join('');
+const textOf = async (command: string) => (await registry.run({ sessionId: 's1' }, command, {})).content.map((c) => (c.type === 'text' ? c.text : '')).join('');
 
 test('ホストが送ったアプリのコマンドが、durun-os <アプリ> <操作> として help に出る', async () => {
   setAppCommands({
@@ -33,7 +33,7 @@ test('confirm のコマンドは、エージェントから呼べないと help 
 
 test('ホストがいなければ、アプリのコマンドと os windows はすぐ断る', async () => {
   setAppCommands({ apps: [{ id: 'notes', title: 'メモ', commands: [{ id: 'focus-input', title: '入力欄へ移る', args: [] }] }] });
-  const r = await registry.run('s1', 'notes focus-input', {});
+  const r = await registry.run({ sessionId: 's1' }, 'notes focus-input', {});
   assert.equal(r.isError, true);
   assert.match(await textOf('os windows'), /動いていません/);
 });

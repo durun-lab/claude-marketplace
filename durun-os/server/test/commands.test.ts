@@ -8,13 +8,13 @@ const cmd = (scope: string, verb: string): Command => ({
   verb,
   summary: `${verb} の説明`,
   args: { ref: '要素' },
-  run: async (sessionId, args) => {
+  run: async ({ sessionId }, args) => {
     calls.push(`${sessionId} ${scope} ${verb} ${JSON.stringify(args)}`);
     return text('ok');
   },
 });
 const registry = createRegistry([cmd('browser', 'snapshot'), cmd('browser', 'click'), cmd('notes', 'add')]);
-const textOf = async (command: string) => (await registry.run('s1', command, {})).content.map((c) => (c.type === 'text' ? c.text : '')).join('');
+const textOf = async (command: string) => (await registry.run({ sessionId: 's1' }, command, {})).content.map((c) => (c.type === 'text' ? c.text : '')).join('');
 
 test('先頭の durun-os は書いても書かなくてもよい', () => {
   assert.deepEqual(parseCommand('durun-os browser click'), ['browser', 'click']);
@@ -34,12 +34,12 @@ test('help は範囲の一覧、<範囲> help はその範囲の操作と引数�
 
 test('命令を範囲と操作で呼び分け、引数を渡す', async () => {
   calls.length = 0;
-  await registry.run('s1', 'browser click', { ref: 'e1' });
+  await registry.run({ sessionId: 's1' }, 'browser click', { ref: 'e1' });
   assert.deepEqual(calls, ['s1 browser click {"ref":"e1"}']);
 });
 
 test('無い命令と 3 段目は、読み直す先を添えて断る', async () => {
-  const missing = await registry.run('s1', 'browser fly', {});
+  const missing = await registry.run({ sessionId: 's1' }, 'browser fly', {});
   assert.equal(missing.isError, true);
   assert.match(await textOf('browser fly'), /durun-os browser help/);
   assert.match(await textOf('paint help'), /範囲 paint はありません/);

@@ -202,3 +202,27 @@ test('外の窓をホストの窓のペインやタブとして戻すと、外�
   assert.equal(tab.outer?.length, 0);
   assert.equal(parentOf(tab, 'notes')?.layout, 'tabs');
 });
+
+test('Intent で開く葉は、near の葉の右、無ければ同じコンテキストの葉の右に置き、アプリは Intent の type', () => {
+  const base = run(defaultDoc(), { type: 'intent', leaf: 'chat', intent: { action: 'view', type: 'session', target: 'c1', context: 'k1' } });
+  const doc = { action: 'view' as const, type: 'doc', target: 'r1', context: 'k1' };
+  const opened = run(base, { type: 'openIntent', intent: doc });
+  const leaf = Object.values(opened.nodes).find((x) => x.kind === 'leaf' && x.app === 'doc');
+  assert.ok(leaf?.kind === 'leaf');
+  assert.deepEqual(leaf.intent, doc);
+  assert.deepEqual(box(opened, 'work').children, ['chat', leaf.id, 'pane1'], '会話の葉のすぐ右に入る');
+  const near = run(base, { type: 'openIntent', intent: doc, near: 'notes' });
+  assert.equal(parentOf(near, 'notes')?.layout, 'split', 'near の葉と並べる');
+});
+
+test('同じコンテキストの葉が今のデスクトップに無ければ、今のデスクトップに浮かせる', () => {
+  const doc = { action: 'view' as const, type: 'doc', target: 'r1', context: 'k9' };
+  const d = run(defaultDoc(), { type: 'openIntent', intent: doc });
+  const id = (box(d, 'desk').props as FreeProps).order.at(-1) as string;
+  const n = d.nodes[id];
+  assert.equal(n?.kind === 'leaf' && n.app, 'doc');
+  assert.ok((box(d, 'desk').props as FreeProps).rects[id]);
+  // ほかのデスクトップにある同じコンテキストの葉の隣には開かない。
+  const other = run(defaultDoc(), { type: 'ws/send', id: 'ws2', node: 'notes' }, { type: 'intent', leaf: 'notes', intent: { action: 'view', type: 'notes', context: 'k9' } }, { type: 'openIntent', intent: doc });
+  assert.equal(parentOf(other, 'notes')?.id, 'desk2');
+});

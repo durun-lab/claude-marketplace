@@ -7,6 +7,7 @@ import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
+import type { Contexts } from './contexts.ts';
 import type { Terminals } from './terminals.ts';
 import { markOf, type TurnMark, turnsAfter } from './turns.ts';
 import { createWriters, WriterBusy } from './writers.ts';
@@ -66,6 +67,10 @@ type Deps = {
   history: History;
   platform: PlatformEnv;
   accounts: Accounts;
+  /** 会話を表に書いたら、コンテキストに加える。 */
+  contexts: Pick<Contexts, 'attach' | 'contextOf'>;
+  /** 持つセッションに起動の引数で渡す MCP サーバーと、確認なしで使わせるそのツール。会話ごとに URL を変え、呼び手をその会話に決める。 */
+  mcp?: (conversation: string) => Pick<LaunchOptions, 'mcpServers' | 'allowedTools'>;
   /** フックの照合。無ければ数えない。 */
   hooks?: Hooks;
   now?: () => number;
@@ -273,7 +278,7 @@ export const createConversationsControl = (deps: Deps) => {
       onEvent(id, e);
     };
     try {
-      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, account, ...launchExtrasOf(id), ...(resumeAt ? { resumeAt } : {}) }, on);
+      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, account, ...launchExtrasOf(id), ...(resumeAt ? { resumeAt } : {}), ...deps.mcp?.(id) }, on);
     } catch (e) {
       writers.release(id, 'sdk');
       throw e;
@@ -338,12 +343,16 @@ export const createConversationsControl = (deps: Deps) => {
     for (const id of new Set(open.map((d) => d.conversation))) flush(id);
   };
 
-  /** 会話の表に 1 行と、最初の id を書く。起動はしない。extrasFrom を渡すと、その会話の model と permissionMode を写す。 */
-  const insert = (c: { claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string }): string => {
+  /**
+   * 会話の表に 1 行と最初の id を書き、コンテキストに加える。起動はしない。extrasFrom を渡すと、その会話の model と permissionMode を写す。
+   * context を省くと、会話 1 つだけのコンテキストを作る。
+   */
+  const insert = (c: { claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string; context?: string; sender?: Sender }): string => {
     const id = newId();
     const at = now();
     deps.store.insert({ id, claudeSessionId: c.claudeSessionId, cwd: c.cwd, title: c.title, createdAt: at, updatedAt: at, labels: c.labels });
     deps.store.addSegment({ conversation: id, claudeSessionId: c.claudeSessionId, startedBy: c.startedBy, startedAt: at });
+    deps.contexts.attach(id, { name: c.title, startedBy: c.sender ?? { kind: 'human' }, ...(c.context ? { into: c.context } : {}) });
     const extras = c.extrasFrom && launchExtras.get(c.extrasFrom);
     if (extras) launchExtras.set(id, extras);
     return id;
@@ -352,7 +361,7 @@ export const createConversationsControl = (deps: Deps) => {
   const conversation = (id: string): Conversation => {
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
-    return toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id));
+    return toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id), deps.contexts.contextOf(id));
   };
 
   const start = (opts: StartOptions): Conversation => {
@@ -563,6 +572,8 @@ export const createConversationsControl = (deps: Deps) => {
       else {
         deps.store.insert({ ...row, updatedAt: now() });
         deps.store.addSegment({ conversation: id, claudeSessionId: row.claudeSessionId, startedBy: 'adopt', startedAt: now() });
+        // 見るだけの会話はコンテキストを持たないので、引き取ったときに会話 1 つだけのコンテキストを作る。
+        deps.contexts.attach(id, { name: row.title, startedBy: { kind: 'human' } });
         deps.observed?.drop(id);
       }
       ensureRunning(id);

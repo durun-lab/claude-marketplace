@@ -96,10 +96,11 @@ export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined,
 /** 端末で続けるために手放した会話か。今の id の区切りに release の終わりが書いてある。 */
 export const isReleased = (store: ConversationStore, row: ConversationRow): boolean => store.segments(row.id).find((s) => s.claudeSessionId === row.claudeSessionId)?.endedBy === 'release';
 
-export const toConversation = (row: ConversationRow, live: Live | undefined, facts: Facts, account = 'default'): Conversation => ({
+export const toConversation = (row: ConversationRow, live: Live | undefined, facts: Facts, account = 'default', context?: string): Conversation => ({
   id: row.id,
   ownership: 'owned',
   account,
+  ...(context ? { context } : {}),
   state: live?.state ?? 'stopped',
   writer: live?.writer ?? 'none',
   claudeSessionId: row.claudeSessionId,
@@ -182,14 +183,17 @@ export const createConversationList = ({
   liveOf,
   observed,
   accountOf,
+  contextOf,
   terminalOf = () => undefined,
   openingTerminal = () => false,
-}: Deps & { terminalOf?: (id: string) => string | undefined; openingTerminal?: (id: string) => boolean }) => {
-  const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row), accountOf(row.id));
+}: Deps & { contextOf: (id: string) => string | undefined; terminalOf?: (id: string) => string | undefined; openingTerminal?: (id: string) => boolean }) => {
+  const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row), accountOf(row.id), contextOf(row.id));
   const fromRow = (row: ConversationRow): Conversation => {
     if (!isReleased(store, row)) return one(row);
     const terminal = terminalOf(row.id);
-    return toObserved(row, observed.liveOf(row.claudeSessionId), terminal, terminal === undefined ? undefined : accountOf(row.id), openingTerminal(row.id));
+    // 端末で続けている間も表の会話なので、コンテキストに属したままにする。
+    const context = contextOf(row.id);
+    return { ...toObserved(row, observed.liveOf(row.claudeSessionId), terminal, terminal === undefined ? undefined : accountOf(row.id), openingTerminal(row.id)), ...(context ? { context } : {}) };
   };
   const conversationOf = (id: string): Conversation | undefined => {
     const row = store.get(id);

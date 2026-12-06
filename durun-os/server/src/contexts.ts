@@ -1,0 +1,132 @@
+// コンテキストの権威。会話が加わるたびに表へ書き、資源 contexts と context/<id> の差分を流す。
+// 資料の本文はデータディレクトリのファイルに置き、表には題名と開き直す Intent だけを持つ。
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Context, ContextDoc, ContextId, ContextPatch, ContextRef, ContextsPatch, ContextSummary, DocIntent } from '@durun-os/sdk/contexts';
+import type { ConversationId, Sender } from '@durun-os/sdk/sessions';
+import { type Bus, OS_SOURCE } from './bus.ts';
+import type { ContextRow, ContextStore, MemberRow, RefRow } from './contextStore.ts';
+
+export const CONTEXTS = 'contexts';
+const CONTEXT_PREFIX = 'context/';
+export const contextResource = (id: ContextId): string => `${CONTEXT_PREFIX}${id}`;
+/** 中身が変わったことの知らせ。中身は資源で読み直させる。 */
+export const CONTEXT_CHANGED = 'context.changed';
+
+/** 資料の本文の置き場所。id は表に書いたものだけを渡す。 */
+export type DocFiles = { write: (context: ContextId, ref: string, body: string) => void; read: (context: ContextId, ref: string) => string | undefined };
+
+export const docFilesIn = (dir: string): DocFiles => ({
+  write: (context, ref, body) => {
+    mkdirSync(join(dir, context), { recursive: true });
+    writeFileSync(join(dir, context, `${ref}.md`), body, 'utf8');
+  },
+  read: (context, ref) => {
+    try {
+      return readFileSync(join(dir, context, `${ref}.md`), 'utf8');
+    } catch {
+      return undefined;
+    }
+  },
+});
+
+/** ファイルを作らない置き場所（テスト用）。 */
+export const memoryDocFiles = (): DocFiles => {
+  const files = new Map<string, string>();
+  return { write: (c, r, body) => void files.set(`${c}/${r}`, body), read: (c, r) => files.get(`${c}/${r}`) };
+};
+
+type Options = { store: ContextStore; bus: Bus; docs: DocFiles; now?: () => number; newId?: () => string };
+
+const strip = <T extends { context: string }>({ context: _context, ...rest }: T): Omit<T, 'context'> => rest;
+
+export const createContexts = (opts: Options) => {
+  const { store, bus, docs } = opts;
+  const now = opts.now ?? Date.now;
+  const newId = opts.newId ?? randomUUID;
+
+  const summaryOf = (row: ContextRow): ContextSummary => ({ id: row.id, name: row.name, state: row.state, conversations: store.members(row.id).map((m) => m.conversation), updatedAt: row.updatedAt });
+  const read = (id: ContextId): Context | undefined => {
+    const row = store.get(id);
+    if (!row) return undefined;
+    return { ...summaryOf(row), goal: row.goal, members: store.members(id).map(strip), refs: store.refs(id).map(strip) };
+  };
+  const list = (): ContextSummary[] => store.all().map(summaryOf);
+
+  const define = (id: ContextId): void => bus.defineResource(contextResource(id), () => read(id));
+  /** 一覧と中身の差分を流し、変わったことを知らせる。 */
+  const publish = (id: ContextId, patch: Omit<ContextPatch, 'summary'>): void => {
+    const row = store.get(id);
+    if (!row) return;
+    const summary = summaryOf(row);
+    bus.publish(CONTEXTS, { upsert: [summary], remove: [] } satisfies ContextsPatch);
+    bus.publish(contextResource(id), { summary, ...patch } satisfies ContextPatch);
+    bus.emit(OS_SOURCE, CONTEXT_CHANGED, contextResource(id));
+  };
+
+  /** 会話 1 つだけのコンテキストを作る。資源の登録は表に書いた後にする。 */
+  const createFor = (conversation: ConversationId, name: string, startedBy: Sender, at: number): ContextId => {
+    const id = newId();
+    store.create({ id, name, goal: '', state: 'open', createdAt: at, updatedAt: at }, { context: id, conversation, startedBy, joinedAt: at });
+    define(id);
+    return id;
+  };
+
+  // どこにも属さない会話（コンテキストより前に作った会話、加える前に落ちた会話）に、会話 1 つだけのコンテキストを作る。
+  for (const o of store.orphans()) createFor(o.id, o.title, { kind: 'human' }, o.createdAt);
+  bus.defineResource(CONTEXTS, list);
+  for (const row of store.all()) if (!bus.snapshot(contextResource(row.id))) define(row.id);
+
+  /**
+   * 会話をコンテキストに加える。into を省くと、会話 1 つだけのコンテキストを作って名前を name にする。
+   * すでに属していれば何もしない（会話は必ず 1 つのコンテキストに属する）。
+   */
+  const attach = (conversation: ConversationId, o: { name: string; startedBy: Sender; into?: ContextId }): ContextId => {
+    const known = store.memberOf(conversation);
+    if (known) return known.context;
+    const at = now();
+    if (o.into && store.get(o.into)) {
+      const m: MemberRow = { context: o.into, conversation, startedBy: o.startedBy, joinedAt: at };
+      store.join(m, at);
+      publish(o.into, { members: { upsert: [strip(m)], remove: [] } });
+      return o.into;
+    }
+    const id = createFor(conversation, o.name, o.startedBy, at);
+    const row = store.get(id) as ContextRow;
+    bus.publish(CONTEXTS, { upsert: [summaryOf(row)], remove: [] } satisfies ContextsPatch);
+    bus.emit(OS_SOURCE, CONTEXT_CHANGED, contextResource(id));
+    return id;
+  };
+
+  /** 本文をファイルに書いてから資料の列に足す。列が本文の無い資料を指す時間を作らない。 */
+  const addDoc = (context: ContextId, d: { title: string; body: string; addedBy: Sender }): ContextRef => {
+    if (!store.get(context)) throw new Error(`コンテキスト ${context} はありません`);
+    const id = newId();
+    const intent: DocIntent = { action: 'view', type: 'doc', target: id, context };
+    const row: RefRow = { context, id, kind: 'doc', intent, title: d.title, addedBy: d.addedBy, addedAt: now() };
+    docs.write(context, id, d.body);
+    store.addRef(row);
+    const ref = strip(row);
+    publish(context, { refs: { upsert: [ref], remove: [] } });
+    return ref;
+  };
+
+  const doc = (context: ContextId, refId: string): ContextDoc | undefined => {
+    const row = store.ref(refId);
+    if (row?.context !== context) return undefined;
+    const body = docs.read(context, refId);
+    return body === undefined ? undefined : { ref: strip(row), body };
+  };
+
+  return {
+    list,
+    read,
+    attach,
+    addDoc,
+    doc,
+    contextOf: (conversation: ConversationId): ContextId | undefined => store.memberOf(conversation)?.context,
+  };
+};
+
+export type Contexts = ReturnType<typeof createContexts>;

@@ -1,5 +1,6 @@
 // セッション（Claude Code との会話）の契約。アプリは ctx.host.sessions だけを見て、Claude Code の形式を知らない。
 // サーバーと claude-link もこの型を読む（型だけ）。設計は docs/session-sdk.md。
+import type { ContextId } from './contexts.ts';
 
 /** 差分の受け手。差分は版が 1 つずつ続くときだけ届き、飛んだら全量が snapshot で届く。 */
 export type ResourceWatcher<V, P> = {
@@ -71,6 +72,8 @@ export type Conversation = {
   hooks: HookHealth;
   /** 今使っているアカウント。resume は最後に使ったアカウントで起動する。 */
   account: AccountId;
+  /** 属するコンテキスト。会話の表にある会話は必ず 1 つに属し、見るだけの会話は引き取るまで持たない。 */
+  context?: ContextId;
   /** 止まった理由など、state だけでは伝わらないこと。 */
   reason?: string;
   updatedAt: number;

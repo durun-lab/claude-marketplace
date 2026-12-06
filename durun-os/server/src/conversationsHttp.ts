@@ -2,13 +2,17 @@
 import { statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { Driver, TerminalCommand, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import type { Driver, LaunchOptions, TerminalCommand, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
 import type { AddAccountOptions, PageOptions, PendingAnswer, PtyInfo, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
+import type { Caller } from './commands.ts';
+import { createContexts, docFilesIn, memoryDocFiles } from './contexts.ts';
+import { handleContexts } from './contextsHttp.ts';
+import { createContextStore } from './contextStore.ts';
 import { createHooks, type Hooks } from './hooks.ts';
-import { createConversationStore } from './conversationStore.ts';
+import { createConversationStore, openDatabase } from './conversationStore.ts';
 import { createConversationOps } from './conversationOps.ts';
 import { BadAccount, createConversationsControl, defaultHandover, type Handover, NoPending, NotFound, NotRunning, Refused } from './conversationsControl.ts';
 import { createObserved, type ObservedSources } from './conversationsObserved.ts';
@@ -104,13 +108,18 @@ type Options = {
   terminalCommand?: (opts: TerminalLaunchOptions) => TerminalCommand | undefined;
   /** 起こし直したとき、表の書き手の PID が生きているか。省くとシグナル 0 で問う。 */
   writerAlive?: (pid: number) => Promise<boolean>;
+  /** 持つセッションに渡す MCP サーバーと、確認なしで使わせるツール。省くと渡さない。 */
+  mcp?: (conversation: string) => Pick<LaunchOptions, 'mcpServers' | 'allowedTools'>;
 };
 
 /** dataDir に ':memory:' を渡すと、表をファイルに書かない（テスト用）。 */
 export const createConversations = (opts: Options) => {
   const hooks = opts.hooks ?? createHooks();
   const memory = opts.dataDir === ':memory:';
-  const store = createConversationStore(memory ? ':memory:' : join(opts.dataDir, 'conversations.db'));
+  // コンテキストの表は会話の表と同じファイルに置き、会話の id で結ぶ。
+  const db = openDatabase(memory ? ':memory:' : join(opts.dataDir, 'conversations.db'));
+  const store = createConversationStore(db);
+  const contexts = createContexts({ store: createContextStore(db), bus: opts.bus, docs: memory ? memoryDocFiles() : docFilesIn(join(opts.dataDir, 'contexts')) });
   // 足したアカウントの置き場所は、人間が使っている退避先と分けてデータディレクトリの下に置く。
   const accounts = createAccounts({ path: memory ? ':memory:' : join(opts.dataDir, 'accounts.db'), ...(memory ? {} : { root: join(opts.dataDir, 'accounts') }), bus: opts.bus });
   // 一覧の「端末で動いている」と引き取りの「生きている」は、同じ判定（同じ OS の開始時刻の覚え）を使う。
@@ -121,10 +130,10 @@ export const createConversations = (opts: Options) => {
     return row ? isReleased(store, row) : observed.get(id) !== undefined;
   };
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
-  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), handover, ...(opts.terminalStartMs === undefined ? {} : { terminalStartMs: opts.terminalStartMs }), ...(opts.rescanMs === undefined ? {} : { rescanMs: opts.rescanMs }), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
-  const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, terminalOf: control.terminalOf, openingTerminal: control.openingTerminal });
+  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, contexts, ...(opts.mcp ? { mcp: opts.mcp } : {}), hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), handover, ...(opts.terminalStartMs === undefined ? {} : { terminalStartMs: opts.terminalStartMs }), ...(opts.rescanMs === undefined ? {} : { rescanMs: opts.rescanMs }), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
+  const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, contextOf: contexts.contextOf, terminalOf: control.terminalOf, openingTerminal: control.openingTerminal });
   control.bindList(list);
-  const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control });
+  const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf });
   // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
   const reconciled = control
     .recoverWriters(opts.writerAlive ?? ((pid) => Promise.resolve(isPidAlive(pid))))
@@ -161,6 +170,8 @@ export const createConversations = (opts: Options) => {
     }
     const acc = await handleAccounts(accounts, method, path, body);
     if (acc) return acc;
+    const ctx = handleContexts(contexts, method, path);
+    if (ctx) return ctx;
     if (path === CONVERSATION_PATHS.root) {
       if (method === 'GET') {
         await refreshObserved().catch(() => undefined);
@@ -265,6 +276,14 @@ export const createConversations = (opts: Options) => {
 
   return {
     handle,
+    /** コンテキストの権威。MCP の命令 context が使う。 */
+    contexts,
+    titleOf: (conversation: string): string | undefined => store.get(conversation)?.title,
+    /** MCP の URL に入った会話の id から呼び手を決める。表に無い会話なら undefined。 */
+    callerOf: (conversation: string): Caller | undefined => {
+      const row = store.get(conversation);
+      return row && { sessionId: row.claudeSessionId, conversation: row.id };
+    },
     /** 確認待ちのある会話か。 */
     isAwaitingAnswer: control.isAwaitingAnswer,
     /** 止めていた送信を流し直す。確認が済むと自動で呼ばれる。 */
