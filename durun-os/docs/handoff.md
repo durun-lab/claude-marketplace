@@ -9,6 +9,7 @@
 - 木の版は 2。外へ出した窓は省ける項目 `outer` に持つ。設定は木とは別の `settings.json`（版 1）。
 - 2 つ目のモック（ペインをセッションに貸す流れ）は、sandbox のサーバーとエージェント役のスクリプトで通しで動く。本物のセッションからは、まだ試していない。
 - セッションの sdk（設計は `docs/session-sdk.md`）: 縦の 1 本と単位 A（索引）・B（送信の列）・C（確認待ちと答え）・E（フック）・G（OS の差）・I（画面）がブランチ `feature/durun-os-session-sdk` にある。本物の claude で `pnpm session-check` の 7 項目（基本、送信の状態、フック、確認待ちと答え、割り込み、再起動後の履歴、索引）が通った（2026-12-06）。テストは 172 件。
+- MIDI と OSC（設計は `docs/design.md` の「MIDI と OSC の実装」）: ブランチ `feature/durun-os-midi-osc`。MIDI は画面の Web MIDI（設定「MIDI」）、Launchpad X のプロファイルと LED の出力、OSC はサーバーの UDP（設定「OSC のポート」）、機器から confirm のコマンドを呼ぶ確認まで入った。偽の MIDIAccess と UDP のテストは通る（186 件）。本物の Launchpad X での確かめは人間が `README.md` の手順でする。
 - アプリのコマンドを MCP の `durun-os <アプリ> <操作>` から呼ぶ中継と範囲 `os` は PR #381（`feature/durun-os-mcp-relay`）。sdk のブランチはその上に積んでいる。
 
 ## 再開のしかた
@@ -96,9 +97,10 @@ pnpm sandbox
 2. 人間に決めてもらうこと（下の「まだ決めていないこと」）を、判断材料を添えて聞く。
 3. セッションを durun-os のサーバーにつなぐ方法は、人間が設計する。判断材料は渡し済み（durun-dashboard の netstat 方式、Claude Code の MCP の置き場所の選択肢、Windows の制約）。
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
-5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、開発中のアプリの差し替え。どれも、アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に、並べて載せられる。
+5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: 開発中のアプリの差し替え。アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に載せられる。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
 7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: D（compact・clear・fork・rewind と同一性）、H（環境への足跡）、J（アカウント）、K（durun-os の端末）。F（見るだけのセッション、引き取り）は `feature/durun-os-session-watch`。どれも `feature/durun-os-session-sdk` を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
+8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。
 
 ## まだ決めていないこと
 

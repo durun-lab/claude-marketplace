@@ -63,7 +63,7 @@ export const createBusClient = (link: Pick<BusLink, 'read'>) => {
         epoch = m.epoch;
       } else if (m.kind === 'event') dispatch(m);
       else if (m.kind === 'reset') refresh(m.resource);
-      else {
+      else if (m.kind === 'delta') {
         const t = resources.get(m.resource);
         if (t?.loading) t.queued.push(m);
         else if (t) applyDelta(m.resource, t, m);

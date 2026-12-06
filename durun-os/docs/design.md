@@ -411,7 +411,7 @@ flowchart LR
 
 新しく設計するもの:
 
-- ホスト層の「入力機器」に、キーボード、グローバルショートカット、MIDI、OSC を並べる。どれも「入力 → コマンドと引数」の同じ表で割り当てる。MIDI と OSC の受信は、いまの `server/flMidi.ts` と同じくサーバー側に置く。
+- ホスト層の「入力機器」に、キーボード、グローバルショートカット、MIDI、OSC を並べる。どれも「入力 → コマンドと引数」の同じ表で割り当てる。OSC の受信はサーバー側、MIDI の入出力は画面側（Web MIDI）に置く（下の「MIDI と OSC の実装」）。
 - つまみやフェーダーの値は、コマンドの引数の `range` に合わせて変換する。
 - 機器へ返す出力（LED、表示）は、コマンドの状態としてアプリが返し、システムが機器へ送る。
 - 割り当ての画面は、Ableton の MIDI learn に倣う。
@@ -421,17 +421,31 @@ flowchart LR
 書いていなかった細部は、VS Code に倣って次のように決めた。
 
 - **コマンド**: `id`、`title`、`args`（`name`、`type`、`range`、`enum`、`optional`）、`confirm`。システムのコマンドは `edit.undo`、`desktop.next`、`window.close` のように `領域.動詞` で、アプリのコマンドはマニフェストの `commands` から `<アプリの id>.<id>` で登録する。メニューのコマンドは、引数をスカラー値だけにして、割り当て表からも呼べるようにする。Place のような木の入れ子の引数を持つ操作（開く、アプリを替える、浮かせる）は、いまは木のアクションを直接送る。
-- **割り当て**: `{ input, command, args?, when?, valueArg? }`。`input` は `key`（`ctrl+alt+right` の書き方、修飾キーの順と大文字小文字は問わない）、`global`、`midi`（`cc` か `note`、番号、チャンネル）、`osc`（アドレス）。MIDI と OSC の受信とグローバルショートカットの登録は含めない。
+- **割り当て**: `{ input, command, args?, when?, valueArg? }`。`input` は `key`（`ctrl+alt+right` の書き方、修飾キーの順と大文字小文字は問わない）、`global`、`midi`（`cc` か `note`、番号、チャンネル）、`osc`（アドレス）。グローバルショートカットの登録は含めない。
 - **解決**: 表の後ろから探し、後から足した割り当てが勝つ。`when` が偽の割り当ては飛ばして前を見る。コマンド名の前に `-` を付けた割り当ては、同じ入力の前の割り当てを外す（VS Code の keybindings と同じ）。未登録のコマンドは飛ばす。
 - **`when`**: `!`、`&&`、`||`、括弧、`==`、`!=`、`<`、`<=`、`>`、`>=`。キーは `inputFocus`（入力欄にいる）、`outerWindow`（外へ出した窓）、`desktopCount`、`desktopIndex`。読めない式と未知のキーは偽にする。
 - **range**: `valueArg` で指した引数の `range` へ、入力の値を線形に写し、範囲の外は端に寄せる（`scaleToRange`）。入力の範囲は MIDI が 0〜127、OSC が 0〜1。
 - **既定の表と上書き**: `DEFAULT_BINDINGS`（いまのキーと同じ）を持ち、`setBindingOverrides` で上書きの表を渡すと、既定の後ろに足される。保存と編集画面は持たない。
-- **呼び手**: `run` が `false` を返すか引数が合わないとき、キーは効かなかったものとして OS やページへ返す。`confirm` と呼び手の種類による確認は、MIDI と OSC の受信を足すときに入れる。
+- **呼び手**: `run` が `false` を返すか引数が合わないとき、キーは効かなかったものとして OS やページへ返す。`confirm` のコマンドを MIDI か OSC から呼ぶときの確認は下の「MIDI と OSC の実装」。
 - **アプリのコマンドの配送**: アプリは `mount` が返す `Mounted.commands`（宣言の `id` をキーにした関数の表）で、コマンドを実行する。システムのコマンド `<アプリの id>.<id>` は、そのアプリの**起きている葉**（`isLeafAwake`）へ届ける。休んでいる葉（hidden・suspended・failed）へは届けず、起こして呼ぶこともしない（キー 1 つで裏の窓が起き直すのを避ける）。
   - **どの葉か**: `frontLeaves(doc)` が、手前の葉から並べた葉の id を返す。free は重なり順の手前から（最大化があればそれだけ、最小化は除く）、tabs は選んでいるタブだけ、split と grid は並びの順。いまのデスクトップを先に、外へ出した窓を後ろに回す。先に当たる、そのアプリの起きている葉が受ける（VS Code の「フォーカスのあるエディタ」に当てる考え）。木に出ていない葉（別のデスクトップの `keepAlive`）は最後に回す。
   - **効かなかったとき**: 起きている葉がない、コマンドを持たない、関数が `false` を返す、関数が例外を投げる（その葉は `fail` で止める）のどれかなら `run` は `false` を返し、キーは OS やページへ返る。複数の葉へは配らない（受けた 1 枚で止める）。
   - **既定のキー**: 宣言の `key` は、`when: !inputFocus` の既定の割り当てとして、システムの既定の表と人の上書きの間に入る。人は上書きの表で替える（VS Code の `contributes.keybindings` と同じ並びに置く）。
   - 例: メモの `notes.focus-input`（新しいメモの入力欄へ移る、`ctrl+alt+n`）。
+
+#### MIDI と OSC の実装（`system/src/midi.ts`、`midiProfiles.ts`、`server/src/osc.ts`、`shell/src/devices.ts`）
+
+先行事例は、入力が Ableton の MIDI Map と Companion、出力（LED）が Stream Deck の SDK（コマンドが状態を返す）。次を新しく決めた。
+
+- **MIDI の置き場所**: 画面側の Web MIDI（`navigator.requestMIDIAccess({ sysex: true })`）。依存は足さない。ロジックは system に素の TS で置き、`MidiAccessLike` を差し込む（テストは偽物）。本物は `shell/src/devices.ts` がつなぐ。メインの窓の画面だけが持ち、外へ出した窓は持たない。メインは `setPermissionRequestHandler` / `setPermissionCheckHandler` で `midi`・`midiSysex` を `app://shell` にだけ許す（ほかの許可は既定のまま）。設定 `devices.midi`（既定は無効）で開閉する。
+- **入力**: note on（velocity 0 は off）・note off・CC を `InputEvent` にする。チャンネルは 1〜16。割り当ての `device` は、入力ポート名に含まれる文字（大文字小文字を問わない）で機器を絞る。抜き差しは `onstatechange` で追い、つながった入力から聞き始める。
+- **離す動き**: 値を受ける割り当て（`valueArg`）だけが値 0 を通す。ほかの割り当ては値 0（ボタンを離した、note off、OSC の 0）では呼ばない。
+- **出力（LED）**: コマンドの `state(args, ctx)` が `{ on, color?, effect? }` を返す（`color` は `red`・`green`・`blue`・`yellow`・`orange`・`white` か `#rrggbb`、`effect` は `blink`・`pulse`）。`ledWants` が、割り当て表の `midi` の入力ごとに、いま実際にその入力で呼ばれるコマンド（`when` と上書きを解決した後）の状態を引く。状態を持たないコマンドは消灯。送るのはポートごとに前回と違う分だけで、機器がつながったときは初期化してから全部を送り直す。木・設定・バスのメッセージが届いたら評価し直す（連続分は 1 回にまとめる）。閉じるときは機器を元のモードへ戻す。アプリのコマンドの `state` は未接続（システムのコマンドだけが返す）。
+- **プロファイル**: `MidiProfile` は、機器のポートか（`device`）、使うポート（`port`）、つないだとき・閉じるときに送る列（`init`・`exit`）、状態を LED のバイト列にする `led` を持つ。プロファイルのある機器は、そのプロファイルが選ぶポートだけを使い、無い機器（DJ コントローラなど）は全部の入力を聞く（LED は出さない）。
+- **Launchpad X のプロファイル**: 出典は Novation の「Launchpad X Programmer's reference manual」（p.6〜8、10、12〜15。頁はコードのコメントに書いた）。つなぐとプログラマーモード（`F0 00 20 29 02 0C 0E 01 F7`）へ入り、閉じると Live（`…0E 00 F7`）へ戻す。パッドはノート 11〜88（下の段が 11〜18）、上の段は CC 91〜98、右の列は CC 19〜89。点灯はチャンネル 1（静止）、2（点滅）、3（脈動）のノートか CC で、値がパレット番号（赤 5、橙 9、黄 13、緑 21、青 45、白 3。緑と橙は表の見た目から選んだ）。点滅は静止の色（消灯）との行き来にし、消灯は静止の色 0 を送る。RGB は LED の SysEx（`F0 00 20 29 02 0C 03 03 <番号> R G B F7`、各 0〜127）。使うポートは 2 つ目のインターフェースで、Windows は `MIDIIN2 (LPX MIDI)`・`MIDIOUT2 (LPX MIDI)`（名前が数字の無い `LPX MIDI` の 1 つ目は DAW 用なので使わない。名前の対応は Renoise の Duplex の表による）、Mac は `LPX MIDI In/Out`、Linux は `Launchpad X MIDI 2`。
+- **既定の割り当て**: `DEFAULT_DEVICE_BINDINGS`。Launchpad X の下の段のパッド（ノート 11〜18）が `desktop.goto`（いまのデスクトップが緑、ほかは青）、上の段の CC 91〜94 が前・次のデスクトップと元に戻す・やり直す（白）。OSC は `/durun/desktop/next`、`/durun/desktop/previous`、`/durun/desktop`（値 0〜1 を 1〜9 に写して丸める）。割り当ての保存・編集と MIDI learn の画面は未実装。
+- **OSC**: サーバーが `node:dgram` の UDP で受ける。OSC 1.0 のメッセージとバンドル（入れ子も）、型は `i`・`f`・`s`・`T`・`F`。値は最初の引数（`T` は 1、`F` は 0、引数が無ければ 1）で、割り当て表の `osc` の入力に渡す（範囲は 0〜1）。ポートは設定 `devices.oscPort`（既定 0 = 無効）で、メインがサーバーへ `POST /api/host/osc` で知らせ、つなぎ直すたびに送り直す。待つのは既定でこの PC（`127.0.0.1`）だけ。設定 `devices.oscScope` を「LAN」にしたときだけ、スマホなど別の機器から受けるため全部のインターフェース（`0.0.0.0`）で待つ。認証は無いので、危ないコマンドは `confirm` で人間の確認を通す。受けた入力は bus の `{ kind: 'osc' }` で画面へ流し（保存しない）、メインの窓の画面だけが割り当て表を引く。OSC の送り返し（状態を OSC で返す）は後で作る。
+- **confirm と呼び手**: `dispatchDeviceInput` が、`confirm` のコマンドを人間以外（機器）が呼ぶとき、`AskConfirm`（シェルは ui の `Dialog`）で人間に確かめ、許されたら `caller.confirmed` を付けて走らせる。断られたら何もしない。確認が出ている間に来た呼び出しは断る（連打で積まない）。`confirmed` の無いエージェントなどは、これまでどおり `invokeCommand` が断る。キーは人間の操作なので確認しない。
 
 ### 認証情報
 

@@ -2,7 +2,7 @@
 import { activeWorkspace, appOf, apps, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, frontLeaves, invokeCommand, resolveBinding, findCommand, runCommand, type SystemCtx } from '@durun-os/system';
 import { dispatch, markSwitch, outerWin, shellState } from './ctx.ts';
 
-const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc) };
+export const systemCtx: SystemCtx = { doc: () => shellState.doc, dispatch, markSwitch, frontLeaves: () => frontLeaves(shellState.doc) };
 
 const HUMAN: Caller = { kind: 'human' };
 
@@ -15,10 +15,10 @@ const editing = (t: EventTarget | null): boolean => {
 };
 
 /** when 句から見える場面。 */
-const contextKeys = (e: KeyboardEvent): ContextKeys => {
+export const contextKeysFor = (target: EventTarget | null): ContextKeys => {
   const doc = shellState.doc;
   return {
-    inputFocus: editing(e.target),
+    inputFocus: editing(target),
     outerWindow: outerWin() !== undefined,
     desktopCount: doc.workspaces.length,
     desktopIndex: doc.workspaces.findIndex((w) => w.id === activeWorkspace(doc).id) + 1,
@@ -27,7 +27,7 @@ const contextKeys = (e: KeyboardEvent): ContextKeys => {
 
 /** キーを割り当て表で引いてコマンドを呼ぶ。効いたら真（呼び元が既定の動きを止める）。 */
 export const handleKey = (e: KeyboardEvent): boolean => {
-  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeys(e), findCommand);
+  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeysFor(e.target), findCommand);
   return !!hit && runCommand(hit.command, hit.args, systemCtx, HUMAN);
 };
 

@@ -59,6 +59,8 @@ export const createBus = (opts: { history?: number; epoch?: string } = {}) => {
       const r = resources.get(name);
       return r && { rev: r.rev, value: r.snapshot() };
     },
+    /** OSC の入力を、つながっている画面へ流す。 */
+    input: (address: string, value: number): void => broadcast({ kind: 'osc', address, value }),
     /** 画面が宣言を丸ごと送ってくる。 */
     declare: (list: AppEvents[]): void => {
       apps.clear();

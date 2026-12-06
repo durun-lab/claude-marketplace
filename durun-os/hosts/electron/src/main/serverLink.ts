@@ -25,6 +25,7 @@ export const linkServer = (opts: Options) => {
   let token = '';
   let leases: PaneLease[] = [];
   let apps: AppCommands[] | undefined;
+  let osc: { port: number; scope: 'local' | 'lan' } = { port: 0, scope: 'local' };
   const headers = (): Record<string, string> => ({ [TOKEN_HEADER]: token, 'content-type': 'application/json' });
 
   const post = (path: string, body: unknown): Promise<Response | undefined> => fetch(`${opts.base}${path}`, { method: 'POST', headers: headers(), body: JSON.stringify(body) }).catch(() => undefined);
@@ -44,6 +45,11 @@ export const linkServer = (opts: Options) => {
     const value = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) throw new Error(value.error ?? `${path} ${res.status}`);
     return value;
+  };
+
+  // OSC の受信口はサーバーが持つ。サーバーは切れると忘れるので、つなぐたびに送り直す。
+  const pushOsc = (): void => {
+    if (token) void post(PATHS.osc, osc);
   };
 
   const status = (state: ServerStatus['state']): void => opts.onStatus({ base: opts.base, state });
@@ -73,6 +79,7 @@ export const linkServer = (opts: Options) => {
       status('connected');
       pushLeases();
       pushCommands();
+      pushOsc();
       opts.onConnected();
       await readSse(res.body, handle);
     } catch {
@@ -87,6 +94,10 @@ export const linkServer = (opts: Options) => {
     setCommands: (rows: AppCommands[]): void => {
       apps = rows;
       pushCommands();
+    },
+    setOsc: (port: number, scope: 'local' | 'lan'): void => {
+      osc = { port, scope };
+      pushOsc();
     },
     setLeases: (rows: PaneLease[]): void => {
       leases = rows;
