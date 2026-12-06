@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -142,6 +142,12 @@ export type ConversationsLink = {
   page: (id: string, opts: PageOptions) => Promise<HistoryPage>;
   interrupt: (id: string) => Promise<void>;
   answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
+  switchAccount: (id: string, account: string, opts: { confirm?: boolean }) => Promise<SwitchAccountResult>;
+  accounts: () => Promise<Account[]>;
+  addAccount: (opts: AddAccountOptions) => Promise<Account>;
+  removeAccount: (id: string) => Promise<void>;
+  adopt: (id: string) => Promise<Conversation>;
+  release: (id: string, to: 'terminal' | 'external') => Promise<void>;
 };
 
 /** 認証の仲介の窓口。値の権威と許可の確認はメインが持ち、画面は秘密を受け取らない。 */

@@ -81,7 +81,7 @@ export type SessionsPatch = { upsert: LiveSession[]; remove: string[] };
 export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
-  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt（POST）の頭。 */
+  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt、<id>/adopt、<id>/release（POST、本文は { to }）の頭。 */
   prefix: '/api/host/conversations/',
 } as const;
 
@@ -99,3 +99,9 @@ export const normalizeOrigin = (raw: unknown): string | undefined => {
   const u = URL.parse(raw);
   return u && u.protocol === 'https:' && u.origin === raw.replace(/\/$/, '') ? u.origin : undefined;
 };
+
+/** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で消す。会話の切り替えは conversations/<id>/account。 */
+export const ACCOUNT_PATHS = {
+  root: '/api/host/accounts',
+  prefix: '/api/host/accounts/',
+} as const;
