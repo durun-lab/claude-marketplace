@@ -9,6 +9,8 @@
 - 木の版は 2。外へ出した窓は省ける項目 `outer` に持つ。設定は木とは別の `settings.json`（版 1）。
 - 2 つ目のモック（ペインをセッションに貸す流れ）は、sandbox のサーバーとエージェント役のスクリプトで通しで動く。本物のセッションからは、まだ試していない。
 - セッションの sdk（設計は `docs/session-sdk.md`）: 縦の 1 本と単位 A（索引）・B（送信の列）・C（確認待ちと答え）・E（フック）・G（OS の差）・I（画面）がブランチ `feature/durun-os-session-sdk` にある。本物の claude で `pnpm session-check` の 7 項目（基本、送信の状態、フック、確認待ちと答え、割り込み、再起動後の履歴、索引）が通った（2026-12-06）。テストは 172 件。
+- 単位 D（compact・clear・fork・rewind、会話の id の列、情報の写し）はブランチ `feature/durun-os-session-ops`。`pnpm session-check` に 4 項目を足したが、本物ではまだ走らせていない。
+- MIDI と OSC（設計は `docs/design.md` の「MIDI と OSC の実装」）: ブランチ `feature/durun-os-midi-osc`。MIDI は画面の Web MIDI（設定「MIDI」）、Launchpad X のプロファイルと LED の出力、OSC はサーバーの UDP（設定「OSC のポート」）、機器から confirm のコマンドを呼ぶ確認まで入った。偽の MIDIAccess と UDP のテストは通る（186 件）。本物の Launchpad X での確かめは人間が `README.md` の手順でする。
 - アプリのコマンドを MCP の `durun-os <アプリ> <操作>` から呼ぶ中継と範囲 `os` は PR #381（`feature/durun-os-mcp-relay`）。sdk のブランチはその上に積んでいる。
 
 ## 再開のしかた
@@ -37,6 +39,7 @@ pnpm sandbox
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
 | 設定 | `system/src/settings.ts`（システムの項目のスキーマ）、アプリはマニフェストの `settings`、保存はメイン、画面は `apps/control-panel/` |
 | コマンドとキー | system のコマンドの登録と割り当て表（`when` 付き）、アプリのコマンドは `Mounted.commands` |
+| 認証の仲介 | 保存と許可はメインの `secrets.ts`・`auth.ts`、中継はサーバーの `authBroker.ts`、アプリの口は sdk の `host.auth`（`auth` と `auth.manage`）、画面は `apps/control-panel/src/auth.tsx`。設計は design.md の「認証情報」 |
 | MCP の命令 | `server/src/commands.ts`（表と help）、`appCommands.ts`（アプリと os の命令）、`hostLink.ts`（ホストとの 1 本の道）、ホストの `commandLink.ts`、画面の `shell/src/commands.ts` の `startAgentCommands` |
 | イベントと差分 | `server/src/` の bus（SSE）、ホストの `busLink.ts`、sdk の `ctx.events` と `ctx.host.resources` |
 | スキンと部品 | `ui/src/`（`base.css`、`skins/xp.css`・`skins/98.css`、部品の `*.tsx`）、見本は `apps/ui-gallery/` |
@@ -88,8 +91,9 @@ pnpm sandbox
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
 - 確認用に立てたサーバーが残ることがある。終わったら止める。
 - 本物の claude を起動する確かめ（`pnpm session-check` など）は、エージェントが走らせると auto モードに止められる。スクリプトを用意し、実行は request_command で人間に頼む。
-- セッションの sdk の粗: 質問の選択肢を画面で選ぶ口、clear のボタンは未実装。`sessions.watch` に購読を外す口が無い。
-- 見るだけのセッション（単位 F、ブランチ `feature/durun-os-session-watch`）: 端末のターンの途中の書き足しは、セッション記録が変わるまで履歴に出ない。引き取りの session-check の項目は、本物の端末が開いて人間が `/exit` を打つ手順を含むので、まだ走らせていない。Mac の止まり終え待ち（`caffeinate -w`）と Terminal.app は実機で試していない。
+- セッションの sdk の粗: 質問の選択肢を画面で選ぶ口、clear のボタン、rewind の行き先を選ぶ画面は未実装。スラッシュコマンドの一覧（`commands`）と `setModel` も未実装。`sessions.watch` に購読を外す口が無い。
+- 見るだけのセッション（単位 F）: 端末のターンの途中の書き足しは、セッション記録が変わるまで履歴に出ない。引き取りの session-check の項目は、本物の端末が開いて人間が `/exit` を打つ手順を含むので、まだ走らせていない。Mac の止まり終え待ち（`caffeinate -w`）と Terminal.app は実機で試していない。
+- durun-os の端末（単位 K）: シェルの出力と、葉を閉じて開き直したときの流し直しは、別ポートのサーバーと Electron で撮って確かめた。本物の claude を端末で続ける session-check の項目は、まだ走らせていない。端末の TUI の中の `/clear`・`/branch`・`/resume` で id が変わっても、結び直さない。端末へはフックも MCP もまだ渡していない（渡す口 `--settings`・`--mcp-config` はある）。Mac の node-pty は試していない。
 
 ## 次にすること
 
@@ -97,9 +101,10 @@ pnpm sandbox
 2. 人間に決めてもらうこと（下の「まだ決めていないこと」）を、判断材料を添えて聞く。
 3. セッションを durun-os のサーバーにつなぐ方法は、人間が設計する。判断材料は渡し済み（durun-dashboard の netstat 方式、Claude Code の MCP の置き場所の選択肢、Windows の制約）。
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
-5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、認証の仲介（`safeStorage`）、開発中のアプリの差し替え。どれも、アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に、並べて載せられる。
+5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: 開発中のアプリの差し替え。アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に載せられる。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
-7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: D（compact・clear・fork・rewind と同一性）、H（環境への足跡）、J（アカウント）、K（durun-os の端末）。F（見るだけのセッション、引き取り）は `feature/durun-os-session-watch`。どれも `feature/durun-os-session-sdk` を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
+7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: H（環境への足跡）。D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、J（アカウント）、K（durun-os の端末）は main に入っている。残りも main を土台に、別の worktree で作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
+8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。
 
 ## まだ決めていないこと
 

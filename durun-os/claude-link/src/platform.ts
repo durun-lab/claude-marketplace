@@ -298,3 +298,11 @@ export const openOsTerminal = async (p: PlatformEnv, opts: { cwd: string; claude
   if (!cmd) throw new Error('この OS の端末はまだ扱えません');
   await (deps.spawn ?? spawnDetached)(cmd.file, cmd.args, { cwd: cmd.cwd, env: stripParentSessionEnv(p.env) });
 };
+
+// ─── durun-os の端末 ─────────────────────────────────────────────
+
+/** 素の端末で開くシェル。Windows は COMSPEC（既定の cmd.exe）、Mac と Linux はログインシェル。 */
+export const defaultShell = (p: PlatformEnv): { file: string; args: string[] } => {
+  if (p.os === 'win32') return { file: p.env.COMSPEC || p.env.ComSpec || 'cmd.exe', args: [] };
+  return { file: p.env.SHELL || (p.os === 'darwin' ? '/bin/zsh' : '/bin/bash'), args: ['-l'] };
+};

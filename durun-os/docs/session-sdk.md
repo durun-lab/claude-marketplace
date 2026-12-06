@@ -39,7 +39,7 @@ Claude Code との中継を sdk に集める設計。複数のアカウントの
 | 一覧の読み直し | セッション記録のディレクトリを `fs.watch` で見張り、静まって 300 ミリ秒後に読み直す。一覧の GET でも読み直す。開いている見るだけの会話の履歴は、そのとき会話ログの末尾を読み足す（ターンの途中の書き足しは、記録が変わるまで出ない） |
 | 止まり終え待ち | 時刻で問い合わせを繰り返さず、OS に終わりを待たせる（Windows は `Wait-Process`、Mac は `caffeinate -w`）。上限は 5 秒で、最後にもう一度生死を問う。端末で `/exit` した直後の引き取りも通る |
 | 引き取りの起動 | 止まり終えを確かめたら、すぐ `resume` で起動して持つ（最初の送信を待たない）。待つ間に人間が端末で再開して、書き手が 2 つになるのを防ぐ |
-| 端末で続けるの断る条件 | ターンの途中（starting、working、waiting）と、送っていない発言があるとき。`to: 'terminal'` は単位 K まで断る |
+| 端末で続けるの断る条件 | ターンの途中（starting、working、waiting）と、送っていない発言があるとき。`to: 'terminal'` は durun-os の端末で続ける（単位 K） |
 | 端末で続けた会話 | 表の区切りに `ended_by = 'release'` を書き、見るだけとして出す。引き取り直すと消す。端末を開けなければ書き戻して、持つ会話のまま理由を返す |
 | OS の端末 | Windows は Windows Terminal（`wt -d <cwd> claude --resume <id>`）、無ければ `cmd /c start`。Mac は `osascript` で Terminal.app。親のセッションの環境変数は渡さない。Linux は断る |
 
@@ -266,6 +266,22 @@ id を後から追わないために、次の 3 つを組み合わせる。
 - 会話の表（`conversations`）と id の列（`segments`）。`segments` は `{conversation, claudeSessionId, transcriptPath, startedBy, startedAt, endedBy}` を持つ。
 - 会話ログの場所は `segments` に持ち、会話ログが実際にある場所でだけ書き換える（不変条件 7）。worktree に入って場所が変わったら探し直す。
 - PID は `initializationResult()` の `pid` で受け、開始時刻と組にして覚え、再利用された PID を別のプロセスとして扱う（不変条件 8）。
+
+### 実装で決めたこと（単位 D）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| rewind の `to` | 戻る先の発言。その発言の直前の行までを残し、ファイルはその発言を送った時点に戻す。発言のほかの項目と、最初の発言は断る | Claude Code の `/rewind`、`rewindFiles(userMessageId)` |
+| その場の rewind | プロセスを止め、戻った先の行を表（`rewinds`）に書き、次の起動で `resumeSessionAt` に渡す。続きが書かれる（`result`）までは、その行を葉として履歴を読む | 端末の rewind（戻った先から次の発言で枝が分かれる。「確かめたこと」の `resumeSessionAt`） |
+| ファイルのチェックポイント | 持つセッションでは常に `enableFileCheckpointing` を付ける。後から有効にしても前の変更には戻れないため | |
+| fork より前へのファイルの rewind | 戻る先の発言が fork 先の最後の行（`origins.leaf`）の祖先なら断る。断る理由は「最初の発言」より先に返す | |
+| clear の後の履歴 | id の列の会話ログを古い順につなぎ、間に `clear:<新しい id>` の区切りを挟む。`seq` は列全体の通し番号。fork と rewind は今の id の会話ログの中だけを対象にする | |
+| compact と clear の戻り | 送信の列に `/compact`・`/clear` を載せた時点で返す。終わりは一覧の状態と履歴の区切りで分かる（圧縮は数十秒かかり、HTTP を待たせない） | |
+| fork の題名と情報 | 題名の末尾に「（分岐）」を足し（重ねない）、`forkSession` の `title` にも渡す。`labels` と model・permissionMode を写す | durun-dashboard の「複製へ情報を写す」 |
+| 断る理由 | `can` と同じ文を 409 の `error` で返す。アプリはどちらもそのまま出せる | |
+| ホストの口 | compact・clear・fork・rewind・resume・stop・command・label は 1 つの口（`conversations:op`、`CONVERSATION_OPS`）で中継する。先に入った adopt・release・account は専用の口のまま残す | |
+| 履歴の読み直し | `history.reload` を 1 つにし、手元の 1 ページを会話ログから読み直して remove・append・update で流す。枝の替わり（その場の rewind）と、見るだけの会話の端末の書き足しの両方に使う | |
+| 止めて起こし直すときの書き手 | rewind・resume で止めたプロセス（`stopProcess`）は exit を捨てるので、止めた時点で書き手の表の `sdk` を外す。止まり終えを待つ手続き（端末で続ける・アカウントの切り替え）は `stopOwned` で exit を待つ | |
 
 ## 履歴の速さ
 
@@ -533,6 +549,24 @@ export type PtyHost = {
 
 - 会話ごとの書き手の表と、`none` を必ず経る受け渡し。SDK と TUI のどちらも同じ 1 つの関数から、同じ環境変数で起動する。
 - 端末の間も会話を同じ画面で追い、送信欄だけを止める見せ方。端末と `session-chat` を並べて開ける。端末のプロセスへ、フックと MCP を引数の JSON で渡す形。
+
+### 実装で決めたこと（単位 K）
+
+| 点 | 決めたこと |
+|---|---|
+| 書き手の表 | `conversations.db` の表 `writers`（会話、種類、PID、開始時刻、端末の id）。行が無ければ `none`。受け取りは `none` のときだけで、確かめと書き込みの間に await を挟まない（`server/src/writers.ts`）。`sdk` は起動の直前に置き、exit が届いたら外す。`terminal` は node-pty の PID と一緒に置き、端末の exit で外す |
+| 起こし直し | 表の PID がシグナル 0 で居なければ `none` に戻し、durun-os の端末で続けていた会話は持つ会話へ戻す。居れば書き手のまま残し、引き取りは PID の止まり終えを OS に待たせてから通す。`sdk` の行は PID を持たない（driver が口を出していない）ので、起こし直すと外す |
+| 出力の流し直し | 資源 `pty/<id>` に載せる。全量は覚えている末尾（1M 文字、行の途中から始めない）で、差分は 8 ミリ秒ごとにまとめた続きと終わり。全量はまだ差分で流していない分を除いて返し、二重に描かない。葉は全量を受けるたびに画面を消して描き直す（`PtyListener.reset` を sdk に足した） |
+| 入力 | キー入力と大きさは HTTP（ホストの link を通す）。追い越さないよう、端末ごとに前の要求が終わってから次を送る |
+| ターン | 端末へ移す直前の履歴の項目を印にし、端末を終えたとき、印の後に足された人間の発言だけをターンに数える。0 なら会話の `updatedAt` を動かさない（開いて閉じただけで一覧の先頭へ上げない） |
+| 端末の間の会話 | 見るだけとして出し、`writer: 'terminal'` と `terminal`（端末の id）を付ける。送信・答え・引き取り・2 つ目の端末は理由「端末で操作中」で断る。送信は `held` にせず断る（F の「端末で続けた会話」と揃える） |
+| 端末を終えたとき | 書き手を `none` にして持つ会話へ戻す。SDK は起動せず、次の送信で `resume` する |
+| 端末のアカウント | 持つセッションと同じアカウントで開く。環境はどちらも `claudeEnv`（中身はアカウントの `launchEnv` に会話の id を足したもの）で作る。選んだアカウントで起動できなければ既定で代わりに開かず断る。端末の間の会話の `account` は持つ会話のアカウントを出す（外の端末は既定と出す） |
+| 素の端末 | Windows は `COMSPEC`（既定 cmd.exe）、Mac と Linux は `SHELL` のログインシェル。開く場所の既定はホーム。書き手の表には載せない |
+| `pty` を持てるアプリ | 宣言に加えて、アプリの id が `terminal` のときだけシステムが渡す |
+| 葉 | 開き直したとき Intent の端末が残っていればつなぎ、消えていれば一覧から選ばせる。会話を続けている端末も一覧に並ぶ。xterm.js の CSS はパッケージの外の CSS を読めないので、アプリの中に写した |
+| フックと MCP | `terminalCommand` が `--settings`・`--mcp-config` を JSON で渡す口を持つが、今は何も渡さない。持つセッションに渡しているフックはコールバックで、端末へ写せる http 型の受け口がサーバーにまだ無いため |
+| まだしないこと | 端末の中の `/clear`・`/branch`・`/resume` で id が変わったときの結び直し（SessionStart が引数のフックで届くか未確認） |
 
 ## 環境への足跡
 

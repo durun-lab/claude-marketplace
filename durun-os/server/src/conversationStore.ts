@@ -6,7 +6,17 @@ import { DatabaseSync } from 'node:sqlite';
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
 
-export type DeliveryState = 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed';
+/**
+ * 分かれた元。fork 先の行は uuid が振り直されるので、分かれ目を両側で覚える。
+ * sourcePoint は元の会話ログの行の uuid（写した最後の行）、leaf は fork 先の会話ログの最後の行の uuid。
+ */
+export type OriginRow = { conversation: string; source: string; at: string; kind: 'fork' | 'rewind'; sourceSession: string; sourcePoint?: string; leaf?: string };
+/** その場の rewind で、次の起動の resumeSessionAt に渡す行。起動して続きが書かれたら消す。 */
+export type RewindRow = { conversation: string; claudeSessionId: string; at: string };
+/** 会話ログに今書いているプロセス。行が無ければ書き手は none。 */
+export type WriterRow = { conversation: string; kind: 'sdk' | 'terminal'; pid?: number; startedAt: number; terminal?: string };
+
+export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed';
 export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: { kind: string; id?: string }; state: DeliveryState; reason?: string; createdAt: number };
 /** 終わった状態。これ以外は起こし直しの突き合わせの対象。 */
 export const SETTLED: readonly DeliveryState[] = ['recorded', 'failed'];
@@ -21,9 +31,17 @@ CREATE TABLE IF NOT EXISTS segments (
   started_by TEXT NOT NULL, started_at INTEGER NOT NULL, ended_by TEXT,
   PRIMARY KEY (conversation, claude_session_id)
 );
+CREATE TABLE IF NOT EXISTS origins (
+  conversation TEXT PRIMARY KEY, source TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL,
+  source_session TEXT NOT NULL, source_point TEXT, leaf TEXT
+);
+CREATE TABLE IF NOT EXISTS rewinds (conversation TEXT PRIMARY KEY, claude_session_id TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS deliveries (
   client_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, conversation TEXT NOT NULL, text TEXT NOT NULL, sender TEXT NOT NULL,
   state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS writers (
+  conversation TEXT PRIMARY KEY, kind TEXT NOT NULL, pid INTEGER, started_at INTEGER NOT NULL, terminal TEXT
 );`;
 
 type Raw = Record<string, string | number | null>;
@@ -45,6 +63,14 @@ const segmentOf = (r: Raw): SegmentRow => ({
   startedBy: String(r.started_by),
   startedAt: Number(r.started_at),
   ...(r.ended_by === null ? {} : { endedBy: String(r.ended_by) }),
+});
+
+const writerOf = (r: Raw): WriterRow => ({
+  conversation: String(r.conversation),
+  kind: String(r.kind) === 'terminal' ? 'terminal' : 'sdk',
+  ...(r.pid === null ? {} : { pid: Number(r.pid) }),
+  startedAt: Number(r.started_at),
+  ...(r.terminal === null ? {} : { terminal: String(r.terminal) }),
 });
 
 const deliveryOf = (r: Raw): DeliveryRow => ({
@@ -75,8 +101,50 @@ export const createConversationStore = (path: string) => {
     touch: (id: string, patch: { title?: string; updatedAt: number }): void => {
       db.prepare('UPDATE conversations SET title = COALESCE(?, title), updated_at = ? WHERE id = ?').run(patch.title ?? null, patch.updatedAt, id);
     },
+    setLabels: (id: string, labels: Record<string, string>): void => {
+      db.prepare('UPDATE conversations SET labels = ? WHERE id = ?').run(JSON.stringify(labels), id);
+    },
     addSegment: (s: SegmentRow): void => {
       db.prepare('INSERT OR IGNORE INTO segments VALUES (?, ?, ?, ?, ?, ?)').run(s.conversation, s.claudeSessionId, s.transcriptPath ?? null, s.startedBy, s.startedAt, s.endedBy ?? null);
+    },
+    /** 今の id を閉じて次の id を列に足し、会話の今の id を替える。1 つの取引にする。 */
+    nextSegment: (conversation: string, next: SegmentRow, endedBy: string): void => {
+      db.exec('BEGIN');
+      try {
+        db.prepare('UPDATE segments SET ended_by = ? WHERE conversation = ? AND ended_by IS NULL').run(endedBy, conversation);
+        db.prepare('INSERT OR IGNORE INTO segments VALUES (?, ?, ?, ?, ?, ?)').run(conversation, next.claudeSessionId, next.transcriptPath ?? null, next.startedBy, next.startedAt, null);
+        db.prepare('UPDATE conversations SET claude_session_id = ? WHERE id = ?').run(next.claudeSessionId, conversation);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+    setOrigin: (o: OriginRow): void => {
+      db.prepare('INSERT OR REPLACE INTO origins VALUES (?, ?, ?, ?, ?, ?, ?)').run(o.conversation, o.source, o.at, o.kind, o.sourceSession, o.sourcePoint ?? null, o.leaf ?? null);
+    },
+    origin: (conversation: string): OriginRow | undefined => {
+      const r = db.prepare('SELECT * FROM origins WHERE conversation = ?').get(conversation) as Raw | undefined;
+      if (!r) return undefined;
+      return {
+        conversation,
+        source: String(r.source),
+        at: String(r.at),
+        kind: r.kind === 'rewind' ? 'rewind' : 'fork',
+        sourceSession: String(r.source_session),
+        ...(r.source_point === null ? {} : { sourcePoint: String(r.source_point) }),
+        ...(r.leaf === null ? {} : { leaf: String(r.leaf) }),
+      };
+    },
+    setRewind: (r: RewindRow): void => {
+      db.prepare('INSERT OR REPLACE INTO rewinds VALUES (?, ?, ?)').run(r.conversation, r.claudeSessionId, r.at);
+    },
+    clearRewind: (conversation: string): void => {
+      db.prepare('DELETE FROM rewinds WHERE conversation = ?').run(conversation);
+    },
+    rewind: (conversation: string): RewindRow | undefined => {
+      const r = db.prepare('SELECT * FROM rewinds WHERE conversation = ?').get(conversation) as Raw | undefined;
+      return r ? { conversation, claudeSessionId: String(r.claude_session_id), at: String(r.at) } : undefined;
     },
     segments: (conversation: string): SegmentRow[] => (db.prepare('SELECT * FROM segments WHERE conversation = ? ORDER BY started_at').all(conversation) as Raw[]).map(segmentOf),
     /** 表に載っている Claude Code の session id の全部。見るだけの一覧から、持つ会話を外すのに使う。 */
@@ -106,6 +174,16 @@ export const createConversationStore = (path: string) => {
         ? db.prepare('SELECT * FROM deliveries ORDER BY created_at, rowid').all()
         : db.prepare('SELECT * FROM deliveries WHERE conversation = ? ORDER BY created_at, rowid').all(opts.conversation)) as Raw[];
       return rows.map(deliveryOf).filter((d) => opts.settled || !SETTLED.includes(d.state));
+    },
+    writer: (conversation: string): WriterRow | undefined => {
+      const r = db.prepare('SELECT * FROM writers WHERE conversation = ?').get(conversation) as Raw | undefined;
+      return r && writerOf(r);
+    },
+    writers: (): WriterRow[] => (db.prepare('SELECT * FROM writers').all() as Raw[]).map(writerOf),
+    /** 書き手を置く。undefined で none に戻す。受け渡しの決まりは writers.ts が守る。 */
+    setWriter: (conversation: string, w: Omit<WriterRow, 'conversation'> | undefined): void => {
+      if (!w) return void db.prepare('DELETE FROM writers WHERE conversation = ?').run(conversation);
+      db.prepare('INSERT OR REPLACE INTO writers VALUES (?, ?, ?, ?, ?)').run(conversation, w.kind, w.pid ?? null, w.startedAt, w.terminal ?? null);
     },
     close: (): void => db.close(),
   };
