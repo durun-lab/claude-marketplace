@@ -1,7 +1,7 @@
 // durun-os のサーバー。資源の持ち主として、MCP の入口とホストとの道を持つ。
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { createBus } from './bus.ts';
-import { emitFromBody, parseDeclarations, parseSince, resourceName, streamBus, watchSessions } from './busHttp.ts';
+import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
 import { handleMcp } from './mcp.ts';
 import { answerCall, setLeases, streamHost } from './panes.ts';
@@ -70,6 +70,7 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
   if (req.method !== 'POST') throw new HttpError(404, 'not found');
   const body = await readBody(req);
   if (path === BUS_PATHS.apps) return void (bus.declare(parseDeclarations(body)), res.writeHead(204).end());
+  if (path === BUS_PATHS.awake) return void (setAwake(bus, body), res.writeHead(204).end());
   if (path === BUS_PATHS.emit) {
     const r = emitFromBody(bus, body);
     return r.error ? json(res, { error: r.error }, r.status) : void res.writeHead(r.status).end();

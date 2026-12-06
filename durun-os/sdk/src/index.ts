@@ -104,6 +104,8 @@ export type AppManifest = {
   events?: EventDecl;
   stateVersion: number;
   defaultSize: readonly [number, number];
+  /** 真なら、裏に回っても suspended に落とさない。ターミナルのように、dispose すると失うものを持つアプリが宣言する。 */
+  keepAlive?: boolean;
   /** 外から呼べる操作。キーや機器の割り当て表から呼ばれる。 */
   commands?: readonly CommandDecl[];
   /** このアプリが足す設定の項目。キーは「アプリの id.」で始める。 */
@@ -160,6 +162,10 @@ export type AppContext<M extends AppManifest, S> = {
   setIntent: (intent: Intent) => void;
   /** 解除は dispose のときにシステムがまとめてする（Obsidian のプラグインと同じ）。 */
   register: (dispose: () => void) => void;
+  /** 葉が見えているかの変化を受ける。false の間は描画、タイマー、購読を止める（VS Code の webview の visibility と同じ）。 */
+  onVisible: (fn: (visible: boolean) => void) => void;
+  /** 描画で回復できない例外を、システムへ渡す。システムがこの葉だけを「再読み込み」の表示に替える。 */
+  fail: (error: unknown) => void;
 };
 
 export type Mounted<S> = { suspend: () => S | undefined; dispose?: () => void };

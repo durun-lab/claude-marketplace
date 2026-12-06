@@ -16,8 +16,13 @@ export const linkBus = (opts: Options) => {
   const since: BusSince = { epoch: '', revs: {} };
   const headers = (): Record<string, string> => ({ [TOKEN_HEADER]: token, 'content-type': 'application/json' });
 
+  /** まだ画面から届いていなければ undefined。サーバーはそれまで全部のアプリへ配る。 */
+  let awake: string[] | undefined;
   const postApps = (): void => {
     if (token) void fetch(`${opts.base}${BUS_PATHS.apps}`, { method: 'POST', headers: headers(), body: JSON.stringify({ apps }) }).catch(() => undefined);
+  };
+  const postAwake = (): void => {
+    if (token && awake) void fetch(`${opts.base}${BUS_PATHS.awake}`, { method: 'POST', headers: headers(), body: JSON.stringify({ apps: awake }) }).catch(() => undefined);
   };
 
   // 画面へ渡した版を覚える。epoch が変わったら、前の版は意味を失う。
@@ -37,6 +42,7 @@ export const linkBus = (opts: Options) => {
       if (res.ok && res.body) {
         // サーバーは宣言を覚えているが、起き直すと消える。つなぐたびに送り直す。
         postApps();
+        postAwake();
         await readSse(res.body, (data) => {
           const m = JSON.parse(data) as BusMessage;
           remember(m);
@@ -54,6 +60,10 @@ export const linkBus = (opts: Options) => {
     declare: (list: BusDecl[]): void => {
       apps = list;
       postApps();
+    },
+    awake: (list: string[]): void => {
+      awake = list;
+      postAwake();
     },
     emit: async (app: string, name: string, resource?: string): Promise<void> => {
       const res = await fetch(`${opts.base}${BUS_PATHS.emit}`, { method: 'POST', headers: headers(), body: JSON.stringify({ app, name, resource }), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });

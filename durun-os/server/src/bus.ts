@@ -19,7 +19,7 @@ export const createBus = (opts: { history?: number; epoch?: string } = {}) => {
   const resources = new Map<string, Resource>();
   const apps = new Map<string, AppEvents>();
   const clients = new Set<(m: BusMessage) => void>();
-  // 休んでいるアプリへ配るかを決める口。休ませる仕組みがつなぐまでは全員に配る。
+  // 休んでいるアプリへ配るかを決める口。画面から起きているアプリの一覧が届くまでは全員に配る。
   let deliverable: (appId: string) => boolean = () => true;
 
   const broadcast = (m: BusMessage): void => {

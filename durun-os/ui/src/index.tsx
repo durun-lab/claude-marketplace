@@ -4,6 +4,7 @@ import './base.css';
 import './skins/xp.css';
 import './skins/98.css';
 
+export { AppBoundary } from './boundary.tsx';
 export { Button, Checkbox, GroupBox, ProgressBar, Radio, Select, type SelectOption, Slider, TextArea, TextInput, Tooltip } from './controls.tsx';
 export { ListBox, type ListItem, type TabItem, Tabs, Tree, type TreeNode } from './lists.tsx';
 export { type MenuBarMenu, MenuBar, type MenuEntry, MenuList, type ToolItem, Toolbar } from './menus.tsx';

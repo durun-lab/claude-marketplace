@@ -59,6 +59,13 @@ body { overflow: hidden; }
 .leaf-slot { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
 .leaf-slot > .leaf { flex: 1; }
 .leaf { position: relative; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--window); }
+/* 落ちた葉の知らせ。色と字はスキンのトークンに従う。 */
+.leaf-error { display: flex; flex-direction: column; gap: 10px; max-width: 420px; padding: 14px 16px; color: var(--text); font: var(--font); }
+.leaf-error-head { display: flex; align-items: center; gap: 10px; }
+.leaf-error-icon { font-size: 28px; line-height: 1; }
+.leaf-error-title { margin: 0; font-weight: 700; }
+.leaf-error-detail { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.leaf-error-actions { display: flex; justify-content: flex-end; }
 /* 葉の見出しの中の、アプリを替えるボタン。見出しの文字と同じ色で、乗ったときだけ枠を出す。 */
 .cap-app { max-width: 100%; height: 16px; padding: 0 4px; overflow: hidden; border: 1px solid transparent; border-radius: 2px; background: transparent; color: inherit; font: inherit; white-space: nowrap; text-overflow: ellipsis; }
 .cap-app:hover { border-color: rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.18); }

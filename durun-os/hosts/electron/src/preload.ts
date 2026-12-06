@@ -13,12 +13,14 @@ const api: ShellApi = {
   sessions: () => ipcRenderer.invoke('sessions'),
   bus: {
     declare: (apps) => ipcRenderer.send('bus:declare', apps),
+    awake: (apps) => ipcRenderer.send('bus:awake', apps),
     emit: (app, name, resource) => ipcRenderer.invoke('bus:emit', app, name, resource),
     read: (resource) => ipcRenderer.invoke('bus:read', resource),
     onMessage: (fn) => on('bus', fn),
   },
   ready: () => ipcRenderer.send('ready'),
   reportSwitch: (ms) => ipcRenderer.send('switch', ms),
+  reportLeaves: (counts) => ipcRenderer.send('leaves', counts),
   onMetrics: (fn) => on('metrics', fn),
   onServer: (fn) => on('server', fn),
   onState: (fn) => {
@@ -43,6 +45,8 @@ const api: ShellApi = {
     history: (id, op) => ipcRenderer.send('pane:history', id, op),
     lend: (id, sessionId, name, minutes) => ipcRenderer.send('pane:lend', id, sessionId, name, minutes),
     revoke: (id) => ipcRenderer.send('pane:revoke', id),
+    suspend: (id) => ipcRenderer.invoke('pane:suspend', id),
+    resume: (id, url) => ipcRenderer.send('pane:resume', id, url),
     onView: (fn) => on('pane:view', fn),
     hello: (id) => ipcRenderer.send('pane:hello', id),
   },

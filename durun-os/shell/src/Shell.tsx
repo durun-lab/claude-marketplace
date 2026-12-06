@@ -2,8 +2,9 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setting, startBus, startPaneWatch, startSettings } from '@durun-os/system';
+import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
 import { handleKey } from './commands.ts';
+import { leafFailureView } from './LeafFailure.tsx';
 import { keptRoots, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
@@ -44,7 +45,13 @@ const Shell = () => {
   useLayoutEffect(() => {
     // 描き終えてから、木から消えた葉を閉じる。ほかのデスクトップの葉は置き場で生かしておく（仮想デスクトップと同じ）。
     // 外へ出した窓の葉は、その窓の画面だけが生かす。
-    pruneLeaves(leavesUnder(doc, keptRoots(doc)));
+    const alive = leavesUnder(doc, keptRoots(doc));
+    pruneLeaves(alive);
+    // ホストが書き換えた Intent（ペインの URL）で、休んだ葉を開き直すため。
+    for (const id of alive) {
+      const n = doc.nodes[id];
+      if (n?.kind === 'leaf') syncLeafIntent(id, n.intent);
+    }
     schedulePanes();
     const t0 = switchClock.started;
     if (t0 === undefined) return;
@@ -94,6 +101,12 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   setDragging(false);
   restoreLock();
   startPaneWatch();
+  // 休ませるまでの待ちは設定の項目が持つ。試すときだけ、ホストが DURUN_OS_SUSPEND_AFTER で短くした値が勝つ。
+  const applySuspendAfter = (): void => configureLeaves({ suspendAfterMs: shellState.boot.suspendAfterMs ?? Number(setting('windows.suspendAfterMinutes')) * 60_000 });
+  applySuspendAfter();
+  onSettings(applySuspendAfter);
+  setFailureView(leafFailureView);
+  startLeafWatch();
   startBus();
   render(<Shell />, root);
 };

@@ -623,6 +623,24 @@ sequenceDiagram
 - 先行事例: Slack はワークスペースごとのプロセスをやめ、1 つのプロセスの中でストアを分けた。VS Code はレンダラーをウィンドウごとに 1 つにしている。
 - OSS 部品: xterm.js の WebGL は、見えているターミナルにだけ付ける（WebGL のコンテキストには上限がある）。エディタの既定は CodeMirror 6 にする。Monaco は gzip 後 5MB あり、Replit と Sourcegraph は CodeMirror 6 に移った。
 
+### 見えない葉の休み方（実装で決めたこと）
+
+先行事例は VS Code の webview（隠れたら DOM を捨て、見えたら状態から作り直す）と Android のライフサイクル（裏に回って一定時間たったものを手放す）。新しく決めたのは次の点。
+
+| 項目 | 決めたこと |
+|---|---|
+| 段階 | active → hidden → suspended。例外で止まった葉は failed で、休みの段階とは別に扱い、再読み込みを押すまで動かない |
+| hidden にする時 | 葉の要素が置き場へ戻った時。木の組み替えで hide の直後に show が来ても、アプリには見え方の変化を渡さない |
+| hidden の間 | 要素は残し、`inert` を付け、`ctx.onVisible(false)` を配る。アプリは描画・タイマー・購読をここで止める |
+| suspended に落とす | 裏に回ってから 5 分（`DEFAULT_SUSPEND_AFTER_MS`、Android がキャッシュしたプロセスを手放す目安に合わせた）。5 秒ごとに調べる。`keepAlive: true` のアプリは落とさない |
+| 落とす手順 | `suspend()` の値を保存 → `dispose()` → 要素の中身を空にする。要素は置き場に残し、見えたら保存値と最新の Intent で mount し直す |
+| ブラウザペイン | ホストが WebContentsView を閉じ、URL は葉の Intent が持つ。mount のたびに `pane.resume` で開き直す（開いていれば何もしない）。ホストは、見せたことのない葉と休んでいる葉のビューを持たない |
+| 貸しているペイン | 画面は PaneView の lease で追い、ホストも `pane.suspend` で断る。貸している間は待ち時間を数え直し、返した時点から待つ |
+| 起きているかの問い | `isLeafAwake(leafId)`。active だけが真で、hidden・suspended・failed は偽。イベントの配信はこの関数で宛先を絞る |
+| エラー境界 | `ctx.fail(error)`。sdk の `AppBoundary`（Preact の `componentDidCatch`）が描画中の例外を渡し、mount の例外はシステムが捕まえる。その葉だけを「再読み込み」の表示に替える。落ちたアプリの `suspend()` は呼ばず、保存値を壊さない。続けて 2 回落ちたら、次の再読み込みは保存値を捨てて初期状態で開く（Android が起動の繰り返しを止めるのに倣う） |
+| 測り方 | `Metrics.leaves`（active / hidden / suspended / failed の数）をメモリ・プロセス数と並べて出す（`DURUN_OS_LOG_METRICS=1`）。ブラウザペイン 5 つが hidden の状態は約 1050MB、suspended に落とすと約 510MB、1 つ起こすと約 615MB（Electron の workingSet の合計、このマシンでの 1 回の計測） |
+| 時計 | `configureLeaves({ now, suspendAfterMs })` で差し替える。テストと、短い待ちで試すときに使う |
+
 ## WASM の使いどころ
 
 アプリ全体を WASM にするのではなく、アプリの中の「エンジン」に使う。
