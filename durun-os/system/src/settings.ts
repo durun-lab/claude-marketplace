@@ -9,6 +9,7 @@ export const emptySettings = (): SettingsDoc => ({ version: 1, values: {} });
 export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'appearance', title: '画面', icon: '🎨' },
   { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
+  { id: 'devices', title: '入力機器', icon: '🎛️' },
 ];
 
 // 名前は XP のプロパティのダイアログと同じく短い項目名にする。説明が要る項目は名前を直す。
@@ -50,6 +51,34 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     min: 1,
     max: 120,
     step: 1,
+  },
+  {
+    key: 'devices.midi',
+    type: 'boolean',
+    title: 'MIDI',
+    category: 'devices',
+    default: false,
+  },
+  {
+    key: 'devices.oscPort',
+    type: 'number',
+    title: 'OSC のポート',
+    category: 'devices',
+    default: 0,
+    min: 0,
+    max: 65535,
+    step: 1,
+  },
+  {
+    key: 'devices.oscScope',
+    type: 'enum',
+    title: 'OSC の受信元',
+    category: 'devices',
+    default: 'local',
+    options: [
+      { value: 'local', label: 'この PC' },
+      { value: 'lan', label: 'LAN' },
+    ],
   },
 ];
 

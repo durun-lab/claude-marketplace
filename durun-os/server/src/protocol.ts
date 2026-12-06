@@ -9,6 +9,8 @@ export const PATHS = {
   reply: '/api/host/reply/',
   sessions: '/api/host/sessions',
   commands: '/api/host/commands',
+  /** 本文は { port }。0 で OSC の受信を閉じる。 */
+  osc: '/api/host/osc',
 } as const;
 
 export type PaneLease = { paneId: string; sessionId: string; expiresAt: number; url: string; title: string };
@@ -57,7 +59,9 @@ export type BusMessage =
   | { kind: 'event'; name: string; source: string; resource?: string; rev?: number; to: string[] }
   | { kind: 'delta'; resource: string; from: number; to: number; patch: unknown }
   /** 続きを渡せない。全量を取り直す。 */
-  | { kind: 'reset'; resource: string; rev: number };
+  | { kind: 'reset'; resource: string; rev: number }
+  /** OSC で届いた入力。保存せず、いまつながっている画面へだけ流す。 */
+  | { kind: 'osc'; address: string; value: number };
 
 export type ResourceSnapshot<V = unknown> = { rev: number; value: V };
 

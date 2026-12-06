@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
+import { BrowserWindow, app, ipcMain, net, protocol, screen, session } from 'electron';
 import type { AddAccountOptions, AppManifest, PageOptions, PendingAnswer, Rect, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
 import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_PATHS, type HostCall, type HostReply, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
@@ -156,6 +156,9 @@ const link = linkServer({
 
 const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => broadcast('bus', m) });
 
+/** OSC の受信口はサーバーが持つので、ポートの設定をサーバーへ知らせる。MIDI は画面が設定を直接読む。 */
+const applyDeviceSettings = (): void => link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
+
 const registerIpc = (): void => {
   ipcMain.on('bus:declare', (_e, apps: BusDecl[]) => busLink.declare(apps));
   ipcMain.on('bus:awake', (e, apps: string[]) => {
@@ -170,10 +173,10 @@ const registerIpc = (): void => {
   // 値が変わったら、外へ出した窓を含む全部の画面へ配る。書いた画面にも返し、どの画面も同じ値から描く。
   ipcMain.on('settings:declare', (_e, apps: Pick<AppManifest, 'id' | 'settings'>[]) => settings.declare(apps));
   ipcMain.on('settings:set', (_e, key: string, value: SettingValue) => {
-    if (settings.set(key, value)) broadcast('settings', settings.doc());
+    if (settings.set(key, value)) (broadcast('settings', settings.doc()), applyDeviceSettings());
   });
   ipcMain.on('settings:reset', (_e, key: string) => {
-    if (settings.reset(key)) broadcast('settings', settings.doc());
+    if (settings.reset(key)) (broadcast('settings', settings.doc()), applyDeviceSettings());
   });
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
@@ -330,9 +333,19 @@ const createWindow = (): void => {
   }, METRICS_MS);
 };
 
+// Web MIDI の許可は、シェルの app:// の画面にだけ与える（ペインの外のページには与えない）。ほかの許可は既定のまま。
+const MIDI_PERMISSIONS = ['midi', 'midiSysex'];
+const allowPermissions = (): void => {
+  const fromShell = (url: string): boolean => url.startsWith(SHELL_ORIGIN);
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done, details) => done(MIDI_PERMISSIONS.includes(permission) ? fromShell(details.requestingUrl) : true));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => (MIDI_PERMISSIONS.includes(permission) ? fromShell(origin) : true));
+};
+
 void app.whenReady().then(() => {
+  allowPermissions();
   serveShell();
   registerIpc();
+  applyDeviceSettings();
   createWindow();
 });
 
