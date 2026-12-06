@@ -1,8 +1,11 @@
 // セッションのチャット。会話の一覧、履歴、送信欄を、ctx.host.sessions の契約だけで描く。
 import { render } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type Item, ListBox, TextArea, TextInput } from '@durun-os/sdk';
-import { applyHistory, applyList, partText, stateLabel } from './model.ts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp } from '@durun-os/sdk';
+import { useConversations, useHistory } from './hooks.ts';
+import { ownerLabel, stateLabel } from './model.ts';
+import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
+import { ItemView } from './parts.tsx';
 import './style.css';
 
 const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon: '💬', capabilities: ['sessions', 'sessions.control', 'storage'], stateVersion: 2, defaultSize: [720, 600] });
@@ -11,106 +14,99 @@ const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon:
 type ChatState = { cwd: string };
 type Ctx = AppContext<typeof manifest, ChatState>;
 
-const newClientId = (): string => crypto.randomUUID();
+/** 末尾に付いている間は新しい項目に追従し、上へ読み進めている間は動かさない。 */
+const NEAR_BOTTOM_PX = 40;
 
-const WHO: Record<Item['kind'], string> = { user: 'あなた', assistant: 'Claude', tool: 'ツールの結果', compact: '要約', clear: '区切り', notice: '知らせ', unknown: '読めない行' };
-
-const ItemView = ({ item }: { item: Item }) => (
-  <div class={`session-chat-item session-chat-${item.kind}${item.draft ? ' session-chat-draft' : ''}`}>
-    <div class="session-chat-who">{WHO[item.kind]}</div>
-    <div class="session-chat-body">{item.parts.map(partText).join('\n')}</div>
+/** 部品の ListBox は 1 行の高さに固定されているので、2 行の行は同じクラスで自前に並べる。 */
+const ConversationList = ({ list, selected, onSelect }: { list: Conversation[]; selected: string; onSelect: (id: string) => void }) => (
+  <div class="ui-list" role="listbox" tabIndex={0}>
+    {list.map((c) => (
+      <div key={c.id} class="ui-list-item session-chat-row" role="option" aria-selected={c.id === selected} onPointerDown={() => onSelect(c.id)}>
+        <span class="session-chat-rowtitle">{c.title}</span>
+        <span class="session-chat-rowmeta">
+          {stateLabel(c)} · {ownerLabel(c)}
+        </span>
+      </div>
+    ))}
   </div>
 );
 
-const useConversations = (ctx: Ctx): Conversation[] => {
-  const [list, setList] = useState<Conversation[]>([]);
-  useEffect(() => ctx.host.sessions.watch({ snapshot: (v) => setList(v), delta: (p) => setList((l) => applyList(l, p)) }), []);
-  return list;
-};
-
-/** 開いている会話の履歴。購読は dispose で外れるので、会話を替えたら前の会話の差分は捨てる。 */
-const useHistory = (ctx: Ctx, id: string): Item[] => {
-  const [items, setItems] = useState<Item[]>([]);
-  const current = useRef(id);
+const Log = ({ ctx, id }: { ctx: Ctx; id: string }) => {
+  const h = useHistory(ctx.host.sessions, id);
+  const log = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const height = useRef(0);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    if (pinned.current) el.scrollTo({ top: el.scrollHeight });
+    else el.scrollTop += el.scrollHeight - height.current;
+    height.current = el.scrollHeight;
+  }, [h.items]);
   useEffect(() => {
-    current.current = id;
-    setItems([]);
-    if (!id) return;
-    ctx.host.sessions.history.watch(id, {
-      snapshot: (v) => current.current === id && setItems(v.items),
-      delta: (p) => current.current === id && setItems((l) => applyHistory(l, p)),
-    });
+    pinned.current = true;
   }, [id]);
-  return items;
-};
-
-const Composer = ({ ctx, conversation }: { ctx: Ctx; conversation: Conversation }) => {
-  const [text, setText] = useState('');
-  const [error, setError] = useState('');
-  const can = conversation.can.send;
-  const send = (): void => {
-    if (!text.trim() || can !== true) return;
-    setError('');
-    ctx.host.sessions.send(conversation.id, { clientId: newClientId(), text }).then(() => setText(''), (e: Error) => setError(e.message));
+  const onScroll = (): void => {
+    const el = log.current;
+    if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+  };
+  const older = (): void => {
+    pinned.current = false;
+    h.loadOlder();
   };
   return (
-    <div class="session-chat-composer" onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && send()}>
-      <TextArea value={text} onInput={setText} rows={3} placeholder={can === true ? '発言（Ctrl+Enter で送る）' : can.no} disabled={can !== true} />
-      <div class="session-chat-composer-row">
-        <span class="session-chat-error">{error}</span>
-        <Button primary onClick={send} disabled={can !== true || !text.trim()}>
-          送る
-        </Button>
-      </div>
+    <div class="session-chat-log" ref={log} onScroll={onScroll}>
+      {h.hasMore && (
+        <div class="session-chat-older">
+          <Button compact onClick={older} disabled={h.loading}>
+            {h.loading ? '読み込み中' : '古い分を読む'}
+          </Button>
+        </div>
+      )}
+      {h.error && <div class="session-chat-error">{h.error}</div>}
+      {h.items.map((i) => (
+        <ItemView key={i.id} item={i} />
+      ))}
     </div>
   );
 };
 
-const NewConversation = ({ ctx, onStarted }: { ctx: Ctx; onStarted: (c: Conversation) => void }) => {
-  const [cwd, setCwd] = useState(ctx.state?.cwd ?? '');
+const Pane = ({ ctx, c }: { ctx: Ctx; c: Conversation }) => {
   const [error, setError] = useState('');
-  const start = (): void => {
-    if (!cwd.trim()) return;
-    ctx.host.storage.save({ cwd });
-    ctx.host.sessions.start({ cwd: cwd.trim() }).then(onStarted, (e: Error) => setError(e.message));
-  };
   return (
-    <div class="session-chat-new">
-      <TextInput value={cwd} onInput={setCwd} onEnter={start} placeholder="作業フォルダ" />
-      <Button onClick={start} disabled={!cwd.trim()}>
-        新しい会話
-      </Button>
-      {error && <div class="session-chat-error">{error}</div>}
-    </div>
+    <>
+      <Head c={c} />
+      <Ops c={c} sessions={ctx.host.sessions} fail={setError} />
+      {error && <div class="session-chat-error session-chat-banner">{error}</div>}
+      <Log ctx={ctx} id={c.id} />
+      <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
+      <Composer c={c} sessions={ctx.host.sessions} />
+    </>
   );
 };
 
 const Chat = ({ ctx }: { ctx: Ctx }) => {
-  const list = useConversations(ctx);
+  const list = useConversations(ctx.host.sessions);
   const [selected, setSelected] = useState(ctx.intent.target ?? '');
-  const items = useHistory(ctx, selected);
-  const log = useRef<HTMLDivElement>(null);
-  useEffect(() => void log.current?.scrollTo({ top: log.current.scrollHeight }), [items]);
+  const [cwd, setCwd] = useState(ctx.state?.cwd ?? '');
+  const [startError, setStartError] = useState('');
   const choose = (id: string): void => {
     setSelected(id);
     ctx.setIntent({ ...ctx.intent, target: id });
+  };
+  const start = (): void => {
+    if (!cwd.trim()) return;
+    ctx.host.storage.save({ cwd });
+    ctx.host.sessions.start({ cwd: cwd.trim() }).then((c) => choose(c.id), (e: Error) => setStartError(e.message));
   };
   const conversation = list.find((c) => c.id === selected);
   return (
     <div class="session-chat-main">
       <div class="session-chat-side">
-        <NewConversation ctx={ctx} onStarted={(c) => choose(c.id)} />
-        <ListBox items={list.map((c) => ({ id: c.id, label: `${c.title}（${stateLabel(c)}）` }))} selected={selected} onSelect={choose} />
+        <NewConversation cwd={cwd} setCwd={setCwd} onStart={start} error={startError} />
+        <ConversationList list={list} selected={selected} onSelect={choose} />
       </div>
-      <div class="session-chat-pane">
-        {conversation ? <div class="session-chat-head">{conversation.title} — {stateLabel(conversation)}{conversation.reason ? `：${conversation.reason}` : ''}</div> : <div class="session-chat-head">会話を選ぶか、新しく始めてください</div>}
-        <div class="session-chat-log" ref={log}>
-          {items.map((i) => (
-            <ItemView key={i.id} item={i} />
-          ))}
-        </div>
-        {conversation && <Composer ctx={ctx} conversation={conversation} />}
-      </div>
+      <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
     </div>
   );
 };

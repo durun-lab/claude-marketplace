@@ -10,7 +10,7 @@
     "agent": "node scripts/agent.mjs",
     "session-check": "node scripts/session-check.mjs",
     "check": "tsc --noEmit && node scripts/check-deps.mjs",
-    "test": "node --test system/test/*.test.ts server/test/*.test.ts claude-link/test/*.test.ts hosts/electron/test/*.test.ts"
+    "test": "node --test system/test/*.test.ts server/test/*.test.ts claude-link/test/*.test.ts hosts/electron/test/*.test.ts apps/session-chat/test/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
