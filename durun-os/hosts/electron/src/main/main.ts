@@ -184,8 +184,8 @@ const registerIpc = (): void => {
     // 葉が別の窓へ移ったとき、移った先の画面が今の中身で開けるよう、ほかの画面にも知らせる。
     for (const w of [win, ...outers.all()]) if (w && !w.isDestroyed() && w.webContents !== e.sender) w.webContents.send('state', leafId, version, value);
   });
-  ipcMain.on('win:drag', (_e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy));
-  ipcMain.on('win:drop', (_e, id: string, x: number, y: number) => outers.drop(id, x, y));
+  ipcMain.on('win:drag', (_e, id: string, x: number, y: number, ox: number, oy: number, plain?: boolean) => outers.drag(id, x, y, ox, oy, plain));
+  ipcMain.on('win:drop', (_e, id: string, x: number, y: number, plain?: boolean) => outers.drop(id, x, y, plain));
   ipcMain.on('win:op', (_e, id: string, op: 'minimize' | 'maximize') => outers.op(id, op));
   ipcMain.handle('sessions', () => link.sessions());
   ipcMain.handle('conversations:list', () => link.conversations('GET', CONVERSATION_PATHS.root));

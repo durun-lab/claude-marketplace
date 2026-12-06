@@ -9,6 +9,7 @@ export const emptySettings = (): SettingsDoc => ({ version: 1, values: {} });
 export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'appearance', title: '画面', icon: '🎨' },
   { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
+  { id: 'mouse', title: 'マウス', icon: '🖱️' },
 ];
 
 // 名前は XP のプロパティのダイアログと同じく短い項目名にする。説明が要る項目は名前を直す。
@@ -23,6 +24,13 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
       { value: 'xp', label: 'Windows XP' },
       { value: '98', label: 'Windows 98' },
     ],
+  },
+  {
+    key: 'mouse.swapButtons',
+    type: 'boolean',
+    title: '主と副のボタンを切り替える',
+    category: 'mouse',
+    default: false,
   },
   {
     key: 'windows.fitOnResize',

@@ -89,7 +89,7 @@ export const createOuters = (opts: Options) => {
     quit: (): void => {
       quitting = true;
     },
-    drag: (id: string, x: number, y: number, ox: number, oy: number): void => {
+    drag: (id: string, x: number, y: number, ox: number, oy: number, plain = false): void => {
       const w = wins.get(id);
       if (!w || w.isDestroyed()) return;
       if (w.isMaximized()) w.unmaximize();
@@ -101,12 +101,13 @@ export const createOuters = (opts: Options) => {
         dragSizes.set(id, size);
       }
       w.setBounds({ x: Math.round(x - ox), y: Math.round(y - oy), ...size });
+      if (plain) return;
       const t = targetAt(id, x, y);
       hint(t?.id, t?.zone);
     },
-    drop: (id: string, x: number, y: number): void => {
+    drop: (id: string, x: number, y: number, plain = false): void => {
       dragSizes.delete(id);
-      const t = targetAt(id, x, y);
+      const t = plain ? undefined : targetAt(id, x, y);
       hint(undefined);
       const node = tileOf(id);
       const target = t && tileOf(t.id);

@@ -7,6 +7,7 @@ export { describeWindows, type LeafInfo, type WindowsReport } from './describe.t
 export { DEFAULT_BINDINGS, nextDesktopName, registerSystemCommands, type SystemCtx } from './systemCommands.ts';
 export { appBusApi, type BusClient, createBusClient } from './bus.ts';
 export * from './settings.ts';
+export * from './mouse.ts';
 export { onSettings, setting, startSettings } from './settingsClient.ts';
 export { MAX_COLS } from './containers.ts';
 export { type Edge, holeOf, resizeLinked } from './arrange.ts';
