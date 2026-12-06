@@ -34,11 +34,13 @@ const canOf = (live: Live | undefined): Can => ({
   resume: notYet('D'),
   adopt: { no: '持つセッションです' },
   release: notYet('K'),
+  switchAccount: live?.state === 'working' || live?.state === 'waiting' ? { no: 'ターンの終わりを待つか、中断してください' } : true,
 });
 
-export const toConversation = (row: ConversationRow, live: Live | undefined): Conversation => ({
+export const toConversation = (row: ConversationRow, live: Live | undefined, account = 'default'): Conversation => ({
   id: row.id,
   ownership: 'owned',
+  account,
   state: live?.state ?? 'stopped',
   claudeSessionId: row.claudeSessionId,
   cwd: row.cwd,
@@ -51,17 +53,17 @@ export const toConversation = (row: ConversationRow, live: Live | undefined): Co
   updatedAt: row.updatedAt,
 });
 
-type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined };
+type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined; accountOf: (id: string) => string };
 
 /** 一覧の資源。変わった会話を upsert で流す。 */
-export const createConversationList = ({ store, bus, liveOf }: Omit<Deps, 'platform'>) => {
-  const list = (): Conversation[] => store.all().map((r) => toConversation(r, liveOf(r.id)));
+export const createConversationList = ({ store, bus, liveOf, accountOf }: Omit<Deps, 'platform'>) => {
+  const list = (): Conversation[] => store.all().map((r) => toConversation(r, liveOf(r.id), accountOf(r.id)));
   bus.defineResource(CONVERSATIONS, list);
   return {
     list,
     publish: (id: string): void => {
       const row = store.get(id);
-      const patch: ConversationsPatch = row ? { upsert: [toConversation(row, liveOf(id))], remove: [] } : { upsert: [], remove: [id] };
+      const patch: ConversationsPatch = row ? { upsert: [toConversation(row, liveOf(id), accountOf(id))], remove: [] } : { upsert: [], remove: [id] };
       bus.publish(CONVERSATIONS, patch);
     },
   };
@@ -79,7 +81,7 @@ export const transcriptOf = (store: ConversationStore, platform: PlatformEnv, ro
 };
 
 /** 履歴の資源。開いた会話だけを資源に登録し、末尾の 1 ページを手元に持って差分を流す。 */
-export const createHistory = ({ store, bus, platform }: Omit<Deps, 'liveOf'>) => {
+export const createHistory = ({ store, bus, platform }: Omit<Deps, 'liveOf' | 'accountOf'>) => {
   const caches = new Map<string, Cache>();
 
   const open = async (id: string): Promise<boolean> => {

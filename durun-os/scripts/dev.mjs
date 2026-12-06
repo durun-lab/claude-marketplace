@@ -15,7 +15,8 @@ const sandboxEnv = () => {
   const dirs = { DURUN_OS_DATA_DIR: join(SANDBOX, 'data'), CLAUDE_CONFIG_DIR: join(SANDBOX, 'claude'), DURUN_OS_USER_DATA: join(SANDBOX, 'user') };
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
   mkdirSync(join(dirs.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true });
-  return { ...dirs, DURUN_OS_PORT: SANDBOX_PORT };
+  // 資格情報の置き場所も sandbox に向け、人間のいつものログインを読まない。設定と同じ場所にして、sandbox でのサインインを保つ。
+  return { ...dirs, CLAUDE_SECURESTORAGE_CONFIG_DIR: dirs.CLAUDE_CONFIG_DIR, DURUN_OS_PORT: SANDBOX_PORT };
 };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

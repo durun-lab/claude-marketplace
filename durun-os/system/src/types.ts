@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { AppManifest, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SendMessage, SessionLite, SettingValue, StartOptions } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, Rect, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -142,6 +142,10 @@ export type ConversationsLink = {
   page: (id: string, opts: PageOptions) => Promise<HistoryPage>;
   interrupt: (id: string) => Promise<void>;
   answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
+  switchAccount: (id: string, account: string, opts: { confirm?: boolean }) => Promise<SwitchAccountResult>;
+  accounts: () => Promise<Account[]>;
+  addAccount: (opts: AddAccountOptions) => Promise<Account>;
+  removeAccount: (id: string) => Promise<void>;
 };
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */

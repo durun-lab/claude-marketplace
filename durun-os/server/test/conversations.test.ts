@@ -66,7 +66,7 @@ test('送ると起動し、発言を流し、書き途中をまとめて update 
   assert.equal(d.state, 'queued');
   assert.equal(s.launches.length, 1);
   const l = s.launches[0];
-  assert.deepEqual(l.opts, { conversation: c.id, claudeSessionId: c.claudeSessionId, resume: false, cwd: s.dir });
+  assert.deepEqual(l.opts, { conversation: c.id, claudeSessionId: c.claudeSessionId, resume: false, cwd: s.dir, account: { kind: 'default' } });
   assert.equal(l.sent[0].text, 'やあ');
   assert.equal(l.sent[0].uuid, d.item);
   // 同じ clientId の再送は 1 回として扱う。

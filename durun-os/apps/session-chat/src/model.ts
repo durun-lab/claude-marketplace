@@ -1,5 +1,5 @@
 // 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
-import type { Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op } from '@durun-os/sdk';
+import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op } from '@durun-os/sdk';
 
 const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
 
@@ -22,6 +22,25 @@ export const prependOlder = (items: Item[], older: Item[]): Item[] => {
 export const applyList = (list: Conversation[], p: ConversationsPatch): Conversation[] => {
   const gone = new Set([...p.remove, ...p.upsert.map((c) => c.id)]);
   return [...p.upsert, ...list.filter((c) => !gone.has(c.id))].sort((a, b) => b.updatedAt - a.updatedAt);
+};
+
+export const applyAccounts = (list: Account[], p: AccountsPatch): Account[] => {
+  const gone = new Set([...p.remove, ...p.upsert.map((a) => a.id)]);
+  const kept = list.filter((a) => !gone.has(a.id));
+  return [...kept, ...p.upsert];
+};
+
+const LIMIT_LABEL: Record<AccountLimit['state'], string> = { ok: '', warning: '上限が近い', reached: '上限' };
+
+/** 会話の見出しに出すアカウント。身元が聞けていなければ「分からない」。 */
+export const accountLabel = (c: Conversation, accounts: Account[]): { text: string; detail: string } => {
+  const a = accounts.find((x) => x.id === c.account);
+  if (!a) return { text: c.account === 'default' ? '既定' : '不明', detail: '身元 分からない' };
+  const limit = a.limit && LIMIT_LABEL[a.limit.state];
+  const pct = a.limit?.utilization === undefined ? '' : ` ${Math.round(a.limit.utilization * (a.limit.utilization <= 1 ? 100 : 1))}%`;
+  const text = [a.label, a.group ? `（${a.group}）` : '', limit ? ` ${limit}${pct}` : ''].join('');
+  const who = a.identity ? [a.identity.email, a.identity.plan].filter(Boolean).join(' ') || '分からない' : '分からない';
+  return { text, detail: `身元 ${who}` };
 };
 
 const STATE_LABEL: Record<Conversation['state'], string> = {
