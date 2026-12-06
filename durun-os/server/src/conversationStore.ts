@@ -79,6 +79,12 @@ export const createConversationStore = (path: string) => {
       db.prepare('INSERT OR IGNORE INTO segments VALUES (?, ?, ?, ?, ?, ?)').run(s.conversation, s.claudeSessionId, s.transcriptPath ?? null, s.startedBy, s.startedAt, s.endedBy ?? null);
     },
     segments: (conversation: string): SegmentRow[] => (db.prepare('SELECT * FROM segments WHERE conversation = ? ORDER BY started_at').all(conversation) as Raw[]).map(segmentOf),
+    /** 表に載っている Claude Code の session id の全部。見るだけの一覧から、持つ会話を外すのに使う。 */
+    sessionIds: (): Set<string> => new Set((db.prepare('SELECT claude_session_id FROM segments').all() as Raw[]).map((r) => String(r.claude_session_id))),
+    /** id の区切りの終わりを書く。endedBy を省くと、終わりを消して続きにする（端末から引き取り直したとき）。 */
+    endSegment: (conversation: string, claudeSessionId: string, endedBy?: string): void => {
+      db.prepare('UPDATE segments SET ended_by = ? WHERE conversation = ? AND claude_session_id = ?').run(endedBy ?? null, conversation, claudeSessionId);
+    },
     /** 会話ログが実際にある場所が分かったときだけ書く。 */
     setTranscriptPath: (conversation: string, claudeSessionId: string, path: string): void => {
       db.prepare('UPDATE segments SET transcript_path = ? WHERE conversation = ? AND claude_session_id = ?').run(path, conversation, claudeSessionId);
