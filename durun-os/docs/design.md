@@ -402,10 +402,11 @@ flowchart LR
 
 #### 実装で決めたこと（壁紙）
 
-先行事例は durun-dashboard の壁紙（画像のファイルを選ぶ、スキンの既定の絵に戻せる）と、Windows XP の「画面のプロパティ」（壁紙と表示 ◉ 中央 ○ 並べる ○ 拡大）。URL で渡す方法は持たない。
+先行事例は durun-dashboard の壁紙（画像のファイルか URL で渡す、スキンの既定の絵に戻せる）と、Windows XP の「画面のプロパティ」（壁紙と表示 ◉ 中央 ○ 並べる ○ 拡大）。
 
 - **項目**: `appearance.wallpaper`（新しい型 `image`。値は保存した画像の名前で、空なら「なし」＝スキンの既定の背景）と `appearance.wallpaperMode`（`center` / `tile` / `stretch`）。コントロールパネルは `image` 型を見本、`参照...`、`なし` で描く。
 - **保存と配り方**: 画像はメインが預かる（設定の権威がメインなので）。画面が `settings:image` で種類と中身を渡すと、メインが `<userData>/workspace/images/<キー>/<時刻>.<拡張子>` に書き、名前を値にして全部の窓へ配る。種類は png・jpeg・webp・gif だけ（SVG は受けない）、上限は 32MB。値が指さない画像は消す。
+- **URL**: 欄に入れた URL はメインが取って、ファイルと同じ置き場所に保存する（画面は外のサーバーへ触れず、オフラインでも残る）。https だけ、転送先も https、種類と 32MB はファイルと同じ。守れなければ取らず「取得できません」と出す（`hosts/electron/src/main/imageFetch.ts`）。
 - **読ませ方**: 名前は「時刻.拡張子」の形だけを値に受け（`isImageName`）、`app://shell/images/<キー>/<名前>` で配る。選び直すたびに URL が変わるので、読み直しの工夫が要らない。
 - **描画**: シェルが `--wallpaper` と `<html data-wallpaper>` を当て、`shell/src/style.css` がデスクトップ（`.area > .free`）の背景に敷く。外へ出した窓は枠が窓いっぱいに広がり背景が見えないので、壁紙は出ない。窓の中の作業領域は変えない。
 

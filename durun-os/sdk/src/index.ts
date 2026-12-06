@@ -77,6 +77,8 @@ export type SettingsHost = {
   reset: (key: string) => void;
   /** image 型の項目に画像を渡す。メインが保存し、種類か大きさが合わなければ捨てる。 */
   setImage: (key: string, file: File) => Promise<void>;
+  /** URL（https のみ）の画像をメインが取って保存する。取れなければ偽。 */
+  setImageUrl: (key: string, url: string) => Promise<boolean>;
   /** image 型の項目の値を、画面から読める URL にする。空なら undefined。 */
   imageUrl: (key: string) => string | undefined;
   /** どれかの値が変わったら呼ぶ。解除は dispose のときにシステムがする。 */

@@ -16,7 +16,8 @@ import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
 import { linkServer } from './serverLink.ts';
 import { createSecrets } from './secrets.ts';
-import { createSettings } from './settings.ts';
+import { fetchImage } from './imageFetch.ts';
+import { createSettings, IMAGE_MAX_BYTES } from './settings.ts';
 
 const PORT = Number(process.env.DURUN_OS_PORT ?? 7340);
 const SERVER = `http://127.0.0.1:${PORT}`;
@@ -205,6 +206,12 @@ const registerIpc = (): void => {
   });
   ipcMain.handle('settings:image', (_e, key: string, type: string, bytes: ArrayBuffer) => {
     const ok = settings.setImage(key, type, new Uint8Array(bytes));
+    if (ok) broadcast('settings', settings.doc());
+    return ok;
+  });
+  ipcMain.handle('settings:imageUrl', async (_e, key: string, url: string) => {
+    const got = await fetchImage(String(url), IMAGE_MAX_BYTES);
+    const ok = got !== undefined && settings.setImage(key, got.type, got.bytes);
     if (ok) broadcast('settings', settings.doc());
     return ok;
   });

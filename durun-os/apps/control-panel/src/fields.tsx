@@ -1,6 +1,6 @@
 // 設定の項目 1 つを、スキーマの型から部品にする。項目を足しても、ここを書き足さずに画面に出る。
 // XP のプロパティのダイアログと同じく、名前と部品を 1 行に並べるだけにする。
-import { useRef } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { Button, Checkbox, Radio, type SettingSchema, type SettingsHost, type SettingValue, Slider, TextInput } from '@durun-os/sdk';
 
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif';
@@ -25,6 +25,13 @@ const NumberField = ({ schema, value, set }: FieldProps & { schema: { type: 'num
 /** 画像の項目。見本と、選ぶボタン、外すボタンを並べる。 */
 const ImageField = ({ schema, settings }: { schema: SettingSchema; settings: SettingsHost }) => {
   const input = useRef<HTMLInputElement>(null);
+  const [address, setAddress] = useState('');
+  const [failed, setFailed] = useState(false);
+  const fetchUrl = async (): Promise<void> => {
+    const ok = await settings.setImageUrl(schema.key, address.trim());
+    setFailed(!ok);
+    if (ok) setAddress('');
+  };
   const url = settings.imageUrl(schema.key);
   const pick = (e: Event): void => {
     const input = e.currentTarget as HTMLInputElement;
@@ -39,6 +46,11 @@ const ImageField = ({ schema, settings }: { schema: SettingSchema; settings: Set
       <input ref={input} type="file" accept={IMAGE_ACCEPT} onChange={pick} hidden />
       <Button onClick={() => input.current?.click()}>参照...</Button>
       <Button disabled={!url} onClick={() => settings.reset(schema.key)}>なし</Button>
+      <div class="control-panel-url" aria-invalid={failed}>
+        <TextInput value={address} onInput={setAddress} onEnter={() => void fetchUrl()} placeholder="https://" />
+        <Button disabled={!address.trim()} onClick={() => void fetchUrl()}>取得</Button>
+        {failed && <span role="alert">取得できません</span>}
+      </div>
     </div>
   );
 };

@@ -61,6 +61,7 @@ const api: ShellApi = {
     set: (key, value) => ipcRenderer.send('settings:set', key, value),
     reset: (key) => ipcRenderer.send('settings:reset', key),
     setImage: (key, type, bytes) => ipcRenderer.invoke('settings:image', key, type, bytes),
+    setImageUrl: (key, url) => ipcRenderer.invoke('settings:imageUrl', key, url),
     onChange: (fn) => on('settings', fn),
   },
   win: {

@@ -43,6 +43,7 @@ export const settingsHost = (register: (dispose: () => void) => void): SettingsH
   set: (key, value) => window.shell.settings.set(key, value),
   reset: (key) => window.shell.settings.reset(key),
   setImage: async (key, file) => void (await window.shell.settings.setImage(key, file.type, await file.arrayBuffer())),
+  setImageUrl: (key, url) => window.shell.settings.setImageUrl(key, url),
   imageUrl,
   onChange: (fn) => register(onSettings(fn)),
 });
