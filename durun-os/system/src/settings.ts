@@ -69,6 +69,17 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     max: 65535,
     step: 1,
   },
+  {
+    key: 'devices.oscScope',
+    type: 'enum',
+    title: 'OSC の受信元',
+    category: 'devices',
+    default: 'local',
+    options: [
+      { value: 'local', label: 'この PC' },
+      { value: 'lan', label: 'LAN' },
+    ],
+  },
 ];
 
 const KEY = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;

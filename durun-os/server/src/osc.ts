@@ -77,10 +77,15 @@ export const oscValue = (m: OscMessage): number | undefined => {
 
 type Options = { onInput: (address: string, value: number) => void; onError: (e: Error) => void };
 
+/** 待ち受ける範囲。既定はこの PC だけで、LAN の機器（スマホの TouchOSC など）から受けるのは設定で選んだときだけ。 */
+export type OscScope = 'local' | 'lan';
+const HOSTS: Record<OscScope, string> = { local: '127.0.0.1', lan: '0.0.0.0' };
+
 /** 受信口。port を渡すと開き直し、0 なら閉じる（既定は無効）。 */
 export const createOscReceiver = (opts: Options) => {
   let socket: dgram.Socket | undefined;
   let port = 0;
+  let scope: OscScope = 'local';
 
   const close = (): void => {
     socket?.close();
@@ -89,10 +94,11 @@ export const createOscReceiver = (opts: Options) => {
 
   return {
     /** 同じポートなら何もしない。開けなかったら onError に渡し、閉じたままにする。 */
-    listen: (next: number): void => {
-      if (next === port) return;
+    listen: (next: number, nextScope: OscScope = 'local'): void => {
+      if (next === port && nextScope === scope) return;
       close();
       port = next;
+      scope = nextScope;
       if (!next) return;
       const s = dgram.createSocket('udp4');
       s.on('message', (buf) => {
@@ -107,8 +113,8 @@ export const createOscReceiver = (opts: Options) => {
         if (socket === s) socket = undefined;
         port = 0;
       });
-      // スマホの TouchOSC など別の機器から受けるので、全部のインターフェースで待つ。有効にするのは設定で人間が決めたときだけ。
-      s.bind(next, '0.0.0.0');
+      // OSC には認証が無いので、LAN へ開くのは人間が設定で選んだときだけにする。
+      s.bind(next, HOSTS[scope]);
       socket = s;
     },
     close: (): void => {
@@ -121,8 +127,10 @@ export const createOscReceiver = (opts: Options) => {
 
 const MAX_PORT = 65535;
 
-/** ホストが送る本文 { port } から、受けるポートを読む。0 か不正な値は無効（0）。 */
-export const parseOscPort = (body: unknown): number => {
-  const p = (body as { port?: unknown } | undefined)?.port;
-  return typeof p === 'number' && Number.isInteger(p) && p > 0 && p <= MAX_PORT ? p : 0;
+/** ホストが送る本文 { port, scope } を読む。0 か不正なポートは無効（0）、scope は 'lan' のときだけ LAN。 */
+export const parseOscListen = (body: unknown): { port: number; scope: OscScope } => {
+  const b = body as { port?: unknown; scope?: unknown } | undefined;
+  const p = b?.port;
+  const port = typeof p === 'number' && Number.isInteger(p) && p > 0 && p <= MAX_PORT ? p : 0;
+  return { port, scope: b?.scope === 'lan' ? 'lan' : 'local' };
 };

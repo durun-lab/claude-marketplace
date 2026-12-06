@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { test } from 'node:test';
-import { createOscReceiver, oscValue, parseOsc, parseOscPort } from '../src/osc.ts';
+import { createOscReceiver, oscValue, parseOsc, parseOscListen } from '../src/osc.ts';
 
 const str = (s: string): Buffer => Buffer.concat([Buffer.from(s), Buffer.alloc(4 - (s.length % 4))]);
 const f32 = (n: number): Buffer => {
@@ -48,8 +48,10 @@ test('割り当て表へ渡す値', () => {
 });
 
 test('ポートの読み: 0・不正な値は無効', () => {
-  assert.equal(parseOscPort({ port: 9000 }), 9000);
-  for (const bad of [{ port: 0 }, { port: -1 }, { port: 70000 }, { port: 1.5 }, { port: '9000' }, {}, undefined]) assert.equal(parseOscPort(bad), 0);
+  assert.deepEqual(parseOscListen({ port: 9000 }), { port: 9000, scope: 'local' });
+  assert.deepEqual(parseOscListen({ port: 9000, scope: 'lan' }), { port: 9000, scope: 'lan' });
+  assert.equal(parseOscListen({ port: 9000, scope: 'all' }).scope, 'local');
+  for (const bad of [{ port: 0 }, { port: -1 }, { port: 70000 }, { port: 1.5 }, { port: '9000' }, {}, undefined]) assert.equal(parseOscListen(bad).port, 0);
 });
 
 test('UDP で受けて、ポート 0 で閉じる', async () => {

@@ -157,7 +157,7 @@ const link = linkServer({
 const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => broadcast('bus', m) });
 
 /** OSC の受信口はサーバーが持つので、ポートの設定をサーバーへ知らせる。MIDI は画面が設定を直接読む。 */
-const applyDeviceSettings = (): void => link.setOscPort(Number(settings.get('devices.oscPort')) || 0);
+const applyDeviceSettings = (): void => link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
 
 const registerIpc = (): void => {
   ipcMain.on('bus:declare', (_e, apps: BusDecl[]) => busLink.declare(apps));
