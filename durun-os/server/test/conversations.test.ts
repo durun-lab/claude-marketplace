@@ -88,7 +88,8 @@ test('送ると起動し、発言を流し、書き途中をまとめて update 
   const page = s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage;
   assert.deepEqual(page.items.map((i) => [i.seq, i.id]), [[0, d.item], [1, 'msg_1']]);
   const states = (deltas(s.got, 'conversations') as { upsert: Conversation[] }[]).map((p) => p.upsert[0]?.state);
-  assert.deepEqual(states, ['stopped', 'working', 'idle', 'idle']);
+  // init は最初の発言の後に届くので、ターンの途中の init で入力待ちにしない（入力待ちになるのは result から）。
+  assert.deepEqual(states, ['stopped', 'working', 'working', 'idle']);
   s.service.close();
 });
 

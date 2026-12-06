@@ -49,7 +49,8 @@ export const createConversationsControl = (deps: Deps) => {
 
   const onEvent = (id: string, e: DriverEvent): void => {
     if (e.kind === 'item') return deps.history.apply(id, e.item);
-    if (e.kind === 'init') return changed(id, { state: 'idle' });
+    // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
+    if (e.kind === 'init') return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : undefined);
     if (e.kind === 'accepted') {
       for (const d of deliveries.values()) if (d.item === e.uuid && d.state !== 'recorded') d.state = 'accepted';
       return;
