@@ -78,9 +78,9 @@ test('つまみの値を引数の range へ写して渡す', () => {
     { input: { kind: 'midi', msg: 'cc', number: 7, channel: 1 }, command: 'demo.scroll', valueArg: 'amount' },
     { input: { kind: 'osc', address: '/fader1' }, command: 'demo.scroll', valueArg: 'amount' },
   ];
-  assert.deepEqual(resolveBinding(table, { kind: 'midi', msg: 'cc', number: 7, channel: 1, value: 127 }, {}, find), { command: 'demo.scroll', args: { amount: 1 } });
+  assert.deepEqual(resolveBinding(table, { kind: 'midi', msg: 'cc', number: 7, channel: 1, value: 127 }, {}, find), { command: 'demo.scroll', args: { amount: 1 }, valueArg: 'amount' });
   assert.equal(resolveBinding(table, { kind: 'midi', msg: 'cc', number: 7, channel: 2, value: 0 }, {}, find), undefined);
-  assert.deepEqual(resolveBinding(table, { kind: 'osc', address: '/fader1', value: 0.5 }, {}, find), { command: 'demo.scroll', args: { amount: 0 } });
+  assert.deepEqual(resolveBinding(table, { kind: 'osc', address: '/fader1', value: 0.5 }, {}, find), { command: 'demo.scroll', args: { amount: 0 }, valueArg: 'amount' });
 });
 
 test('引数の検査', () => {

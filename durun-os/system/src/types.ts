@@ -118,7 +118,8 @@ export type BusMessage =
   | { kind: 'hello'; epoch: string }
   | { kind: 'event'; name: string; source: string; resource?: string; rev?: number; to: string[] }
   | { kind: 'delta'; resource: string; from: number; to: number; patch: unknown }
-  | { kind: 'reset'; resource: string; rev: number };
+  | { kind: 'reset'; resource: string; rev: number }
+  | { kind: 'osc'; address: string; value: number };
 
 export type BusDecl = { id: string; emits: string[]; subscribes: string[] };
 
