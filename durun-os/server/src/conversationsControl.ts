@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
-import { openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
+import { createLivenessJudge, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
@@ -24,6 +24,13 @@ const EXIT_WAIT_MS = 5_000;
 const TERMINAL_START_MS = 120_000;
 /** 読めないセッション記録を読み直すまでの間。Claude Code が書き直し終えるのを待つ。 */
 const RECORD_REREAD_MS = 200;
+/** 止まったのを見てから探し直すまでの間。同じ会話を開き直すプロセスが起動し終えるのを待つ。 */
+const RESCAN_MS = 1_500;
+/** 探しては待つ回数の上限。開き直しが続くなら断る。 */
+const SCAN_ROUNDS = 4;
+
+/** 端末のプロセスを探した 1 回分の材料。records には記録と --resume で見つけたプロセスの両方の判定が入る。 */
+export type TerminalScan = { claudeSessionId: string; at: number; resumers: number[]; records: RecordLiveness[] };
 
 /** 引き取りと端末で続けるが使う OS の手続き。テストは偽物を渡す。 */
 export type Handover = {
@@ -31,6 +38,8 @@ export type Handover = {
   records: () => { records: SessionRecord[]; unreadable: number };
   /** その session id を --resume で開いている claude の PID。問い合わせに失敗したら undefined。 */
   resumers: (claudeSessionId: string) => Promise<number[] | undefined>;
+  /** 記録かプロセスの生死。一覧の「端末で動いている」と同じ判定を渡す。 */
+  liveness: (r: Pick<SessionRecord, 'pid' | 'startedAtMs'>) => Promise<RecordLiveness>;
   waitForExit: (r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, timeoutMs: number) => Promise<boolean>;
   /** サーバー自身が OS の端末を開く（呼び手が起動しないとき。session-check など）。 */
   openTerminal: (opts: { cwd: string; claudeSessionId: string }) => Promise<void>;
@@ -38,9 +47,10 @@ export type Handover = {
   terminalCommand: (opts: { cwd: string; claudeSessionId: string }) => OsTerminalLaunch | undefined;
 };
 
-const defaultHandover = (platform: PlatformEnv): Handover => ({
+export const defaultHandover = (platform: PlatformEnv, liveness: LivenessJudge = createLivenessJudge(platform)): Handover => ({
   records: () => readSessionRecordsDetailed(platform),
   resumers: (id) => resumingPids(platform, id),
+  liveness,
   waitForExit: (r, ms) => waitForExit(platform, r, ms),
   openTerminal: (opts) => openOsTerminal(platform, opts),
   terminalCommand: (opts) => osTerminalCommand(platform, opts),
@@ -69,6 +79,8 @@ type Deps = {
   handover?: Handover;
   /** OS の端末へ渡してから、端末の claude の記録を待つ上限（ミリ秒）。テストは縮める。 */
   terminalStartMs?: number;
+  /** 止まったのを見てから探し直すまでの間（ミリ秒）。テストは縮める。 */
+  rescanMs?: number;
   /** durun-os の端末。無ければ「durun-os の端末で続ける」を断る。 */
   terminals?: Terminals;
   /** 端末で claude を起動するコマンド。テストは差し替える。 */
@@ -464,19 +476,49 @@ export const createConversationsControl = (deps: Deps) => {
    * その session id を動かしている端末のプロセスが、全部止まり終えるのを待つ。1 つでも残れば false。
    * 記録に加えて --resume の引数からもプロセスを探す。端末の claude は記録を書く前や書き直す間があり、記録だけでは見落とすため。
    */
-  const terminalGone = async (claudeSessionId: string): Promise<boolean> => {
+  /** 今その session id を動かしているプロセスを探し、判定の材料を返す。待たない。 */
+  const scanTerminal = async (claudeSessionId: string): Promise<TerminalScan> => {
     const pids = await handover.resumers(claudeSessionId);
     if (!pids) throw new Refused('端末のプロセスを確かめられませんでした');
     const records = (await readRecords()).filter((x) => x.sessionId === claudeSessionId);
     const targets: Pick<SessionRecord, 'pid' | 'startedAtMs'>[] = [...records, ...pids.filter((pid) => !records.some((r) => r.pid === pid)).map((pid) => ({ pid }))];
-    if (targets.length) terminalSeen(claudeSessionId);
-    for (const t of targets) if (!(await handover.waitForExit(t, EXIT_WAIT_MS))) return false;
-    return true;
+    const judged = await Promise.all(targets.map((t) => handover.liveness(t)));
+    return { claudeSessionId, at: now(), resumers: pids, records: judged };
+  };
+
+  /** 引き取りと端末で続けるが最後に見た材料。session-check が、断った・通した理由を結果に出すために読む。 */
+  const lastScan = new Map<string, TerminalScan[]>();
+
+  /**
+   * その session id を動かしている端末のプロセスが、全部止まり終えるのを待つ。1 つでも残れば false。
+   * 記録に加えて --resume の引数からもプロセスを探す。端末の claude は記録を書く前や書き直す間があり、記録だけでは見落とすため。
+   * 止まったのを見たら、少し置いてから探し直す。止まった直後に別のプロセスが同じ会話を開き直していることがある（信頼の確認の後など）。
+   */
+  const terminalGone = async (claudeSessionId: string, id: string): Promise<boolean> => {
+    const scans: TerminalScan[] = [];
+    lastScan.set(id, scans);
+    let exited = false;
+    for (let round = 0; round < SCAN_ROUNDS; round++) {
+      const scan = await scanTerminal(claudeSessionId);
+      scans.push(scan);
+      const alive = scan.records.filter((r) => r.alive);
+      if (!alive.length) {
+        if (!exited) return true;
+        exited = false;
+        await new Promise((r) => setTimeout(r, rescanMs));
+        continue;
+      }
+      terminalSeen(claudeSessionId);
+      for (const t of alive) if (!(await handover.waitForExit(t, EXIT_WAIT_MS))) return false;
+      exited = true;
+    }
+    return false;
   };
 
   /** OS の端末へ渡し、端末の claude をまだ見ていない会話。記録が無くても止まったとはみなさない。 */
   const opening = new Map<string, NodeJS.Timeout>();
   const terminalStartMs = deps.terminalStartMs ?? TERMINAL_START_MS;
+  const rescanMs = deps.rescanMs ?? RESCAN_MS;
   const stopOpening = (id: string): void => {
     clearTimeout(opening.get(id));
     opening.delete(id);
@@ -515,7 +557,7 @@ export const createConversationsControl = (deps: Deps) => {
       if (!row) throw new NotFound(id);
       if (!transcriptOf(deps.store, deps.platform, row)) throw new Refused('会話ログが見つかりません');
       if (!(await durunTerminalGone(id))) throw new Refused(new WriterBusy('terminal').message);
-      if (!(await terminalGone(row.claudeSessionId))) throw new Refused('端末で動いています。終了すると引き取れます');
+      if (!(await terminalGone(row.claudeSessionId, id))) throw new Refused('端末で動いています。終了すると引き取れます');
       if (opening.has(id)) throw new Refused(AWAITING_TERMINAL);
       if (table) deps.store.endSegment(id, row.claudeSessionId);
       else {
@@ -606,7 +648,7 @@ export const createConversationsControl = (deps: Deps) => {
       if (isReleased(deps.store, row)) throw new Refused('もう端末で続けています');
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
       if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
-      if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId))) throw new Refused('プロセスが止まり終えませんでした');
+      if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId, id))) throw new Refused('プロセスが止まり終えませんでした');
       if (to === 'terminal') {
         const mark = markOf((await deps.history.page(id).catch(() => undefined))?.items ?? []);
         const info = openInTerminal(id, size, mark);
@@ -643,6 +685,12 @@ export const createConversationsControl = (deps: Deps) => {
     openingTerminal: (id: string): boolean => opening.has(id),
     terminalSeen,
     abortRelease,
+    /** 引き取りの判定の材料。now は今探した結果（待たない）、last は最後の引き取りか端末で続けるが見た結果。 */
+    liveness: async (id: string): Promise<{ opening: boolean; now: TerminalScan; last: TerminalScan[] }> => {
+      const row = deps.store.get(id) ?? deps.observed?.get(id);
+      if (!row) throw new NotFound(id);
+      return { opening: opening.has(id), now: await scanTerminal(row.claudeSessionId), last: lastScan.get(id) ?? [] };
+    },
     /** durun-os の端末で続けている会話の端末の id。サーバーを起こし直して端末を失っていても、書き手が残る間は返す。 */
     terminalOf: (id: string): string | undefined => {
       const w = writers.row(id);

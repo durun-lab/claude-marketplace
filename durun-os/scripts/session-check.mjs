@@ -279,6 +279,17 @@ const interruptFlow = async (s) => {
   return `止まるまでに書き途中 ${s.drafts.get(c.id)} 回`;
 };
 
+/** 引き取りの判定の材料を 1 行にする。part が now なら今探した結果、last なら最後の引き取りが見た結果。 */
+const liveness = async (s, id, part = 'now') => {
+  const fmt = (scan) => `[${scan.records.map((r) => `pid ${r.pid} ${r.alive ? '生' : '死'}（signal ${r.signal}, 記録の開始 ${r.startedAtMs ?? '-'}, OS の開始 ${r.osStartMs ?? '-'}）`).join(' / ') || '無し'}、--resume ${scan.resumers.join(',') || '無し'}]`;
+  try {
+    const v = await s.call('GET', `/api/host/conversations/${id}/liveness`);
+    return part === 'now' ? `opening ${v.opening} ${fmt(v.now)}` : v.last.map(fmt).join(' → ') || '無し';
+  } catch (e) {
+    return `読めませんでした（${e.message}）`;
+  }
+};
+
 /** 人の操作を頼む案内。BEL で音を鳴らし、罫線で囲んでほかの出力に埋もれないようにする。 */
 const announce = (lines) => {
   const rule = '━'.repeat(40);
@@ -307,8 +318,10 @@ const handoverFlow = async (s) => {
   if (!whileOpening) throw new Error('端末の起動を待つ間の引き取りが通りました');
   await s.waitFor('端末の claude が動き出す', () => !['stopped', 'starting'].includes(s.latest.get(c.id)?.state), LIMIT.human);
   const started = since();
+  const before = await liveness(s, c.id);
   const refused = await adoptRefusal();
-  if (!refused) throw new Error(`端末で動いている間の引き取りが通りました（端末の claude を見たのは渡して ${started} 後）`);
+  // 通ってしまったら、サーバーが見た判定の材料（記録・PID・--resume のプロセス・開始時刻）を出して切り分けられるようにする。
+  if (!refused) throw new Error(`端末で動いている間の引き取りが通りました（端末の claude を見たのは渡して ${started} 後）。引き取りの前: ${before}。引き取りが見たもの: ${await liveness(s, c.id, 'last')}`);
   announce([`端末の claude が動き出しました（渡して ${started} 後）。`, '開いた端末で /exit を打ってください（3 分待ちます）。']);
   await s.waitFor('端末の終了', () => s.latest.get(c.id)?.state === 'stopped', LIMIT.human);
   const adopted = await s.call('POST', `/api/host/conversations/${c.id}/adopt`);

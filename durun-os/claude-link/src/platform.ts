@@ -244,12 +244,47 @@ type Kill = (pid: number, signal: 0) => void;
  * 記録のプロセスがまだ動いているか。居ないと言えるのはシグナル 0 が ESRCH を返したときと、開始時刻が違う（PID の再利用）ときだけ。
  * 開始時刻の問い合わせが失敗しても（混んだ PC の PowerShell の時間切れなど）、止まったとはみなさない。引き取りで書き手を 2 つにしないため。
  */
-export const isRecordAlive = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, run: RunCommand = runCommand, now: () => number = Date.now, kill: Kill = process.kill): Promise<boolean> => {
-  if (!isPidAlive(r.pid, kill)) return false;
-  const started = await processStartTime(p, r.pid, run, now);
-  if (started === undefined) return true;
-  return r.startedAtMs === undefined || Math.abs(started - r.startedAtMs) <= RECORD_START_TOLERANCE_MS;
+export const isRecordAlive = async (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, run: RunCommand = runCommand, now: () => number = Date.now, kill: Kill = process.kill): Promise<boolean> =>
+  (await recordLiveness(p, r, run, now, kill)).alive;
+
+/** 生死の判定と、その材料。引き取りを断った・通した理由を後から切り分けるために残す。 */
+export type RecordLiveness = { pid: number; alive: boolean; signal: boolean; startedAtMs?: number; osStartMs?: number };
+
+/** 生死の規則。シグナル 0 が ESRCH なら居ない。開始時刻が分からなければ居る。分かって記録と大きく違えば PID の再利用。 */
+const judgeRecord = async (r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, kill: Kill, startOf: (pid: number) => Promise<number | undefined>): Promise<RecordLiveness> => {
+  const base = { pid: r.pid, ...(r.startedAtMs === undefined ? {} : { startedAtMs: r.startedAtMs }) };
+  if (!isPidAlive(r.pid, kill)) return { ...base, alive: false, signal: false };
+  const osStartMs = await startOf(r.pid);
+  if (osStartMs === undefined) return { ...base, alive: true, signal: true };
+  const alive = r.startedAtMs === undefined || Math.abs(osStartMs - r.startedAtMs) <= RECORD_START_TOLERANCE_MS;
+  return { ...base, alive, signal: true, osStartMs };
 };
+
+/** 記録 1 件の生死と材料。 */
+export const recordLiveness = (p: PlatformEnv, r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, run: RunCommand = runCommand, now: () => number = Date.now, kill: Kill = process.kill): Promise<RecordLiveness> =>
+  judgeRecord(r, kill, (pid) => processStartTime(p, pid, run, now));
+
+/**
+ * 一覧の「端末で動いている」と引き取りの判定が同じ答えを返すよう、両方が使う判定。recordLiveness と同じ規則で、
+ * OS の開始時刻を PID ごとに覚える（同じ PID の開始時刻は変わらない）。一覧を読み直すたびに PowerShell を起動しないため。
+ */
+export const createLivenessJudge = (p: PlatformEnv, run: RunCommand = runCommand, now: () => number = Date.now, kill: Kill = process.kill) => {
+  const starts = new Map<number, number>();
+  return async (r: Pick<SessionRecord, 'pid' | 'startedAtMs'>): Promise<RecordLiveness> => {
+    const got = await judgeRecord(r, kill, async (pid) => {
+      const known = starts.get(pid);
+      if (known !== undefined) return known;
+      const s = await processStartTime(p, pid, run, now);
+      if (s !== undefined) starts.set(pid, s);
+      return s;
+    });
+    // 居なくなった PID は、別のプロセスに再利用されうるので忘れる。
+    if (!got.signal) starts.delete(r.pid);
+    return got;
+  };
+};
+
+export type LivenessJudge = ReturnType<typeof createLivenessJudge>;
 
 // UUID の文字だけ。コマンドの引数に埋め込むので、ほかの文字を含む id では問い合わせない。
 const SESSION_ID = /^[0-9a-fA-F-]+$/;

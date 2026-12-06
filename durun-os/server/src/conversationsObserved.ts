@@ -14,7 +14,8 @@ const LIST_LIMIT = 50;
 export type ObservedSources = {
   sessions?: () => Promise<SDKSessionInfo[]>;
   records?: () => SessionRecord[];
-  alive?: (pid: number) => boolean;
+  /** 記録のプロセスが動いているか。引き取りと同じ判定（platform の createLivenessJudge）を渡し、「見た」と「生きている」を揃える。 */
+  liveness?: (r: SessionRecord) => Promise<boolean>;
   entrypointOf?: (path: string | undefined) => string | undefined;
 };
 
@@ -26,7 +27,7 @@ const liveKey = (r: SessionRecord | undefined): string => (r ? `${r.pid}:${r.sta
 export const createObserved = (deps: { store: ConversationStore; platform: PlatformEnv } & ObservedSources) => {
   const sessions = deps.sessions ?? (() => listClaudeSessions(LIST_LIMIT));
   const records = deps.records ?? (() => readSessionRecords(deps.platform));
-  const alive = deps.alive ?? isPidAlive;
+  const liveness = deps.liveness ?? (async (r: SessionRecord) => isPidAlive(r.pid));
   const entrypointOf = deps.entrypointOf ?? transcriptEntrypoint;
   // 会話ログの入口は変わらないので、1 度読んだら覚える。
   const entrypoints = new Map<string, string>();
@@ -66,7 +67,9 @@ export const createObserved = (deps: { store: ConversationStore; platform: Platf
   });
 
   const read = async (): Promise<{ next: Map<string, ConversationRow>; nextLive: Map<string, SessionRecord> }> => {
-    const recs = records().filter((r) => alive(r.pid));
+    const all = records();
+    const verdicts = await Promise.all(all.map((r) => liveness(r).catch(() => true)));
+    const recs = all.filter((_, i) => verdicts[i]);
     const nextLive = new Map(recs.map((r) => [r.sessionId, r]));
     const owned = deps.store.sessionIds();
     const infos = await sessions().catch(() => []);

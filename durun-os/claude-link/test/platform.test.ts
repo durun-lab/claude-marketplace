@@ -4,7 +4,9 @@ import {
   claudeConfigDir,
   defaultShell,
   findTranscript,
+  createLivenessJudge,
   isPidAlive,
+  recordLiveness,
   launchEnv,
   isRecordAlive,
   isSameProcess,
@@ -187,6 +189,31 @@ test('記録のプロセスの生死: 居ないと言えるのはシグナル 0 
   const ran: string[] = [];
   assert.equal(await isRecordAlive(win, { pid: 9 }, async (f) => (ran.push(f), ''), Date.now, gone), false);
   assert.deepEqual(ran, []);
+});
+
+test('生死の判定は 1 つの規則で、材料を添えて返す。一覧が使う判定は開始時刻を PID ごとに覚え、居なくなったら忘れる', async () => {
+  const t = Date.parse('2026-12-06T01:00:00Z');
+  let alive = true;
+  const signal = () => {
+    if (!alive) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  const ran: string[] = [];
+  const run = async (f: string) => (ran.push(f), '2026-12-06T01:00:01.0000000Z');
+  const judge = createLivenessJudge(win, run, Date.now, signal);
+  const rec = { pid: 9, startedAtMs: t };
+  const once = await judge(rec);
+  assert.deepEqual(once, { pid: 9, startedAtMs: t, alive: true, signal: true, osStartMs: t + 1000 });
+  assert.deepEqual(await recordLiveness(win, rec, run, Date.now, signal), once);
+  await judge(rec);
+  assert.equal(ran.length, 2);
+  // PID の再利用（開始時刻が大きく違う）は、どちらの判定でも止まったとみなす。
+  assert.equal((await judge({ pid: 9, startedAtMs: t - 60_000 })).alive, false);
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t - 60_000 }, run, Date.now, signal), false);
+  alive = false;
+  assert.deepEqual(await judge(rec), { pid: 9, startedAtMs: t, alive: false, signal: false });
+  alive = true;
+  await judge(rec);
+  assert.equal(ran.length, 4);
 });
 
 test('--resume で会話を開いている claude を、記録に頼らずプロセスの引数から探す', async () => {

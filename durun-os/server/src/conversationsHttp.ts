@@ -10,7 +10,7 @@ import type { Bus } from './bus.ts';
 import { createHooks, type Hooks } from './hooks.ts';
 import { createConversationStore } from './conversationStore.ts';
 import { createConversationOps } from './conversationOps.ts';
-import { BadAccount, createConversationsControl, type Handover, NoPending, NotFound, NotRunning, Refused } from './conversationsControl.ts';
+import { BadAccount, createConversationsControl, defaultHandover, type Handover, NoPending, NotFound, NotRunning, Refused } from './conversationsControl.ts';
 import { createObserved, type ObservedSources } from './conversationsObserved.ts';
 import { CONVERSATIONS, createConversationList, createHistory, historyIdOf, isReleased } from './conversationsRead.ts';
 import { deliveriesIdOf } from './deliveryQueue.ts';
@@ -95,6 +95,8 @@ type Options = {
   handover?: Handover;
   /** OS の端末へ渡してから、端末の claude の記録を待つ上限（ミリ秒）。テストは縮める。 */
   terminalStartMs?: number;
+  /** 止まったのを見てから探し直すまでの間（ミリ秒）。テストは縮める。 */
+  rescanMs?: number;
   /** セッション記録が変わったら呼ぶ口を登録し、外す関数を返す。省くと、一覧を読むときだけ読み直す。 */
   watchRecords?: (onChange: () => void) => () => void;
   /** durun-os の端末。省くと「durun-os の端末で続ける」と端末の道を断る。 */
@@ -111,13 +113,15 @@ export const createConversations = (opts: Options) => {
   const store = createConversationStore(memory ? ':memory:' : join(opts.dataDir, 'conversations.db'));
   // 足したアカウントの置き場所は、人間が使っている退避先と分けてデータディレクトリの下に置く。
   const accounts = createAccounts({ path: memory ? ':memory:' : join(opts.dataDir, 'accounts.db'), ...(memory ? {} : { root: join(opts.dataDir, 'accounts') }), bus: opts.bus });
-  const observed = createObserved({ store, platform: opts.platform, ...opts.observed });
+  // 一覧の「端末で動いている」と引き取りの「生きている」は、同じ判定（同じ OS の開始時刻の覚え）を使う。
+  const handover = opts.handover ?? defaultHandover(opts.platform);
+  const observed = createObserved({ store, platform: opts.platform, liveness: async (r) => (await handover.liveness(r)).alive, ...opts.observed });
   const isObservedId = (id: string): boolean => {
     const row = store.get(id);
     return row ? isReleased(store, row) : observed.get(id) !== undefined;
   };
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
-  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), ...(opts.handover ? { handover: opts.handover } : {}), ...(opts.terminalStartMs === undefined ? {} : { terminalStartMs: opts.terminalStartMs }), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
+  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), handover, ...(opts.terminalStartMs === undefined ? {} : { terminalStartMs: opts.terminalStartMs }), ...(opts.rescanMs === undefined ? {} : { rescanMs: opts.rescanMs }), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
   const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, terminalOf: control.terminalOf, openingTerminal: control.openingTerminal });
   control.bindList(list);
   const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control });
@@ -175,6 +179,7 @@ export const createConversations = (opts: Options) => {
     if (!path.startsWith(CONVERSATION_PATHS.prefix)) return undefined;
     const [id, op] = path.slice(CONVERSATION_PATHS.prefix.length).split('/').map(decodeURIComponent);
     try {
+      if (method === 'GET' && op === 'liveness') return { status: 200, body: await control.liveness(id) };
       if (method === 'GET' && op === 'history') {
         const page = await history.page(id, parsePage(url.searchParams));
         return page ? { status: 200, body: page } : { status: 404, body: { error: 'not found' } };
