@@ -75,6 +75,8 @@ export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
 export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
 export type ConversationsPatch = { upsert: Conversation[]; remove: ConversationId[] };
 export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed'; reason?: string; item?: ItemId };
+/** 送信の状態の変わったものだけを、clientId ごとに置き換える差分。 */
+export type DeliveriesPatch = { upsert: Delivery[] };
 
 /** バスの資源の名前。一覧は conversations、履歴は conversation/<id>。 */
 export type ConversationsResource = 'conversations';

@@ -4,8 +4,10 @@ import { basename } from 'node:path';
 import type { Driver, DriverEvent, OwnedProcess } from '@durun-os/claude-link/driver';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Conversation, Delivery, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, Sender, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { Bus } from './bus.ts';
 import type { ConversationStore } from './conversationStore.ts';
+import { createDeliveryQueue, toDelivery } from './deliveryQueue.ts';
 import { type ConversationList, type History, type Live, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
@@ -14,11 +16,14 @@ type Running = Live & { proc: OwnedProcess };
 
 type Deps = {
   store: ConversationStore;
+  bus: Bus;
   driver: Driver;
   history: History;
   platform: PlatformEnv;
   now?: () => number;
   newId?: () => string;
+  /** 答え待ちなどで自由文を流してはいけない理由。無ければ undefined。判定は単位 C が差し込む。 */
+  holdReason?: (id: string) => string | undefined;
   /** 題名を会話ログから読み直す。テストは差し替える。 */
   titleOf?: (claudeSessionId: string) => Promise<string | undefined>;
 };
@@ -35,7 +40,8 @@ export const createConversationsControl = (deps: Deps) => {
   const newId = deps.newId ?? randomUUID;
   const titleOf = deps.titleOf ?? defaultTitle;
   const running = new Map<string, Running>();
-  const deliveries = new Map<string, Delivery>();
+  const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now });
+  let closing = false;
   /** 止まった会話の理由。プロセスが無いので running には残らない。 */
   const lastExit = new Map<string, string | undefined>();
   let list: ConversationList | undefined;
@@ -52,16 +58,26 @@ export const createConversationsControl = (deps: Deps) => {
     // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
     if (e.kind === 'init') return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : undefined);
     if (e.kind === 'accepted') {
-      for (const d of deliveries.values()) if (d.item === e.uuid && d.state !== 'recorded') d.state = 'accepted';
-      return;
+      const d = queue.find(id, e.uuid);
+      if (d && (d.state === 'writing' || d.state === 'queued')) queue.set(d, 'accepted');
+      return void queue.verify(id).catch(() => undefined);
     }
     if (e.kind === 'result') {
       changed(id, { state: 'idle', ...(e.error ? { reason: e.error } : {}) });
+      void queue.verify(id).catch(() => undefined);
       return void refreshTitle(id);
     }
     running.delete(id);
     lastExit.set(id, e.error);
     changed(id);
+    // サーバーを止めるときの exit は送信の失敗ではない。次の起動の突き合わせが拾う。
+    if (!closing) void settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
+  };
+
+  /** 会話ログに載ったものは recorded にしてから、まだ流している最中だったものを failed にする。 */
+  const settleAfterExit = async (id: string, reason: string): Promise<void> => {
+    await queue.verify(id).catch(() => undefined);
+    if (!closing) queue.failWriting(id, reason);
   };
 
   const refreshTitle = async (id: string): Promise<void> => {
@@ -85,17 +101,43 @@ export const createConversationsControl = (deps: Deps) => {
     return proc;
   };
 
-  const send = (id: string, msg: SendMessage): Delivery => {
-    const known = deliveries.get(msg.clientId);
-    if (known) return known;
+  /** 列の先頭から流す。答え待ちなら held のまま待たせ、止まっていれば起こす。起動に失敗したら failed にして本文は表に残す。 */
+  const flush = (id: string): void => {
+    const hold = deps.holdReason?.(id);
+    for (const row of queue.unsent(id)) {
+      if (hold) {
+        queue.set(row, 'held', hold);
+        continue;
+      }
+      try {
+        queue.set(row, 'writing');
+        ensureRunning(id).send({ uuid: row.uuid, text: row.text });
+      } catch (e) {
+        queue.set(row, 'failed', e instanceof Error ? e.message : String(e));
+        continue;
+      }
+      changed(id, { state: 'working' });
+    }
+  };
+
+  const send = (id: string, msg: SendMessage, sender: Sender = { kind: 'human' }): Delivery => {
     if (!deps.store.get(id)) throw new NotFound(id);
-    const uuid = newId();
-    deps.history.apply(id, { id: uuid, kind: 'user', at: now(), sender: { kind: 'human' }, parts: [{ type: 'text', text: msg.text }] });
-    const delivery: Delivery = { clientId: msg.clientId, state: 'queued', item: uuid };
-    deliveries.set(msg.clientId, delivery);
-    ensureRunning(id).send({ uuid, text: msg.text });
-    changed(id, { state: 'working' });
-    return { ...delivery };
+    const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender);
+    if (!fresh) return toDelivery(row);
+    deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: [{ type: 'text', text: msg.text }] });
+    flush(id);
+    return { ...toDelivery(row), ...(row.state === 'failed' ? {} : { state: 'queued' as const }) };
+  };
+
+  /** 起動のたびに、終わっていない送信を会話ログと照らす。あれば recorded、無ければ列に戻して同じ uuid で流し直す。 */
+  const reconcile = async (): Promise<void> => {
+    const open = queue.open();
+    for (const d of open) {
+      if (d.state !== 'writing' && d.state !== 'accepted') continue;
+      if (await queue.inTranscript(d.conversation, d.uuid)) queue.set(d, 'recorded');
+      else queue.set(d, 'queued');
+    }
+    for (const id of new Set(open.map((d) => d.conversation))) flush(id);
   };
 
   const start = (opts: StartOptions): Conversation => {
@@ -121,11 +163,16 @@ export const createConversationsControl = (deps: Deps) => {
   return {
     start,
     send,
+    reconcile,
+    /** 答え待ちが済んだときなど、止めていた送信を流し直す。 */
+    flush,
+    ensureDeliveries: queue.ensureResource,
     liveOf,
     /** 一覧の資源は動いている状態を読むので、互いに参照する。一覧は後から結ぶ。 */
     bindList: (l: ConversationList): void => void (list = l),
     /** サーバーを止めるとき。プロセスは止め、次の送信で resume する。 */
     closeAll: (): void => {
+      closing = true;
       for (const r of running.values()) r.proc.close();
     },
   };

@@ -198,7 +198,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
   const host = {
     storage: caps.has('storage') ? { save } : undefined,
     browserPane: caps.has('browserPane') ? paneHost(leafId, intent.target ?? 'about:blank', register) : undefined,
-    sessions: caps.has('sessions') ? { ...sessionsHost(window.shell.conversations, bus.resources), ...(caps.has('sessions.control') ? sessionsControl(window.shell.conversations) : {}) } : undefined,
+    sessions: caps.has('sessions') ? { ...sessionsHost(window.shell.conversations, bus.resources), ...(caps.has('sessions.control') ? sessionsControl(window.shell.conversations, bus.resources) : {}) } : undefined,
     liveSessions: caps.has('liveSessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
     resources: caps.has('resources') ? bus.resources : undefined,
     settings: caps.has('settings') ? settingsHost(register) : undefined,

@@ -9,6 +9,7 @@ import type { Bus } from './bus.ts';
 import { createConversationStore } from './conversationStore.ts';
 import { createConversationsControl, NotFound } from './conversationsControl.ts';
 import { createConversationList, createHistory, historyIdOf } from './conversationsRead.ts';
+import { deliveriesIdOf } from './deliveryQueue.ts';
 import { CONVERSATION_PATHS } from './protocol.ts';
 
 type Reply = { status: number; body?: unknown };
@@ -40,12 +41,14 @@ const parsePage = (q: URLSearchParams): PageOptions => {
 };
 
 /** dataDir に ':memory:' を渡すと、表をファイルに書かない（テスト用）。 */
-export const createConversations = (opts: { dataDir: string; bus: Bus; driver: Driver; platform: PlatformEnv; titleOf?: (claudeSessionId: string) => Promise<string | undefined> }) => {
+export const createConversations = (opts: { dataDir: string; bus: Bus; driver: Driver; platform: PlatformEnv; titleOf?: (claudeSessionId: string) => Promise<string | undefined>; holdReason?: (id: string) => string | undefined }) => {
   const store = createConversationStore(opts.dataDir === ':memory:' ? ':memory:' : join(opts.dataDir, 'conversations.db'));
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform });
-  const control = createConversationsControl({ store, driver: opts.driver, history, platform: opts.platform, ...(opts.titleOf ? { titleOf: opts.titleOf } : {}) });
+  const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
   const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf });
   control.bindList(list);
+  // 起動のたびに、途中だった送信を会話ログと突き合わせる。
+  const reconciled = control.reconcile().catch(() => undefined);
 
   /** method と path と本文から答えを作る。会話の道でなければ undefined。 */
   const handle = async (method: string, url: URL, body: () => Promise<unknown>): Promise<Reply | undefined> => {
@@ -74,10 +77,16 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
 
   return {
     handle,
+    /** 止めていた送信を流し直す。答え待ちが済んだときに呼ぶ。 */
+    releaseHeld: control.flush,
+    /** 起こし直しの突き合わせが終わるまで待つ（テスト用）。 */
+    reconciled,
     /** 資源 conversation/<id> を読む前に、その会話を開いて資源に登録する。 */
     prepareResource: async (resource: string): Promise<void> => {
       const id = historyIdOf(resource);
       if (id) await history.open(id);
+      const deliveriesId = deliveriesIdOf(resource);
+      if (deliveriesId) control.ensureDeliveries(deliveriesId);
     },
     close: (): void => {
       control.closeAll();
