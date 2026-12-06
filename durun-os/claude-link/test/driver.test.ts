@@ -40,7 +40,7 @@ test('起動の引数: PATH の claude、発言を返させる引数、利用者
   driver.launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, () => undefined);
   await settle();
   assert.equal(seen.options?.pathToClaudeCodeExecutable, '/bin/claude');
-  assert.deepEqual(seen.options?.extraArgs, { 'replay-user-messages': null });
+  assert.deepEqual(seen.options?.extraArgs, { 'replay-user-messages': null, 'include-hook-events': null });
   assert.deepEqual(seen.options?.settingSources, ['user', 'project', 'local']);
   assert.equal(seen.options?.sessionId, 'cs1');
   assert.equal(seen.options?.resume, undefined);
@@ -82,4 +82,30 @@ test('PATH に claude が無ければ起動せず、理由つきで終わる', a
   await settle();
   assert.equal(seen.options, undefined);
   assert.deepEqual(events, [{ kind: 'exit', error: 'PATH に claude が見つかりません' }]);
+});
+
+test('フック: コールバックを渡し、呼ばれたら事実として流す。利用者のフックと compact はストリームから拾う', async () => {
+  const seen: { options?: Options } = {};
+  const query: QueryFn = ({ options }) => {
+    seen.options = options;
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      yield { type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'lint', hook_event: 'PostToolUse' } as unknown as SDKMessage;
+      yield { type: 'system', subtype: 'hook_response', hook_id: 'h1', hook_name: 'lint', hook_event: 'PostToolUse', outcome: 'error', exit_code: 2, stderr: ' bad \n' } as unknown as SDKMessage;
+      yield { type: 'system', subtype: 'compact_boundary' } as unknown as SDKMessage;
+    };
+    return Object.assign(gen(), { interrupt: async () => undefined, close: () => undefined });
+  };
+  const events: DriverEvent[] = [];
+  createDriver({ query, platform, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, (e) => events.push(e));
+  await settle();
+  const response = events.find((e) => e.kind === 'hook' && e.from === 'stream' && e.payload.phase === 'response');
+  assert.deepEqual(response?.kind === 'hook' && response.payload, { phase: 'response', hookId: 'h1', hookName: 'lint', outcome: 'error', exitCode: 2, stderr: 'bad' });
+  assert.ok(events.some((e) => e.kind === 'compact'));
+  const callback = seen.options?.hooks?.PreToolUse?.[0].hooks[0];
+  assert.ok(callback);
+  const out = await callback({ hook_event_name: 'PreToolUse', agent_id: 'sub' } as never, undefined, { signal: new AbortController().signal });
+  assert.deepEqual(out, {});
+  const fact = events.find((e) => e.kind === 'hook' && e.from === 'callback');
+  assert.equal(fact?.kind === 'hook' && fact.name, 'PreToolUse');
+  assert.equal(fact?.kind === 'hook' && fact.payload.agentId, 'sub');
 });

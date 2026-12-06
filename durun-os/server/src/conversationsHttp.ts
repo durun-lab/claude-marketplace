@@ -6,6 +6,7 @@ import type { Driver } from '@durun-os/claude-link/driver';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
 import type { PageOptions, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
+import { createHooks, type Hooks } from './hooks.ts';
 import { createConversationStore } from './conversationStore.ts';
 import { createConversationsControl, NotFound } from './conversationsControl.ts';
 import { createConversationList, createHistory, historyIdOf } from './conversationsRead.ts';
@@ -40,10 +41,11 @@ const parsePage = (q: URLSearchParams): PageOptions => {
 };
 
 /** dataDir に ':memory:' を渡すと、表をファイルに書かない（テスト用）。 */
-export const createConversations = (opts: { dataDir: string; bus: Bus; driver: Driver; platform: PlatformEnv; titleOf?: (claudeSessionId: string) => Promise<string | undefined> }) => {
+export const createConversations = (opts: { dataDir: string; bus: Bus; driver: Driver; platform: PlatformEnv; titleOf?: (claudeSessionId: string) => Promise<string | undefined>; hooks?: Hooks }) => {
+  const hooks = opts.hooks ?? createHooks();
   const store = createConversationStore(opts.dataDir === ':memory:' ? ':memory:' : join(opts.dataDir, 'conversations.db'));
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform });
-  const control = createConversationsControl({ store, driver: opts.driver, history, platform: opts.platform, ...(opts.titleOf ? { titleOf: opts.titleOf } : {}) });
+  const control = createConversationsControl({ store, driver: opts.driver, history, platform: opts.platform, hooks, ...(opts.titleOf ? { titleOf: opts.titleOf } : {}) });
   const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf });
   control.bindList(list);
 
@@ -74,6 +76,8 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
 
   return {
     handle,
+    /** アプリが起きたフックを受ける口（SessionsHost.hooks）。 */
+    hooks,
     /** 資源 conversation/<id> を読む前に、その会話を開いて資源に登録する。 */
     prepareResource: async (resource: string): Promise<void> => {
       const id = historyIdOf(resource);
