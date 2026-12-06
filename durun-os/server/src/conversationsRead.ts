@@ -1,10 +1,11 @@
 // 会話の読む経路。一覧と履歴を、会話の表と会話ログとバスの資源から出す。
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
-import { findTranscript, type PlatformEnv } from '@durun-os/claude-link/platform';
+import { findTranscript, type PlatformEnv, type SessionRecord } from '@durun-os/claude-link/platform';
 import { type HistoryRead, type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
 import type { Can, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import type { ConversationRow, ConversationStore, OriginRow, SegmentRow } from './conversationStore.ts';
+import type { Observed, ObservedChanges } from './conversationsObserved.ts';
 
 export const CONVERSATIONS: ConversationsResource = 'conversations';
 const HISTORY_PREFIX = 'conversation/';
@@ -26,6 +27,9 @@ const notYet = (unit: string) => ({ no: `まだ作っていません（単位 ${
 const NO_LOG = { no: 'まだ会話がありません' };
 const RUNNING: readonly ConversationState[] = ['starting', 'idle', 'working', 'waiting'];
 
+/** ターンの途中。止めると作業が切れるので、端末へ渡さない。 */
+export const isBusy = (state: ConversationState | undefined): boolean => state === 'starting' || state === 'working' || state === 'waiting';
+
 /** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。 */
 export type Facts = { hasLog: boolean; origin?: OriginRow };
 
@@ -43,13 +47,49 @@ export const canOf = (live: Live | undefined, facts: Facts): Can => {
     rewind: !facts.hasLog ? NO_LOG : busy ? { no: '動いている間は戻せません。止めてから戻してください' } : true,
     resume: live && RUNNING.includes(live.state) ? { no: '動いています' } : true,
     adopt: { no: '持つセッションです' },
-    release: notYet('K'),
+    release: isBusy(live?.state) ? { no: '作業中です。ターンが終わると端末で続けられます' } : true,
+    switchAccount: isBusy(live?.state) ? { no: 'ターンの終わりを待つか、中断してください' } : true,
   };
 };
 
-export const toConversation = (row: ConversationRow, live: Live | undefined, facts: Facts): Conversation => ({
+const RUNNING_IN_TERMINAL = '端末で動いています。終了すると引き取れます';
+
+/** 端末に書き手がいる会話。送ると会話が 2 つの枝に分かれるので、引き取るまでは読むだけにする。 */
+const observedCan = (rec: SessionRecord | undefined): Can => {
+  const no = { no: rec ? RUNNING_IN_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
+  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt: rec ? { no: RUNNING_IN_TERMINAL } : true, release: { no: '持つセッションではありません' }, switchAccount: no };
+};
+
+/** セッション記録の status から状態を出す。知らない値は unknown にする。 */
+const stateOfRecord = (rec: SessionRecord | undefined): ConversationState => {
+  if (!rec) return 'stopped';
+  return rec.status === 'busy' ? 'working' : rec.status === 'idle' ? 'idle' : rec.status === 'waiting' ? 'waiting' : 'unknown';
+};
+
+/** 見るだけの会話。rec はその会話を今動かしている端末のプロセスの記録。 */
+export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined): Conversation => ({
+  id: row.id,
+  ownership: 'observed',
+  // 端末のプロセスは durun-os がアカウントを選んで起動したものではないので、既定と出す。
+  account: 'default',
+  state: stateOfRecord(rec),
+  claudeSessionId: row.claudeSessionId,
+  cwd: row.cwd,
+  title: row.title,
+  labels: row.labels,
+  pending: [],
+  can: observedCan(rec),
+  hooks: { state: 'off', byEvent: {} },
+  updatedAt: Math.max(row.updatedAt, rec?.updatedAt ?? 0),
+});
+
+/** 端末で続けるために手放した会話か。今の id の区切りに release の終わりが書いてある。 */
+export const isReleased = (store: ConversationStore, row: ConversationRow): boolean => store.segments(row.id).find((s) => s.claudeSessionId === row.claudeSessionId)?.endedBy === 'release';
+
+export const toConversation = (row: ConversationRow, live: Live | undefined, facts: Facts, account = 'default'): Conversation => ({
   id: row.id,
   ownership: 'owned',
+  account,
   state: live?.state ?? 'stopped',
   claudeSessionId: row.claudeSessionId,
   cwd: row.cwd,
@@ -121,33 +161,50 @@ export const readConversation = async (store: ConversationStore, platform: Platf
   return { items, hasMore: start > 0, unreadable, total: offset };
 };
 
-type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined };
+type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined; observed: Observed; accountOf: (id: string) => string };
 
-/** 一覧の資源。変わった会話を upsert で流す。 */
-export const createConversationList = ({ store, bus, platform, liveOf }: Deps) => {
-  const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row));
-  const list = (): Conversation[] => store.all().map(one);
+/** 一覧の資源。持つ会話と見るだけの会話を並べ、変わった会話を upsert で流す。 */
+export const createConversationList = ({ store, bus, platform, liveOf, observed, accountOf }: Deps) => {
+  const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row), accountOf(row.id));
+  const fromRow = (row: ConversationRow): Conversation => (isReleased(store, row) ? toObserved(row, observed.liveOf(row.claudeSessionId)) : one(row));
+  const conversationOf = (id: string): Conversation | undefined => {
+    const row = store.get(id);
+    if (row) return fromRow(row);
+    const o = observed.get(id);
+    return o && toObserved(o, observed.liveOf(o.claudeSessionId));
+  };
+  const list = (): Conversation[] => [...store.all().map(fromRow), ...observed.rows().map((r) => toObserved(r, observed.liveOf(r.claudeSessionId)))].sort((a, b) => b.updatedAt - a.updatedAt);
   bus.defineResource(CONVERSATIONS, list);
+  const publish = (ids: string[], removed: string[] = []): void => {
+    const upsert = ids.flatMap((id) => conversationOf(id) ?? []);
+    const remove = [...removed, ...ids.filter((id) => !conversationOf(id))];
+    if (upsert.length || remove.length) bus.publish(CONVERSATIONS, { upsert, remove } satisfies ConversationsPatch);
+  };
   return {
     list,
     one,
-    publish: (id: string): void => {
-      const row = store.get(id);
-      const patch: ConversationsPatch = row ? { upsert: [one(row)], remove: [] } : { upsert: [], remove: [id] };
-      bus.publish(CONVERSATIONS, patch);
+    conversationOf,
+    publish: (id: string): void => publish([id]),
+    /** 見るだけの一覧を読み直した差分を流す。端末へ渡した持つ会話も、端末の動きが変われば流す。 */
+    publishObserved: (c: ObservedChanges): void => {
+      const released = store.all().filter((r) => c.liveChanged.includes(r.claudeSessionId)).map((r) => r.id);
+      publish([...new Set([...c.changed, ...released])], c.removed);
     },
   };
 };
 
 type Cache = { items: Item[]; hasMore: boolean; rev: number; drafts: Map<string, ItemBody>; timer?: NodeJS.Timeout };
 
-/** 履歴の資源。開いた会話だけを資源に登録し、末尾の 1 ページを手元に持って差分を流す。 */
-export const createHistory = ({ store, bus, platform }: Omit<Deps, 'liveOf'>) => {
+/**
+ * 履歴の資源。開いた会話だけを資源に登録し、末尾の 1 ページを手元に持って差分を流す。
+ * 見るだけの会話（observed が真）は書き手が端末にいてストリームが無いので、手元の写しを信じず会話ログから読み直す。
+ */
+export const createHistory = ({ store, bus, platform, rowOf = store.get, observed = () => false }: Omit<Deps, 'liveOf' | 'observed' | 'accountOf'> & { rowOf?: (id: string) => ConversationRow | undefined; observed?: (id: string) => boolean }) => {
   const caches = new Map<string, Cache>();
 
   const open = async (id: string): Promise<boolean> => {
     if (caches.has(id)) return true;
-    const row = store.get(id);
+    const row = rowOf(id);
     if (!row) return false;
     const read = await readConversation(store, platform, row, { limit: CACHE_ITEMS });
     if (caches.has(id)) return true;
@@ -201,27 +258,36 @@ export const createHistory = ({ store, bus, platform }: Omit<Deps, 'liveOf'>) =>
       put(id, cache, body);
     },
     page: async (id: string, opts: PageOptions = {}): Promise<HistoryPage | undefined> => {
-      const row = store.get(id);
+      const row = rowOf(id);
       if (!row) return undefined;
       const cache = caches.get(id);
-      if (cache && opts.before === undefined) return { items: cache.items.slice(-(opts.limit ?? CACHE_ITEMS)), hasMore: cache.hasMore || (opts.limit ?? CACHE_ITEMS) < cache.items.length, rev: cache.rev };
+      if (cache && opts.before === undefined && !observed(id)) return { items: cache.items.slice(-(opts.limit ?? CACHE_ITEMS)), hasMore: cache.hasMore || (opts.limit ?? CACHE_ITEMS) < cache.items.length, rev: cache.rev };
       const read = await readConversation(store, platform, row, opts);
       return { items: read.items, hasMore: read.hasMore, rev: cache?.rev ?? 0 };
     },
-    /** 枝が替わった（その場の rewind）ときに、手元の 1 ページを読み直し、消えた項目を remove、増えた項目を append で流す。 */
+    /**
+     * 手元の 1 ページを会話ログから読み直し、消えた項目を remove、増えた項目を append、中身の変わった項目を update で流す。
+     * 枝が替わったとき（その場の rewind）と、見るだけの会話の端末が書いた分を拾うときに使う。
+     */
     reload: async (id: string): Promise<void> => {
       const cache = caches.get(id);
-      const row = store.get(id);
+      const row = rowOf(id);
       if (!cache || !row) return;
       const read = await readConversation(store, platform, row, { limit: CACHE_ITEMS });
+      const known = new Map(cache.items.map((i) => [i.id, i]));
       const next = new Set(read.items.map((i) => i.id));
-      const prev = new Set(cache.items.map((i) => i.id));
       const remove = cache.items.filter((i) => !next.has(i.id)).map((i) => i.id);
-      const append = read.items.filter((i) => !prev.has(i.id));
-      cache.items = read.items;
+      // 送り手は送った側だけが知っているので、読み直した中身に前の印を残す。
+      const items = read.items.map((i) => {
+        const sender = known.get(i.id)?.sender;
+        return sender ? { ...i, sender } : i;
+      });
+      const append = items.filter((i) => !known.has(i.id));
+      const update = items.filter((i) => known.has(i.id) && JSON.stringify(known.get(i.id)?.parts) !== JSON.stringify(i.parts));
+      cache.items = items;
       cache.hasMore = read.hasMore;
-      cache.drafts.clear();
-      if (remove.length || append.length) publish(id, cache, { ...(remove.length ? { remove } : {}), ...(append.length ? { append } : {}) });
+      if (remove.length) cache.drafts.clear();
+      if (remove.length || append.length || update.length) publish(id, cache, { ...(remove.length ? { remove } : {}), ...(append.length ? { append } : {}), ...(update.length ? { update } : {}) });
     },
   };
 };

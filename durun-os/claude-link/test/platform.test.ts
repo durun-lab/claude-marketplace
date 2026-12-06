@@ -3,17 +3,26 @@ import { test } from 'node:test';
 import {
   claudeConfigDir,
   findTranscript,
+  isPidAlive,
+  isRecordAlive,
   isSameProcess,
   killProcessTree,
+  openOsTerminal,
+  osTerminalCommand,
+  parseSessionRecord,
   type PlatformEnv,
   processStartTime,
   projectDirName,
+  readSessionRecords,
   resolveClaudeExecutable,
   resolveTranscriptPath,
   runCommand,
+  sessionRecordsDir,
   stripParentSessionEnv,
   transcriptPathFor,
-  withAccountEnv,
+  isolationProblem,
+  waitExitCommand,
+  waitForExit,
 } from '../src/platform.ts';
 
 const win: PlatformEnv = { os: 'win32', env: { PATH: 'C:\\Windows;C:\\Users\\me\\.local\\bin' }, home: 'C:\\Users\\me' };
@@ -102,12 +111,129 @@ test('木ごとの停止: Windows は taskkill /T /F、Mac はプロセスグル
   assert.deepEqual(kills, [[-7, 'SIGKILL']]);
 });
 
-test('起動の環境: アカウントの置き場所を足し、親のセッションの値を外す', () => {
+test('起動の環境: 親のセッションの値を外す', () => {
   const base = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' };
-  const kept = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' };
-  assert.deepEqual(withAccountEnv(base, '/acc/1'), { ...kept, CLAUDE_SECURESTORAGE_CONFIG_DIR: '/acc/1' });
-  assert.deepEqual(withAccountEnv(base), kept);
   assert.deepEqual(stripParentSessionEnv(base), { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' });
+});
+
+test('テストの隔離: 2 つの変数が一時ディレクトリを指していれば通し、本物を指していれば止める', () => {
+  const both = { CLAUDE_CONFIG_DIR: '/tmp/t/c', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/tmp/t/s' };
+  assert.equal(isolationProblem({ ...mac, env: both }), undefined);
+  assert.match(isolationProblem({ ...mac, env: { CLAUDE_CONFIG_DIR: '/tmp/t/c' } }) ?? '', /CLAUDE_SECURESTORAGE_CONFIG_DIR/);
+  assert.match(isolationProblem({ ...mac, env: { ...both, CLAUDE_CONFIG_DIR: '/Users/me/.claude' } }) ?? '', /本物/);
+  assert.match(isolationProblem({ ...mac, env: { ...both, CLAUDE_SECURESTORAGE_CONFIG_DIR: '/Users/me/.claude/x' } }) ?? '', /本物/);
+  // Windows は大文字小文字を区別しない。
+  const winIso: PlatformEnv = { os: 'win32', env: { CLAUDE_CONFIG_DIR: 'C:\\USERS\\A\\.Claude', CLAUDE_SECURESTORAGE_CONFIG_DIR: 'C:\\t\\s' }, home: 'C:\\Users\\a' };
+  assert.match(isolationProblem(winIso) ?? '', /本物/);
+  // リンクで本物を指していても見抜く。
+  const link = (x: string): string => (x === '/tmp/link' ? '/Users/me/.claude' : x);
+  assert.match(isolationProblem({ ...mac, env: { ...both, CLAUDE_CONFIG_DIR: '/tmp/link' } }, link) ?? '', /本物/);
+});
+
+test('セッション記録: Windows は procStart（FILETIME）、Mac は startedAt を開始時刻にする。形が違えば読まない', () => {
+  const raw = { pid: 10736, sessionId: 's1', cwd: 'E:\\w', startedAt: 1796550946527, procStart: '134410245459243271', kind: 'bg', entrypoint: 'cli', status: 'busy', updatedAt: 5, name: '題' };
+  const w = parseSessionRecord(win, raw);
+  assert.equal(w?.startedAtMs, 1796550945924);
+  assert.deepEqual({ ...w, startedAtMs: 0 }, { pid: 10736, sessionId: 's1', cwd: 'E:\\w', status: 'busy', kind: 'bg', entrypoint: 'cli', name: '題', startedAtMs: 0, updatedAt: 5 });
+  assert.equal(parseSessionRecord(mac, raw)?.startedAtMs, 1796550946527);
+  assert.equal(parseSessionRecord(mac, { pid: '1', sessionId: 's', cwd: '/' }), undefined);
+});
+
+test('セッション記録を設定の場所の sessions から読み、壊れたファイルは飛ばす', () => {
+  const files: Record<string, string> = {
+    'C:\\Users\\me\\.claude\\sessions\\1.json': JSON.stringify({ pid: 1, sessionId: 'a', cwd: 'C:\\w' }),
+    'C:\\Users\\me\\.claude\\sessions\\2.json': '{壊れ',
+  };
+  const listed: string[] = [];
+  const got = readSessionRecords(win, (d) => (listed.push(d), ['1.json', '2.json', '1.key']), (f) => files[f] ?? '');
+  assert.deepEqual(listed, ['C:\\Users\\me\\.claude\\sessions']);
+  assert.deepEqual(got.map((r) => r.sessionId), ['a']);
+  assert.equal(sessionRecordsDir(mac), '/Users/me/.claude/sessions');
+});
+
+test('PID が居るかはシグナル 0 で確かめ、EPERM も居るとみなす', () => {
+  assert.equal(isPidAlive(1, () => undefined), true);
+  const fail = (code: string) => () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  assert.equal(isPidAlive(1, fail('EPERM')), true);
+  assert.equal(isPidAlive(1, fail('ESRCH')), false);
+});
+
+test('記録のプロセスの生死: 開始時刻が大きくずれていれば PID の再利用として止まったとみなす', async () => {
+  const t = Date.parse('2026-12-06T01:00:00Z');
+  const run = async () => '2026-12-06T01:00:03.0000000Z';
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t }, run), true);
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t - 60_000 }, run), false);
+  assert.equal(await isRecordAlive(win, { pid: 9 }, run), true);
+  assert.equal(
+    await isRecordAlive(win, { pid: 9 }, async () => {
+      throw new Error('none');
+    }),
+    false,
+  );
+});
+
+test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度確かめる', async () => {
+  assert.deepEqual(waitExitCommand(win, 9, 5_000), { file: 'powershell', args: ['-NoProfile', '-NonInteractive', '-Command', 'Wait-Process -Id 9 -Timeout 5 -ErrorAction SilentlyContinue'] });
+  assert.deepEqual(waitExitCommand(mac, 9, 5_000), { file: 'caffeinate', args: ['-w', '9'] });
+  assert.deepEqual(waitExitCommand({ ...mac, os: 'linux' }, 9, 5_000), { file: 'tail', args: ['--pid=9', '-f', '/dev/null'] });
+
+  // Windows: 1 回目の問い合わせでは生きていて、Wait-Process の後には居ない。
+  const calls: string[] = [];
+  let alive = true;
+  const winRun = async (file: string, args: string[], opts?: { timeoutMs?: number }) => {
+    const line = args.at(-1) ?? '';
+    calls.push(`${file} ${line.split(' ')[0]} ${opts?.timeoutMs ?? ''}`.trim());
+    if (line.startsWith('Wait-Process')) {
+      alive = false;
+      return '';
+    }
+    if (!alive) throw new Error('gone');
+    return '2026-12-06T01:00:00.0000000Z';
+  };
+  assert.equal(await waitForExit(win, { pid: 9 }, 5_000, winRun), true);
+  assert.deepEqual(calls, ['powershell (Get-Process', 'powershell Wait-Process 10000', 'powershell (Get-Process']);
+
+  // Mac: caffeinate が時間切れで切られ、まだ生きていれば false。
+  const nowMs = Date.parse('2026-12-06T10:00:00Z');
+  const macRun = async (file: string) => {
+    if (file === 'caffeinate') throw new Error('timeout');
+    return '60\n';
+  };
+  assert.equal(await waitForExit(mac, { pid: 9, startedAtMs: nowMs - 60_000 }, 1_000, macRun, () => nowMs), false);
+  // 初めから居なければ、待つコマンドを起動しない。
+  const none: string[] = [];
+  assert.equal(
+    await waitForExit(mac, { pid: 9 }, 1_000, async (f) => {
+      none.push(f);
+      throw new Error('none');
+    }),
+    true,
+  );
+  assert.deepEqual(none, ['ps']);
+});
+
+test('OS の端末で続けるコマンド: Windows は Windows Terminal、無ければ cmd の start。Mac は Terminal.app', () => {
+  const w: PlatformEnv = { ...win, env: { ...win.env, LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } };
+  const exe = 'C:\\Users\\me\\.local\\bin\\claude.exe';
+  const wt = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe';
+  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe || p === wt), { file: wt, args: ['-d', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w' });
+  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe), { file: 'cmd.exe', args: ['/c', 'start', '/D', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w' });
+  const m = osTerminalCommand(mac, { cwd: "/Users/me/it's \"x\"", claudeSessionId: 'abc' }, (p) => p === '/Users/me/.local/bin/claude');
+  assert.equal(m?.file, 'osascript');
+  assert.equal(m?.args[1], `tell application "Terminal" to do script "cd '/Users/me/it'\\\\''s \\"x\\"' && '/Users/me/.local/bin/claude' --resume 'abc'"`);
+  assert.equal(osTerminalCommand({ ...mac, os: 'linux' }, { cwd: '/w', claudeSessionId: 'abc' }), undefined);
+});
+
+test('OS の端末を開くときは、親のセッションの環境変数を渡さない。扱えない OS は理由つきで失敗する', async () => {
+  const got: { file: string; env: Record<string, string | undefined> }[] = [];
+  const env = { ...mac.env, CLAUDECODE: '1', CLAUDE_CONFIG_DIR: '/c' };
+  await openOsTerminal({ ...mac, env }, { cwd: '/w', claudeSessionId: 'abc' }, { exists: () => false, spawn: async (file, _args, o) => void got.push({ file, env: o.env }) });
+  assert.equal(got[0].file, 'osascript');
+  assert.equal(got[0].env.CLAUDECODE, undefined);
+  assert.equal(got[0].env.CLAUDE_CONFIG_DIR, '/c');
+  await assert.rejects(openOsTerminal({ ...mac, os: 'linux' }, { cwd: '/w', claudeSessionId: 'abc' }), /この OS の端末はまだ扱えません/);
 });
 
 test('runCommand は非同期に標準出力を返す', async () => {

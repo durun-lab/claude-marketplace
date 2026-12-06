@@ -29,6 +29,20 @@ Claude Code との中継を sdk に集める設計。複数のアカウントの
 - 種類ごとの「できること」を、会話の値（`can`）として配る。アプリは種類を見て分岐せず、`can.send` が偽なら送信欄を出さない。断る理由も値で渡す。
 - 引き取りと「端末で続ける」を、止まり終えたことを確かめる手順を挟んだ 1 つの操作にする（不変条件 5）。
 
+### 実装で決めたこと（単位 F）
+
+| 点 | 決めたこと |
+|---|---|
+| 一覧に出す見るだけの会話 | SDK の `listSessions({ limit: 50 })`（`dir` なし）と、生きているセッション記録を合わせる。入口が `cli`（端末の対話と `--bg`）のものだけを出し、`-p`（`sdk-cli`）と Agent SDK（`sdk-ts`）は出さない。入口は会話ログの頭 16KB から読み、読めたら覚える。表に載っている session id は外す |
+| 見るだけの会話の id | Claude Code の session id をそのまま使う。引き取った後も同じ id で表に載せるので、画面の選択が外れない |
+| 状態 | 生きているセッション記録の `status` から出す（`busy` は working、`idle` は idle、ほかは unknown）。記録が無ければ stopped。生死は一覧ではシグナル 0、引き取りでは開始時刻つきで OS に問う（Windows は記録の `procStart` が OS の開始時刻） |
+| 一覧の読み直し | セッション記録のディレクトリを `fs.watch` で見張り、静まって 300 ミリ秒後に読み直す。一覧の GET でも読み直す。開いている見るだけの会話の履歴は、そのとき会話ログの末尾を読み足す（ターンの途中の書き足しは、記録が変わるまで出ない） |
+| 止まり終え待ち | 時刻で問い合わせを繰り返さず、OS に終わりを待たせる（Windows は `Wait-Process`、Mac は `caffeinate -w`）。上限は 5 秒で、最後にもう一度生死を問う。端末で `/exit` した直後の引き取りも通る |
+| 引き取りの起動 | 止まり終えを確かめたら、すぐ `resume` で起動して持つ（最初の送信を待たない）。待つ間に人間が端末で再開して、書き手が 2 つになるのを防ぐ |
+| 端末で続けるの断る条件 | ターンの途中（starting、working、waiting）と、送っていない発言があるとき。`to: 'terminal'` は単位 K まで断る |
+| 端末で続けた会話 | 表の区切りに `ended_by = 'release'` を書き、見るだけとして出す。引き取り直すと消す。端末を開けなければ書き戻して、持つ会話のまま理由を返す |
+| OS の端末 | Windows は Windows Terminal（`wt -d <cwd> claude --resume <id>`）、無ければ `cmd /c start`。Mac は `osascript` で Terminal.app。親のセッションの環境変数は渡さない。Linux は断る |
+
 ## 起動に頼らない読み
 
 不変条件として、**読むだけの操作は `claude` のプロセスを 1 つも起動しない**。起動が要るのは送信と操作のときだけにする。
@@ -265,6 +279,8 @@ id を後から追わないために、次の 3 つを組み合わせる。
 | compact と clear の戻り | 送信の列に `/compact`・`/clear` を載せた時点で返す。終わりは一覧の状態と履歴の区切りで分かる（圧縮は数十秒かかり、HTTP を待たせない） | |
 | fork の題名と情報 | 題名の末尾に「（分岐）」を足し（重ねない）、`forkSession` の `title` にも渡す。`labels` と model・permissionMode を写す | durun-dashboard の「複製へ情報を写す」 |
 | 断る理由 | `can` と同じ文を 409 の `error` で返す。アプリはどちらもそのまま出せる | |
+| ホストの口 | compact・clear・fork・rewind・resume・stop・command・label は 1 つの口（`conversations:op`、`CONVERSATION_OPS`）で中継する。先に入った adopt・release・account は専用の口のまま残す | |
+| 履歴の読み直し | `history.reload` を 1 つにし、手元の 1 ページを会話ログから読み直して remove・append・update で流す。枝の替わり（その場の rewind）と、見るだけの会話の端末の書き足しの両方に使う | |
 
 ## 履歴の速さ
 
@@ -431,6 +447,22 @@ export type Account = {
 ```
 
 アプリにはトークンも置き場所のパスも渡さない。
+
+#### 実装で決めたこと（単位 J）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| profile の置き場所を指す変数 | `CLAUDE_SECURESTORAGE_CONFIG_DIR`（案 A）。`CLAUDE_CONFIG_DIR` は会話ログの場所まで分かれ、別のアカウントで同じ id を resume できなくなるので、テストと sandbox の隔離にだけ使う | 要点集 04 |
+| 表の置き場所 | `accounts.db`（会話の表とは別のファイル）。会話ごとのアカウントは `segments` ではなく `conversation_accounts` の列に持つ。`segments` の主キーは session id なので、同じ id のまま移ると行を足せないため | AWS CLI の名前付きプロファイル（既定と名前付きを並べる） |
+| 既定のアカウント | id は `default`、ラベルは「既定」。いつも表にあり、消せない | ブラウザの既定のプロファイル |
+| 身元の照合 | メールは大文字小文字を区別しない。片方しか聞けていない項目は比べない。違えば覚え直さず、会話に理由を出して送信を `held` にする。人間が確かめるのは、同じアカウントへの `switchAccount` を `confirm: true` で呼ぶこと | 要点集 02 |
+| 上限 | `rate_limit_event` の `rejected` だけを上限とし、`resetsAt`（秒）を ms に揃えて覚える。戻る時刻を過ぎたら止めない。止めた送信は、切り替えか次の知らせで流す | Claude Code の表示（5 時間・7 日の区分を `kind` に残す） |
+| 区分 | 区分の無いアカウントも 1 つの区分として扱い、区分の無いものとあるものの間の移動も確かめる | |
+| 別のアカウントで続ける | `switchAccount` は値（`SwitchAccountResult`）で返す。ターンの途中は断り、区分をまたぐときは `confirm: 'crossGroup'` を返す。止まり終えを 10 秒待ち、履歴に `account` の区切りを入れ、次の送信で同じ id を新しいアカウントで resume する。起動に失敗しても既定で代わりに起動せず、送信を `failed` にする | 要点集 04 |
+| 書く口の名前 | `SessionsControl` は `addAccount`・`removeAccount`。画面側で `SessionsHost` と重ねるので、読む口の `accounts` と名前を分ける | |
+| テストの隔離 | `pnpm test` は `scripts/test-env.mjs` を先に読み、2 つの変数を一時ディレクトリへ向けてから `platform.isolationProblem` で実体のパスを確かめる。sandbox は資格情報の置き場所を設定と同じ一時ディレクトリへ向ける | 要点集 05 |
+
+残り: API キー（保管庫が無いので起動は断る）、サインイン中の置き場所で起動しない守り（サインインの端末は単位 K）、ディレクトリごとに使ってよい区分、履歴の `account` の区切りはサーバーを起こし直すと消える（会話ログに無いため）、Mac の偽の `security`。
 
 ### セッションとアカウントの結び付き
 
@@ -641,7 +673,7 @@ export type PtyHost = {
 まだ確かめていないもの。
 
 - 同じアカウントに 2 つの置き場所から別々にサインインしたとき、互いのログインが失効しないか（人間の操作が要る）。
-- 別のアカウントでの `resume` が通るか。思考の署名が別の組織で通るか。上限に達したとき（`rejected`）の知らせの形。
+- 別のアカウントでの `resume` が通るか。思考の署名が別の組織で通るか（`pnpm session-check --accounts` の項目）。上限に達したとき（`rejected`）の知らせの形。
 - 端末の TUI の中の `/clear`・`/branch`・`/resume` で、引数で渡したフックの SessionStart が届くか。http 型のフックを引数で渡せるか。
 - 初めてのディレクトリで端末に出る信頼の確認（今回は出なかった）。Mac の全部（node-pty、Keychain、プロセスの問い合わせ）。
 

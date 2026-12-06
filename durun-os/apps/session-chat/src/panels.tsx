@@ -1,8 +1,8 @@
 // 会話の見出し、操作、答えの場所、送信欄、新しい会話。操作の可否は can だけで決める。
-import { Button, type Conversation, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
+import { type Account, Button, type Conversation, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
 import { useState } from 'preact/hooks';
 import type { Sessions } from './hooks.ts';
-import { hookDetail, hookLabel, ownerLabel, stateLabel, whyNot } from './model.ts';
+import { accountLabel, hookDetail, hookLabel, ownerLabel, stateLabel, whyNot } from './model.ts';
 
 const newClientId = (): string => crypto.randomUUID();
 
@@ -14,17 +14,23 @@ const guarded = (fail: Fail, run: () => Promise<unknown>): void => {
   run().catch((e: Error) => fail(e.message));
 };
 
-export const Head = ({ c }: { c: Conversation }) => (
-  <div class="session-chat-head">
-    <span class="session-chat-title">{c.title}</span>
-    <span class="session-chat-chip">{stateLabel(c)}</span>
-    <span class="session-chat-chip">{ownerLabel(c)}</span>
-    <span class="session-chat-chip" title={hookDetail(c.hooks)}>
-      フック {hookLabel(c.hooks)}
-    </span>
-    {c.reason && <span class="session-chat-reason">{c.reason}</span>}
-  </div>
-);
+export const Head = ({ c, accounts }: { c: Conversation; accounts: Account[] }) => {
+  const account = accountLabel(c, accounts);
+  return (
+    <div class="session-chat-head">
+      <span class="session-chat-title">{c.title}</span>
+      <span class="session-chat-chip" title={account.detail}>
+        {account.text}
+      </span>
+      <span class="session-chat-chip">{stateLabel(c)}</span>
+      <span class="session-chat-chip">{ownerLabel(c)}</span>
+      <span class="session-chat-chip" title={hookDetail(c.hooks)}>
+        フック {hookLabel(c.hooks)}
+      </span>
+      {c.reason && <span class="session-chat-reason">{c.reason}</span>}
+    </div>
+  );
+};
 
 export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions; fail: Fail }) => {
   const op = (id: string, label: string, name: Parameters<typeof whyNot>[1], run: () => Promise<unknown>): ToolItem => {
@@ -42,6 +48,7 @@ export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions
         op('fork', '分岐', 'fork', () => sessions.fork(c.id)),
         'sep',
         op('adopt', '引き取る', 'adopt', () => sessions.adopt(c.id)),
+        op('release', '端末で続ける', 'release', () => sessions.release(c.id, { to: 'external' })),
       ]}
     />
   );

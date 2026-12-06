@@ -1,6 +1,6 @@
 // 会話ログ（Claude Code の JSONL）とストリームのメッセージを、同じ Item に揃える。読むだけで、claude を起動しない。
 // 履歴は会話ログごとの索引（transcript/lineIndex.ts）で読み、ページ送りは要る行だけをバイト位置から読む。
-import { closeSync, mkdirSync, openSync, statSync, unlinkSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readSync, statSync, unlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { getSessionInfo, getSessionMessages, listSessions, type SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
@@ -208,5 +208,26 @@ export const locateItem = (path: string | undefined, item?: string, leaf?: strin
 /** 題名と抜粋。SDK は頭と尾だけを読み、git も claude も起動しない（dir を付けない）。 */
 export const sessionInfo = (claudeSessionId: string): Promise<SDKSessionInfo | undefined> => getSessionInfo(claudeSessionId);
 
-/** Claude Code の会話の一覧。dir を付けると git を起動するので付けない。 */
-export const listClaudeSessions = (limit?: number): Promise<SDKSessionInfo[]> => listSessions(limit === undefined ? {} : { limit });
+/** Claude Code の会話の一覧。dir を付けると git を起動するので付けない。list はテストが差し替える。 */
+export const listClaudeSessions = (limit?: number, list: typeof listSessions = listSessions): Promise<SDKSessionInfo[]> => list(limit === undefined ? {} : { limit });
+
+export type { SDKSessionInfo };
+
+// entrypoint は最初の user の行に載る。頭の数行だけを読めば足りる。
+const HEAD_BYTES = 16 * 1024;
+
+/** 会話ログを始めた入口（端末の対話は cli、-p は sdk-cli、Agent SDK は sdk-ts）。頭だけを読む。読めなければ undefined。 */
+export const transcriptEntrypoint = (path: string | undefined): string | undefined => {
+  if (!path) return undefined;
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    const buf = Buffer.alloc(HEAD_BYTES);
+    const n = readSync(fd, buf, 0, HEAD_BYTES, 0);
+    return buf.subarray(0, n).toString('utf8').match(/"entrypoint"\s*:\s*"([^"]+)"/)?.[1];
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+};

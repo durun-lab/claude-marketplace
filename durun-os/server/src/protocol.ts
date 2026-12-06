@@ -73,10 +73,16 @@ export type SessionsPatch = { upsert: LiveSession[]; remove: string[] };
 export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
-  /** <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label の頭。 */
+  /** <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・adopt・release（本文は { to }）・account の頭。 */
   prefix: '/api/host/conversations/',
 } as const;
 
-/** POST <id>/<op> で呼ぶ操作のうち、ホストが 1 つの口（conversations:op）で中継するもの。 */
+/** POST <id>/<op> で呼ぶ操作のうち、ホストが 1 つの口（conversations:op）で中継するもの。adopt・release・account は専用の口を通す。 */
 export const CONVERSATION_OPS = ['command', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label'] as const;
 export type ConversationOp = (typeof CONVERSATION_OPS)[number];
+
+/** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で消す。会話の切り替えは conversations/<id>/account。 */
+export const ACCOUNT_PATHS = {
+  root: '/api/host/accounts',
+  prefix: '/api/host/accounts/',
+} as const;

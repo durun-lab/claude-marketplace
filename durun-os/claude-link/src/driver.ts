@@ -1,6 +1,7 @@
 // 持つセッションの起動と入出力。起動するのはここだけで、読む経路（transcript、platform）からは呼ばない。
 // 約束は Driver と DriverEvent だけにする。プロセスの持ち主をサーバーの中から別プロセスの番人へ替えても、利用者は変わらない。
 import {
+  type AccountInfo,
   type CanUseTool,
   type ForkSessionOptions,
   forkSession as sdkForkSession,
@@ -12,7 +13,7 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
-import { currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv, withAccountEnv } from './platform.ts';
+import { currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv } from './platform.ts';
 import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
 import { createStreamAssembler, type StreamEvent } from './stream.ts';
 
@@ -21,7 +22,24 @@ export type { StreamEvent } from './stream.ts';
 /** ストリームから分かったことと、プロセスの終わり。どれも JSON にできる値だけで、別プロセスへも運べる。 */
 export type { HookFact } from './hookEvents.ts';
 
-export type DriverEvent = StreamEvent | HookFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
+/** accountInfo() で聞いた身元。トークンの出どころなどは持たない。 */
+export type IdentityFact = { kind: 'identity'; email?: string; organization?: string; plan?: string };
+
+export type DriverEvent = StreamEvent | HookFact | IdentityFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
+
+/** 起動に使うアカウント。default は何も足さない。profile は置き場所を、apiKey は保管庫の鍵を渡す。 */
+export type AccountEnv = { kind: 'default' } | { kind: 'profile'; dir: string } | { kind: 'apiKey'; key: string };
+
+// 環境変数のトークンは資格情報の項目より優先されるので、選んだアカウント以外の分を先に外す。
+const ACCOUNT_VARS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_SECURESTORAGE_CONFIG_DIR'];
+
+/** 起動の環境変数を作る唯一の関数。親のセッションの値とアカウントの値を外してから、選んだアカウントの分だけを足す。 */
+export const launchEnv = (env: Record<string, string | undefined>, account: AccountEnv = { kind: 'default' }): Record<string, string | undefined> => {
+  const rest = Object.fromEntries(Object.entries(stripParentSessionEnv(env)).filter(([key]) => !ACCOUNT_VARS.includes(key)));
+  if (account.kind === 'profile') return { ...rest, CLAUDE_SECURESTORAGE_CONFIG_DIR: account.dir };
+  if (account.kind === 'apiKey') return { ...rest, ANTHROPIC_API_KEY: account.key };
+  return rest;
+};
 
 export type LaunchOptions = {
   conversation: ConversationId;
@@ -33,6 +51,8 @@ export type LaunchOptions = {
   permissionMode?: Options['permissionMode'];
   /** その場の rewind。resume のとき、会話ログのこの行までを続きの元にする。 */
   resumeAt?: string;
+  /** 省くと既定のアカウント。 */
+  account?: AccountEnv;
 };
 
 export type RewindFilesOutcome = { ok: boolean; error?: string; filesChanged?: string[] };
@@ -64,6 +84,7 @@ export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options:
   interrupt: () => Promise<unknown>;
   rewindFiles: (userMessageId: string) => Promise<RewindFilesResult>;
   close: () => void;
+  accountInfo?: () => Promise<AccountInfo>;
 };
 export type ForkFn = (sessionId: string, options: ForkSessionOptions) => Promise<{ sessionId: string }>;
 
@@ -169,6 +190,8 @@ const NOT_STARTED: RewindFilesOutcome = { ok: false, error: 'claude が起動し
 
 const rewindOutcome = (r: RewindFilesResult): RewindFilesOutcome => ({ ok: r.canRewind, ...(r.error ? { error: r.error } : {}), ...(r.filesChanged ? { filesChanged: r.filesChanged } : {}) });
 
+const identityOf = (a: AccountInfo): IdentityFact => ({ kind: 'identity', ...(a.email ? { email: a.email } : {}), ...(a.organization ? { organization: a.organization } : {}), ...(a.subscriptionType ? { plan: a.subscriptionType } : {}) });
+
 /** query、fork、platform、exists はテストが差し替える。 */
 export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: PlatformEnv; exists?: (path: string) => boolean } = {}): Driver => ({
   // dir を渡すと git を 1 回起動するので渡さない。全部のプロジェクトのディレクトリから元を探させる。
@@ -183,11 +206,24 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
     }
     const input = createInput();
     const asks = createAsks(on);
-    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, withAccountEnv(stripParentSessionEnv(platform.env)), asks.canUseTool, callbackHooks(on)) });
+    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, launchEnv(platform.env, opts.account), asks.canUseTool, callbackHooks(on)) });
+    let exited = false;
+    // 身元を読むためだけの起動はしないので、起動・上限の知らせ・認証の失敗のついでに聞き直す。
+    const askIdentity = (): void => {
+      void q.accountInfo?.().then(
+        (a) => !exited && on(identityOf(a)),
+        () => undefined,
+      );
+    };
+    askIdentity();
     void pump(q, (e) => {
       // 待ちを先に片付けてから exit を流す。受け手が exit の後に askEnd を見ないため。
-      if (e.kind === 'exit') asks.abortAll(e.error ?? 'プロセスが止まりました');
+      if (e.kind === 'exit') {
+        exited = true;
+        asks.abortAll(e.error ?? 'プロセスが止まりました');
+      }
       on(e);
+      if (e.kind === 'rateLimit' || e.kind === 'authFailed') askIdentity();
     });
     return {
       send: (m) => input.push(userMessage(m)),

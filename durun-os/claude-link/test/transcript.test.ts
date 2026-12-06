@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createTranscriptReader, readHistory } from '../src/transcript.ts';
+import { createTranscriptReader, listClaudeSessions, readHistory, transcriptEntrypoint } from '../src/transcript.ts';
 import type { Line } from '../src/transcript/lines.ts';
 
 type Content = NonNullable<Line['message']>['content'];
@@ -239,4 +239,19 @@ test('会話ログの形が読めないときだけ SDK の関数に頼り、1 �
   const ok = createTranscriptReader({ sdkMessages });
   await ok.readHistory(write(LINES));
   assert.equal(calls, 1);
+});
+
+test('会話ログの入口は頭だけを読む。無いファイルや入口の無いログは undefined', () => {
+  assert.equal(transcriptEntrypoint(write([{ type: 'summary' }, { ...user('u1', null, 1), entrypoint: 'cli' }])), 'cli');
+  assert.equal(transcriptEntrypoint(write([user('u1', null, 1)])), undefined);
+  assert.equal(transcriptEntrypoint(join(tmp(), 'none.jsonl')), undefined);
+  assert.equal(transcriptEntrypoint(undefined), undefined);
+});
+
+test('会話の一覧は SDK の listSessions を dir を付けずに呼ぶ（dir を付けると git を起動する）', async () => {
+  const got: unknown[] = [];
+  const list = (async (o?: unknown) => (got.push(o), [])) as Parameters<typeof listClaudeSessions>[1];
+  await listClaudeSessions(50, list);
+  await listClaudeSessions(undefined, list);
+  assert.deepEqual(got, [{ limit: 50 }, {}]);
 });

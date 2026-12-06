@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { createDriver, type DriverEvent, type QueryFn } from '../src/driver.ts';
+import { createDriver, type DriverEvent, launchEnv, type QueryFn } from '../src/driver.ts';
 import type { PlatformEnv } from '../src/platform.ts';
 
 const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', HOME: '/h' }, home: '/h' };
@@ -248,4 +248,33 @@ test('conversation_reset は reset として流す', async () => {
   createDriver({ query, platform, exists }).launch(launchArgs, (e) => events.push(e));
   await settle();
   assert.deepEqual(events.slice(0, 2), [{ kind: 'reset', trigger: 'clear' }, { kind: 'init', claudeSessionId: 'cs2', model: 'm', version: '2' }]);
+});
+test('起動の環境変数: トークンの変数を外し、選んだアカウントの分だけを足す', () => {
+  const env = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 'a', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old', CLAUDE_CONFIG_DIR: '/c' };
+  const kept = { PATH: '/bin', CLAUDE_CONFIG_DIR: '/c' };
+  assert.deepEqual(launchEnv(env), kept);
+  assert.deepEqual(launchEnv(env, { kind: 'default' }), kept);
+  assert.deepEqual(launchEnv(env, { kind: 'profile', dir: '/acc/1' }), { ...kept, CLAUDE_SECURESTORAGE_CONFIG_DIR: '/acc/1' });
+  assert.deepEqual(launchEnv(env, { kind: 'apiKey', key: 'sk' }), { ...kept, ANTHROPIC_API_KEY: 'sk' });
+});
+
+test('アカウントを起動に渡し、身元を起動と上限の知らせのついでに聞く', async () => {
+  const asked: number[] = [];
+  let seenEnv: Options['env'];
+  const query: QueryFn = ({ options }) => {
+    seenEnv = options.env;
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      yield { type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', utilization: 0.8, resetsAt: 1_700_000_000, rateLimitType: 'five_hour' }, uuid: 'r', session_id: 'cs1' } as unknown as SDKMessage;
+    };
+    const accountInfo = async () => (asked.push(1), { email: 'a@example.com', organization: 'org-1', subscriptionType: 'max', tokenSource: 'secret' });
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: noRewind, close: () => undefined, accountInfo });
+  };
+  const events: DriverEvent[] = [];
+  createDriver({ query, platform, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: true, cwd: '/w', account: { kind: 'profile', dir: '/acc/1' } }, (e) => events.push(e));
+  await settle();
+  assert.equal(seenEnv?.CLAUDE_SECURESTORAGE_CONFIG_DIR, '/acc/1');
+  assert.deepEqual(events.find((e) => e.kind === 'rateLimit'), { kind: 'rateLimit', status: 'allowed_warning', utilization: 0.8, resetsAt: 1_700_000_000_000, rateLimitType: 'five_hour' });
+  // 起動のときと上限の知らせのときの 2 回。exit の後に届いた答えは流さない。
+  assert.equal(asked.length, 2);
+  assert.deepEqual(events.find((e) => e.kind === 'identity'), { kind: 'identity', email: 'a@example.com', organization: 'org-1', plan: 'max' });
 });

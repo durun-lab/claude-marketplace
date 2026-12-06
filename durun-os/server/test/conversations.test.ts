@@ -31,7 +31,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'conv-'))) => {
   const got: BusMessage[] = [];
   bus.connect((m) => void got.push(m));
   const fake = fakeDriver();
-  const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined });
+  const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined, observed: { sessions: async () => [], records: () => [] } });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
   return { dir, claude, bus, got, service, call, ...fake };
 };
@@ -67,7 +67,7 @@ test('送ると起動し、発言を流し、書き途中をまとめて update 
   assert.equal(d.state, 'queued');
   assert.equal(s.launches.length, 1);
   const l = s.launches[0];
-  assert.deepEqual(l.opts, { conversation: c.id, claudeSessionId: c.claudeSessionId, resume: false, cwd: s.dir });
+  assert.deepEqual(l.opts, { conversation: c.id, claudeSessionId: c.claudeSessionId, resume: false, cwd: s.dir, account: { kind: 'default' } });
   assert.equal(l.sent[0].text, 'やあ');
   assert.equal(l.sent[0].uuid, d.item);
   // 同じ clientId の再送は 1 回として扱う。
@@ -165,12 +165,14 @@ test('プロセスが止まると、確認待ちは消える', async () => {
   s.service.close();
 });
 
-test('読む経路のファイルは、claude-link の driver を import しない', () => {
-  const src = readFileSync(new URL('../src/conversationsRead.ts', import.meta.url), 'utf8');
-  const specs = [...src.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
-  assert.ok(specs.includes('@durun-os/claude-link/transcript'));
-  assert.deepEqual(specs.filter((s) => s.startsWith('@durun-os/claude-link/') && !/\/(transcript|platform)$/.test(s)), []);
-  assert.ok(!specs.some((s) => s.includes('conversationsControl')));
+test('読む経路のファイル（持つ会話と見るだけの会話）は、claude-link の driver を import しない', () => {
+  for (const file of ['conversationsRead.ts', 'conversationsObserved.ts']) {
+    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    const specs = [...src.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
+    assert.ok(specs.includes('@durun-os/claude-link/transcript'), file);
+    assert.deepEqual(specs.filter((s) => s.startsWith('@durun-os/claude-link/') && !/\/(transcript|platform)$/.test(s)), [], file);
+    assert.ok(!specs.some((s) => s.includes('conversationsControl')), file);
+  }
 });
 
 test('割り込みは動いているときだけ通り、can.interrupt もそれに合わせる', async () => {
