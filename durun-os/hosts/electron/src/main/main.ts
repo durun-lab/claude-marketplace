@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
-import type { AppManifest, PageOptions, Rect, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
+import type { AppManifest, PageOptions, PendingAnswer, Rect, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
 import { type AppCommands, CONVERSATION_PATHS, type HostCall, type HostReply, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
@@ -192,6 +192,7 @@ const registerIpc = (): void => {
   ipcMain.handle('conversations:start', (_e, opts: StartOptions) => link.conversations('POST', CONVERSATION_PATHS.root, opts));
   ipcMain.handle('conversations:send', (_e, id: string, msg: SendMessage) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/send`, msg));
   ipcMain.handle('conversations:interrupt', async (_e, id: string) => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/interrupt`, {})));
+  ipcMain.handle('conversations:answer', async (_e, id: string, pendingId: string, answer: PendingAnswer) => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/answer`, { pendingId, answer })));
   ipcMain.handle('conversations:page', (_e, id: string, opts: PageOptions) => {
     const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);

@@ -33,7 +33,7 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
     }),
   commands: notYet('commands', 'D'),
   command: notYet('command', 'D'),
-  answer: notYet('answer', 'C'),
+  answer: async (id, pendingId, a) => void (await link.answer(id, pendingId, a)),
   interrupt: async (id) => void (await link.interrupt(id)),
   compact: notYet('compact', 'D'),
   clear: notYet('clear', 'D'),
