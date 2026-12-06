@@ -66,3 +66,13 @@ export type BusSince = { epoch: string; revs: Record<string, number> };
 
 /** sessions 資源の差分。 */
 export type SessionsPatch = { upsert: LiveSession[]; remove: string[] };
+
+// ─── 会話（持つセッション） ─────────────────────────────────────────────
+// 型は sdk の sessions.ts が持つ。ここは道の名前だけ。
+
+export const CONVERSATION_PATHS = {
+  /** GET で一覧、POST で始める（本文は StartOptions）。 */
+  root: '/api/host/conversations',
+  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）の頭。 */
+  prefix: '/api/host/conversations/',
+} as const;

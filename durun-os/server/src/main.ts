@@ -1,8 +1,11 @@
 // durun-os のサーバー。資源の持ち主として、MCP の入口とホストとの道を持つ。
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { createDriver } from '@durun-os/claude-link/driver';
+import { currentPlatform } from '@durun-os/claude-link/platform';
 import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
+import { createConversations, replyJson } from './conversationsHttp.ts';
 import { handleMcp } from './mcp.ts';
 import { setAppCommands } from './appCommands.ts';
 import { answerCall, streamHost } from './hostLink.ts';
@@ -25,6 +28,10 @@ class HttpError extends Error {
 const hasToken = issueToken(DATA_DIR);
 const bus = createBus();
 watchSessions(bus, () => liveSessions(CLAUDE_DIR));
+const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform() });
+// 持つセッションの子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
+process.on('exit', () => conversations.close());
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));
 
 /** 127.0.0.1 でだけ listen するが、DNS リバインディングとほかのサイトからの書き込みを防ぐため、Host と Origin も確かめる。 */
 const allowed = (req: IncomingMessage): boolean => {
@@ -65,10 +72,14 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
   if (req.method === 'GET' && path === PATHS.events) return streamHost(res);
   if (req.method === 'GET' && path === BUS_PATHS.stream) return streamBus(bus, req, res, parseSince(new URL(req.url ?? '/', 'http://localhost').searchParams.get('since')));
   if (req.method === 'GET' && path.startsWith(BUS_PATHS.resource)) {
+    await conversations.prepareResource(resourceName(path));
     const snap = bus.snapshot(resourceName(path));
     return snap ? json(res, snap) : json(res, { error: 'not found' }, 404);
   }
   if (req.method === 'GET' && path === PATHS.sessions) return json(res, liveSessions(CLAUDE_DIR));
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const conv = await conversations.handle(req.method ?? 'GET', url, () => readBody(req));
+  if (conv) return replyJson(res, conv);
   if (req.method !== 'POST') throw new HttpError(404, 'not found');
   const body = await readBody(req);
   if (path === BUS_PATHS.apps) return void (bus.declare(parseDeclarations(body)), res.writeHead(204).end());

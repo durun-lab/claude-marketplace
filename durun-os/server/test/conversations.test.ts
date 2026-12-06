@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
+import { type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
+import type { Conversation, Delivery, HistoryPage } from '@durun-os/sdk/sessions';
+import { createBus } from '../src/bus.ts';
+import { createConversations } from '../src/conversationsHttp.ts';
+import type { BusMessage } from '../src/protocol.ts';
+
+/** 起動の数と、流した発言を数える偽の driver。emit で好きな事実を返させる。 */
+const fakeDriver = () => {
+  const launches: { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void }[] = [];
+  const driver: Driver = {
+    launch: (opts, on) => {
+      const l = { opts, sent: [] as OutgoingMessage[], emit: on };
+      launches.push(l);
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, close: () => on({ kind: 'exit' }) };
+    },
+  };
+  return { driver, launches };
+};
+
+const setup = (dir = mkdtempSync(join(tmpdir(), 'conv-'))) => {
+  const claude = join(dir, 'claude');
+  const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: claude }, home: dir };
+  const bus = createBus({ epoch: 'e' });
+  const got: BusMessage[] = [];
+  bus.connect((m) => void got.push(m));
+  const fake = fakeDriver();
+  const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined });
+  const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
+  return { dir, claude, bus, got, service, call, ...fake };
+};
+
+const deltas = (got: BusMessage[], resource: string) => got.flatMap((m) => (m.kind === 'delta' && m.resource === resource ? [m.patch] : []));
+const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+
+test('会話を始めて一覧と履歴を読むだけでは、claude を起動しない', async () => {
+  const s = setup();
+  const started = await s.call('POST', '/api/host/conversations', { cwd: s.dir });
+  const c = started.body as Conversation;
+  assert.equal(c.state, 'stopped');
+  assert.equal(c.can.send, true);
+  assert.equal(((await s.call('GET', '/api/host/conversations')).body as Conversation[]).length, 1);
+  await s.service.prepareResource(`conversation/${c.id}`);
+  assert.deepEqual(s.bus.snapshot(`conversation/${c.id}`)?.value, { items: [], hasMore: false, rev: 0 });
+  assert.equal((await s.call('GET', `/api/host/conversations/${c.id}/history`)).status, 200);
+  assert.equal(s.launches.length, 0);
+  s.service.close();
+});
+
+test('cwd が無いディレクトリなら始めない', async () => {
+  const s = setup();
+  assert.equal((await s.call('POST', '/api/host/conversations', { cwd: join(s.dir, 'none') })).status, 400);
+  s.service.close();
+});
+
+test('送ると起動し、発言を流し、書き途中をまとめて update で流す', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  await s.service.prepareResource(`conversation/${c.id}`);
+  const d = (await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k1', text: 'やあ' })).body as Delivery;
+  assert.equal(d.state, 'queued');
+  assert.equal(s.launches.length, 1);
+  const l = s.launches[0];
+  assert.deepEqual(l.opts, { conversation: c.id, claudeSessionId: c.claudeSessionId, resume: false, cwd: s.dir });
+  assert.equal(l.sent[0].text, 'やあ');
+  assert.equal(l.sent[0].uuid, d.item);
+  // 同じ clientId の再送は 1 回として扱う。
+  await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k1', text: 'やあ' });
+  assert.equal(l.sent.length, 1);
+
+  l.emit({ kind: 'init', claudeSessionId: c.claudeSessionId });
+  l.emit({ kind: 'accepted', uuid: d.item ?? '' });
+  for (const text of ['こ', 'こん', 'こんに']) l.emit({ kind: 'item', item: { id: 'msg_1', kind: 'assistant', at: 1, parts: [{ type: 'text', text }], draft: true } });
+  await settle();
+  l.emit({ kind: 'item', item: { id: 'msg_1', kind: 'assistant', at: 1, parts: [{ type: 'text', text: 'こんにちは' }] } });
+  l.emit({ kind: 'result', ok: true });
+
+  const patches = deltas(s.got, `conversation/${c.id}`) as { append?: { id: string; draft?: boolean }[]; update?: { id: string; draft?: boolean }[] }[];
+  assert.equal(patches[0].append?.[0].id, d.item);
+  assert.deepEqual(patches[1].append?.map((i) => [i.id, i.draft]), [['msg_1', true]]);
+  assert.equal(patches.length, 3, '書き途中の 3 回は 1 回にまとまる');
+  assert.equal(patches[2].update?.[0].draft, undefined);
+  const page = s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage;
+  assert.deepEqual(page.items.map((i) => [i.seq, i.id]), [[0, d.item], [1, 'msg_1']]);
+  const states = (deltas(s.got, 'conversations') as { upsert: Conversation[] }[]).map((p) => p.upsert[0]?.state);
+  assert.deepEqual(states, ['stopped', 'working', 'idle', 'idle']);
+  s.service.close();
+});
+
+test('サーバーを起こし直しても、表と会話ログから履歴が出て、次の送信は resume する', async () => {
+  const first = setup();
+  const c = (await first.call('POST', '/api/host/conversations', { cwd: first.dir })).body as Conversation;
+  first.service.close();
+  // Claude Code が書く会話ログの代わり。
+  const logDir = join(first.claude, 'projects', projectDirName(first.dir));
+  mkdirSync(logDir, { recursive: true });
+  const lines = [
+    { type: 'user', uuid: 'u1', parentUuid: null, timestamp: '2026-12-06T00:00:01Z', message: { role: 'user', content: 'やあ' } },
+    { type: 'assistant', uuid: 'a1', parentUuid: 'u1', timestamp: '2026-12-06T00:00:02Z', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'こんにちは' }] } },
+  ];
+  writeFileSync(join(logDir, `${c.claudeSessionId}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n'));
+
+  const second = setup(first.dir);
+  const list = (await second.call('GET', '/api/host/conversations')).body as Conversation[];
+  assert.deepEqual(list.map((x) => [x.id, x.state]), [[c.id, 'stopped']]);
+  const page = (await second.call('GET', `/api/host/conversations/${c.id}/history`)).body as HistoryPage;
+  assert.deepEqual(page.items.map((i) => i.id), ['u1', 'msg_1']);
+  await second.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k2', text: '続き' });
+  assert.equal(second.launches[0].opts.resume, true);
+  second.service.close();
+});
+
+test('起動に失敗したら failed にして理由を残す', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k', text: 'x' });
+  s.launches[0].emit({ kind: 'exit', error: 'PATH に claude が見つかりません' });
+  const now = ((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0];
+  assert.equal(now.state, 'failed');
+  assert.equal(now.reason, 'PATH に claude が見つかりません');
+  s.service.close();
+});
+
+test('読む経路のファイルは、claude-link の driver を import しない', () => {
+  const src = readFileSync(new URL('../src/conversationsRead.ts', import.meta.url), 'utf8');
+  const specs = [...src.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(specs.includes('@durun-os/claude-link/transcript'));
+  assert.deepEqual(specs.filter((s) => s.startsWith('@durun-os/claude-link/') && !/\/(transcript|platform)$/.test(s)), []);
+  assert.ok(!specs.some((s) => s.includes('conversationsControl')));
+});
