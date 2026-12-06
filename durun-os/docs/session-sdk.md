@@ -540,7 +540,7 @@ durun-os が利用者の環境に置くものは、次の 3 か所に収める�
 
 | 置き場所 | 置くもの | 外し方 |
 |---|---|---|
-| (a) `~/.durun-os/`（`DURUN_OS_DATA_DIR`） | 会話の表、送信の列、索引、トークン、設定、足したアカウントの置き場所（`accounts/<id>/`。`CLAUDE_SECURESTORAGE_CONFIG_DIR` が指す） | ディレクトリを消す |
+| (a) `~/.durun-os/`（`DURUN_OS_DATA_DIR`） | 会話の表、送信の列、索引、トークン、設定、ホストの保存先（`electron/`。レイアウト・秘密・ブラウザペインのパーティション）、足したアカウントの置き場所（`accounts/<id>/`。`CLAUDE_SECURESTORAGE_CONFIG_DIR` が指す） | ディレクトリを消す |
 | (b) Claude Code のプラグイン 1 つ（`session-link`） | フックの入口 1 つと、MCP の登録だけ。拡張はこの入口から呼ぶ | `claude plugin uninstall session-link` |
 | (c) 持つセッションと durun-os の端末への起動の引数（`--settings`・`--mcp-config`、SDK のオプション） | MCP のツールとフック。起動のたびに渡す | 何も残らない |
 
@@ -554,10 +554,9 @@ durun-os が利用者の環境に置くものは、次の 3 か所に収める�
 
 - 「起動のたびに渡す」を唯一の足し方にする。`resume` のたびに渡し直すので、渡す内容は会話の表から毎回組み立てる。
 
-実装の現状（(a) の外に置いているもの）:
+実装で決めたこと: ホストの保存先（Electron の `userData`。レイアウトの木、設定、暗号化した秘密、ブラウザペインのパーティション）は `~/.durun-os/electron/` に置く。`app.setPath` は app ready より前に呼び、`DURUN_OS_USER_DATA` を付けたときはそちらが勝つ。
 
-- ネイティブ版の画面の保存（レイアウトの木、設定、暗号化した秘密）は、Electron の `userData` の `workspace/` にある。Windows は `%APPDATA%`、Mac は `~/Library/Application Support` の下で、`~/.durun-os/` の外。ブラウザペインのパーティションも `userData` に入る。
-- `~/.durun-os/` に収めるかどうかは、人間が決める。
+既定の旧い場所（`%APPDATA%` など）に値がある人は、新しい場所がまだ無いときだけ `workspace/` と `Partitions/` を初回起動で一度コピーする（VS Code が旧い保存先を残して新しい場所へ移すのと同じく、元は消さない）。一時の名前へ書いてから置き換え、失敗しても元は残して新しい場所は空で始める。秘密の暗号化は OS のユーザーに結びつくので、コピーしても読める。
 
 ## OS の差
 
