@@ -14,7 +14,7 @@ const manifest = defineApp({
   defaultSize: [320, 360],
   // アプリも設定の項目を足せる。カテゴリを省いたので、コントロールパネルでは「メモ」の分野に入る。
   commands: [{ id: 'focus-input', title: '新しいメモの入力欄へ移る', args: [], key: 'ctrl+alt+n' }],
-  settings: [{ key: 'notes.newestFirst', type: 'boolean', title: '新しいメモを上に並べる', default: false }],
+  settings: [{ key: 'notes.newestFirst', type: 'boolean', title: '新しいメモを上にする', default: false }],
 });
 
 /** 版 1 は下書きの文字列だけだった。版 2 で、確定したメモの一覧を足した。 */

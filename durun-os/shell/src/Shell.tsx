@@ -5,7 +5,7 @@ import type { AppModule } from '@durun-os/sdk';
 import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
 import { handleKey } from './commands.ts';
 import { leafFailureView } from './LeafFailure.tsx';
-import { keptRoots, onPreview, outerWin, restoreLock, rootOf, shellState, switchClock } from './ctx.ts';
+import { keptRoots, onPreview, outerWin, rootOf, shellState, switchClock } from './ctx.ts';
 
 const previewRef: { current: LayoutDoc | undefined } = { current: undefined };
 import { onDocArrivedAfterDrop, setDragging, showTileHint } from './drag.ts';
@@ -99,7 +99,6 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   applySkin();
   onSettings(applySkin);
   setDragging(false);
-  restoreLock();
   startPaneWatch();
   // 休ませるまでの待ちは設定の項目が持つ。試すときだけ、ホストが DURUN_OS_SUSPEND_AFTER で短くした値が勝つ。
   const applySuspendAfter = (): void => configureLeaves({ suspendAfterMs: shellState.boot.suspendAfterMs ?? Number(setting('windows.suspendAfterMinutes')) * 60_000 });

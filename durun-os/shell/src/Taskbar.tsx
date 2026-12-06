@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { StartButton, StartMenu, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
 import { activeWorkspace, apps, type ContainerNode, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
-import { dispatch, iconOf, isLocked, markSwitch, setLocked, titleOf } from './ctx.ts';
+import { dispatch, iconOf, markSwitch, titleOf } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
 import { run } from './commands.ts';
 import { frameMenu, workspaceMenu } from './menus.ts';
@@ -132,7 +132,6 @@ type TaskbarProps = { doc: LayoutDoc; history: History; metrics: Metrics; server
 
 export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
   const [start, setStart] = useState(false);
-  const [locked, setLockedState] = useState(isLocked());
   // 外を押したら閉じる。全面を覆う幕を敷くと、ブラウザペインが全部画像に替わるので使わない。
   useEffect(() => {
     if (!start) return undefined;
@@ -152,17 +151,6 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
           </button>
           <button type="button" class="tray-btn" title="やり直す（Ctrl+Y）" disabled={!history.canRedo} onClick={() => dispatch({ type: 'redo' })}>
             ↷
-          </button>
-          <button
-            type="button"
-            class={`tray-btn${locked ? ' on' : ''}`}
-            title={locked ? '配置の固定を外す' : '配置を固定する（見出しを隠し、ドラッグで動かさない）'}
-            onClick={() => {
-              setLocked(!locked);
-              setLockedState(!locked);
-            }}
-          >
-            {locked ? '🔒' : '🔓'}
           </button>
           <span class={`server ${server?.state ?? 'offline'}`}>{SERVER_LABEL[server?.state ?? 'offline']}</span>
           <span>起動 {metrics.startupMs ?? '—'}ms</span>

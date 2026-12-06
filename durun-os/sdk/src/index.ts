@@ -60,7 +60,7 @@ export type SettingSchema =
   | (SettingBase & { type: 'string'; default: string });
 
 /** コントロールパネルのカテゴリ（XP のカテゴリの表示に倣う）。 */
-export type SettingCategory = { id: string; title: string; icon: string; description: string };
+export type SettingCategory = { id: string; title: string; icon: string };
 
 export type SettingsHost = {
   /** 登録された全部の項目。検証を通らなかった項目は入らない。 */

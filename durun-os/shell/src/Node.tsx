@@ -1,7 +1,7 @@
 // 木のノードを並べ方ごとに描く。葉の中身は置き場から移してくるので、並べ替えてもアプリは作り直されない。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ContainerNode, FreeProps, GridProps, LayoutDoc, SplitProps, TabsProps } from '@durun-os/system';
-import { dispatch, iconOf, isLocked, markSwitch, shellState, titleOf, useSetting } from './ctx.ts';
+import { dispatch, iconOf, markSwitch, shellState, titleOf, useSetting } from './ctx.ts';
 import { drag, dragLive, type Size } from './drag.ts';
 import { Frame } from './Frame.tsx';
 
@@ -51,7 +51,6 @@ const Free = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
         onContext(() => desktopMenu(doc, node, area, { x: e.clientX, y: e.clientY }))(e);
       }}
     >
-      {node.children.length === 0 && <div class="free-hint">右クリックか「スタート」から開く。ほかの葉の見出しをここへ落とすと浮かせられる</div>}
       {node.children
         .filter((c) => shown.includes(c))
         .map((c) => (
@@ -68,7 +67,6 @@ const Split = ({ doc, node }: { doc: LayoutDoc; node: ContainerNode }) => {
   const ratios = live ?? props.ratios;
   const row = props.dir === 'row';
   const resize = (e: PointerEvent, i: number): void => {
-    if (isLocked()) return;
     const size = row ? (box.current?.clientWidth ?? 1) : (box.current?.clientHeight ?? 1);
     const at = (dx: number, dy: number): number[] => {
       const d = (row ? dx : dy) / size;
