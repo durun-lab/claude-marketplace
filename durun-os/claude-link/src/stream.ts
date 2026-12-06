@@ -10,7 +10,15 @@ export type StreamEvent =
   | { kind: 'item'; item: ItemBody }
   /** 自分で uuid を付けて流した発言が、ストリームに返ってきた。 */
   | { kind: 'accepted'; uuid: string }
-  | { kind: 'result'; ok: boolean; error?: string };
+  | { kind: 'result'; ok: boolean; error?: string }
+  /** 上限の知らせ（rate_limit_event）。resetsAt は epoch ms に揃える。 */
+  | { kind: 'rateLimit'; status: 'allowed' | 'allowed_warning' | 'rejected'; utilization?: number; resetsAt?: number; rateLimitType?: string }
+  /** 認証の失敗。身元を聞き直す合図にする。 */
+  | { kind: 'authFailed'; error: string };
+
+// resetsAt は秒で届く。ミリ秒の値が来ても二重に掛けないよう、桁で見分ける。
+const toMs = (t: number): number => (t < 1e12 ? t * 1000 : t);
+const AUTH_ERRORS: readonly string[] = ['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold'];
 
 type Message = { id: string; at: number; final: Part[]; live: Map<number, Part>; stopped: boolean };
 type RawEvent = { type?: string; index?: number; message?: { id?: string }; content_block?: Record<string, unknown>; delta?: { type?: string; text?: string; thinking?: string } };
@@ -57,10 +65,15 @@ export const createStreamAssembler = (now: () => number = Date.now) => {
     if ('parent_tool_use_id' in msg && msg.parent_tool_use_id) return [];
     if (msg.type === 'system' && msg.subtype === 'init') return [{ kind: 'init', claudeSessionId: msg.session_id, model: msg.model, version: msg.claude_code_version }];
     if (msg.type === 'stream_event') return onStreamEvent(msg.event as RawEvent);
+    if (msg.type === 'rate_limit_event') {
+      const r = msg.rate_limit_info;
+      return [{ kind: 'rateLimit', status: r.status, ...(r.utilization === undefined ? {} : { utilization: r.utilization }), ...(r.resetsAt === undefined ? {} : { resetsAt: toMs(r.resetsAt) }), ...(r.rateLimitType ? { rateLimitType: r.rateLimitType } : {}) }];
+    }
     if (msg.type === 'assistant') {
       const m = messageOf(msg.message.id);
       m.final.push(...partsOf(msg.message.content as Parameters<typeof partsOf>[0]));
-      return [{ kind: 'item', item: bodyOf(m, !m.stopped) }];
+      const auth: StreamEvent[] = msg.error && AUTH_ERRORS.includes(msg.error) ? [{ kind: 'authFailed', error: msg.error }] : [];
+      return [...auth, { kind: 'item', item: bodyOf(m, !m.stopped) }];
     }
     if (msg.type === 'user') {
       const item = itemOfLine({ type: 'user', uuid: msg.uuid, timestamp: msg.timestamp, message: msg.message as { content?: string } });

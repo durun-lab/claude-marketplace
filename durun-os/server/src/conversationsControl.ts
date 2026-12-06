@@ -1,10 +1,11 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { type Driver, type DriverEvent, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { openOsTerminal, type PlatformEnv, readSessionRecords, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Conversation, Delivery, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
+import { type Accounts, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Terminals } from './terminals.ts';
 import { markOf, type TurnMark, turnsAfter } from './turns.ts';
@@ -40,6 +41,7 @@ type Deps = {
   driver: Driver;
   history: History;
   platform: PlatformEnv;
+  accounts: Accounts;
   /** フックの照合。無ければ数えない。 */
   hooks?: Hooks;
   now?: () => number;
@@ -72,6 +74,8 @@ export class Refused extends Error {}
 export class NoPending extends Error {}
 /** 動いていない会話には割り込めない。 */
 export class NotRunning extends Error {}
+/** 起動に使えないアカウント。 */
+export class BadAccount extends Error {}
 
 export const createConversationsControl = (deps: Deps) => {
   const now = deps.now ?? Date.now;
@@ -95,9 +99,18 @@ export const createConversationsControl = (deps: Deps) => {
     exitWaiters.delete(id);
   };
 
+  /** 覚えている身元と違う身元が届いた会話。人間が確かめるまで送信を止める。 */
+  const mismatched = new Map<string, Omit<IdentityFact, 'kind'>>();
+
   /** 確認待ちのある会話か。確認待ちに自由文を流すと、答えとして使われてしまう。 */
   const isAwaitingAnswer = (id: string): boolean => (running.get(id)?.pending?.length ?? 0) > 0;
-  const holdReason = deps.holdReason ?? ((id: string) => (isAwaitingAnswer(id) ? '確認への答えを待っています' : undefined));
+  const holdReason =
+    deps.holdReason ??
+    ((id: string) => {
+      if (isAwaitingAnswer(id)) return '確認への答えを待っています';
+      if (mismatched.has(id)) return 'アカウントの身元が覚えているものと違います';
+      return deps.accounts.holdReason(deps.accounts.accountOf(id));
+    });
 
   const changed = (id: string, live?: Partial<Live>): void => {
     const r = running.get(id);
@@ -110,7 +123,8 @@ export const createConversationsControl = (deps: Deps) => {
     // サーバーを止めた後に届く事実は、閉じた表に書けないので捨てる。次の起動の突き合わせが拾う。
     if (closing) return;
     deps.hooks?.feed(id, e);
-    if (e.kind === 'hook' || e.kind === 'compact') return;
+    if (e.kind === 'hook' || e.kind === 'compact' || e.kind === 'authFailed') return;
+    if (e.kind === 'identity' || e.kind === 'rateLimit') return onAccountFact(id, e);
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
     if (e.kind === 'init') return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : undefined);
@@ -147,6 +161,20 @@ export const createConversationsControl = (deps: Deps) => {
     if (!closing) void settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
   };
 
+  /** 身元と上限は会話ではなくアカウントに覚える。上限が戻ったら、止めていた送信を流す。 */
+  const onAccountFact = (id: string, e: Extract<DriverEvent, { kind: 'identity' | 'rateLimit' }>): void => {
+    const account = deps.accounts.accountOf(id);
+    if (e.kind === 'rateLimit') {
+      deps.accounts.observeLimit(account, e);
+      if (!holdReason(id)) flush(id);
+      return changed(id);
+    }
+    const { kind: _kind, ...fact } = e;
+    if (deps.accounts.observeIdentity(account, fact) !== 'mismatch') return;
+    mismatched.set(id, fact);
+    changed(id, { reason: 'アカウントの身元が覚えているものと違います' });
+  };
+
   /** 会話ログに載ったものは recorded にしてから、まだ流している最中だったものを failed にする。 */
   const settleAfterExit = async (id: string, reason: string): Promise<void> => {
     await queue.verify(id).catch(() => undefined);
@@ -172,6 +200,9 @@ export const createConversationsControl = (deps: Deps) => {
     if (r) return r.proc;
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
+    const account = deps.accounts.launchEnv(deps.accounts.accountOf(id));
+    // 選んだアカウントで起動できなければ失敗として返し、既定のアカウントで代わりに起動しない。
+    if ('error' in account) throw new BadAccount(account.error);
     const resume = transcriptOf(deps.store, deps.platform, row) !== undefined;
     try {
       writers.claim(id, { kind: 'sdk', startedAt: now() });
@@ -180,7 +211,7 @@ export const createConversationsControl = (deps: Deps) => {
     }
     let proc: OwnedProcess;
     try {
-      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, ...launchExtrasOf(id) }, (e) => onEvent(id, e));
+      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, account, ...launchExtrasOf(id) }, (e) => onEvent(id, e));
     } catch (e) {
       writers.release(id, 'sdk');
       throw e;
@@ -234,6 +265,7 @@ export const createConversationsControl = (deps: Deps) => {
   };
 
   const start = (opts: StartOptions): Conversation => {
+    if (opts.account && !deps.accounts.get(opts.account)) throw new BadAccount('そのアカウントはありません');
     const id = newId();
     const at = now();
     const title = opts.prompt?.trim().slice(0, TITLE_CHARS) || basename(opts.cwd) || opts.cwd;
@@ -241,10 +273,11 @@ export const createConversationsControl = (deps: Deps) => {
     // 起動の前に id を決めて表に書く。後から id を追わないため。
     deps.store.insert(row);
     deps.store.addSegment({ conversation: id, claudeSessionId: row.claudeSessionId, startedBy: 'start', startedAt: at });
+    if (opts.account) deps.accounts.assign(id, opts.account, 'start');
     if (opts.model || opts.permissionMode) launchExtras.set(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
     if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt });
-    return toConversation(deps.store.get(id) ?? row, liveOf(id));
+    return toConversation(deps.store.get(id) ?? row, liveOf(id), deps.accounts.accountOf(id));
   };
 
   const stateOf = (id: string): Live | undefined => {
@@ -271,6 +304,42 @@ export const createConversationsControl = (deps: Deps) => {
     const r = running.get(id);
     if (!r || (r.state !== 'working' && r.state !== 'waiting')) throw new NotRunning(id);
     await r.proc.interrupt();
+  };
+
+  /**
+   * 別のアカウントで続ける。人間の操作でだけ呼ばれる。止まり終えてから、次の送信で同じ id を新しいアカウントで resume する。
+   * 同じアカウントを confirm 付きで渡すと、違っていた身元を人間が確かめたことにする。
+   */
+  const switchAccount = async (id: string, account: string, opts: { confirm?: boolean } = {}): Promise<SwitchAccountResult> => {
+    if (!deps.store.get(id)) throw new NotFound(id);
+    const to = deps.accounts.get(account);
+    if (!to) return { ok: false, reason: 'そのアカウントはありません' };
+    const currentId = deps.accounts.accountOf(id);
+    const seen = mismatched.get(id);
+    if (account === currentId) {
+      if (!seen) return { ok: true };
+      if (!opts.confirm) return { ok: false, reason: 'アカウントの身元が覚えているものと違います', confirm: 'identity' };
+      deps.accounts.acceptIdentity(account, seen);
+      mismatched.delete(id);
+      changed(id, { reason: undefined });
+      flush(id);
+      return { ok: true };
+    }
+    const r = running.get(id);
+    if (r && (r.state === 'working' || r.state === 'waiting')) return { ok: false, reason: 'ターンの終わりを待つか、中断してください' };
+    const from = deps.accounts.get(currentId);
+    if (from && crossesGroup(from, to) && !opts.confirm) return { ok: false, reason: `区分が変わります（${from.group ?? '区分なし'} → ${to.group ?? '区分なし'}）`, confirm: 'crossGroup' };
+    const env = deps.accounts.launchEnv(account);
+    if ('error' in env) return { ok: false, reason: env.error };
+    // 動いたままのプロセスは前の組織の設定を持ち続けるので、必ず止めてから移す。
+    if (r && !(await stopOwned(id))) return { ok: false, reason: 'プロセスが止まり終えませんでした' };
+    deps.accounts.assign(id, account, 'switch');
+    mismatched.delete(id);
+    lastExit.delete(id);
+    deps.history.apply(id, { id: newId(), kind: 'account', at: now(), parts: [{ type: 'text', text: `アカウントを ${to.label} に替えました` }] });
+    changed(id);
+    flush(id);
+    return { ok: true };
   };
 
   const handover = deps.handover ?? defaultHandover(deps.platform);
@@ -322,7 +391,7 @@ export const createConversationsControl = (deps: Deps) => {
       ensureRunning(id);
       // 流し込む入力では init が最初の発言の後に届くので、起動した時点で入力待ちとして出す。
       changed(id, { state: 'idle' });
-      return toConversation(deps.store.get(id) ?? row, liveOf(id));
+      return toConversation(deps.store.get(id) ?? row, liveOf(id), deps.accounts.accountOf(id));
     });
 
   /**
@@ -347,7 +416,10 @@ export const createConversationsControl = (deps: Deps) => {
     if (!terminals || !row) throw new Refused('durun-os の端末がありません');
     const holder = writers.of(id);
     if (holder !== 'none') throw new Refused(new WriterBusy(holder).message);
-    const cmd = runTerminalCommand({ conversation: id, claudeSessionId: row.claudeSessionId, cwd: row.cwd });
+    const account = deps.accounts.launchEnv(deps.accounts.accountOf(id));
+    // 持つセッションと同じアカウントで開く。起動できなければ既定のアカウントで代わりに開かない。
+    if ('error' in account) throw new BadAccount(account.error);
+    const cmd = runTerminalCommand({ conversation: id, claudeSessionId: row.claudeSessionId, cwd: row.cwd, account });
     if (!cmd) throw new Refused('PATH に claude が見つかりません');
     const info = terminals.open({ ...cmd, ...size, title: row.title, conversation: id });
     writers.claim(id, { kind: 'terminal', startedAt: now(), terminal: info.id, ...(terminals.pidOf(info.id) === undefined ? {} : { pid: terminals.pidOf(info.id) }) });
@@ -427,6 +499,7 @@ export const createConversationsControl = (deps: Deps) => {
       return freed;
     },
     start,
+    switchAccount,
     send,
     answer,
     interrupt,

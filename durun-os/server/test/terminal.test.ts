@@ -193,7 +193,7 @@ test('受け渡し: 持つセッションが止まり終えてから durun-os �
   // 止める → exit が届く → 端末を起動する、の順。
   assert.deepEqual(s.log, ['launch', 'close', 'exit']);
   assert.deepEqual(s.pty.spawned.map((p) => [p.file, p.args, p.sizes[0]]), [['claude', ['--resume', c.claudeSessionId], [100, 40]]]);
-  assert.deepEqual(s.commands, [{ conversation: c.id, claudeSessionId: c.claudeSessionId, cwd: s.dir }]);
+  assert.deepEqual(s.commands, [{ conversation: c.id, claudeSessionId: c.claudeSessionId, cwd: s.dir, account: { kind: 'default' } }]);
   assert.equal(info.conversation, c.id);
 
   const during = await s.get(c.id);
