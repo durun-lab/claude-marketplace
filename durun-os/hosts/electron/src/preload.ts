@@ -18,6 +18,12 @@ const api: ShellApi = {
     page: (id, opts) => ipcRenderer.invoke('conversations:page', id, opts),
     interrupt: (id) => ipcRenderer.invoke('conversations:interrupt', id),
     answer: (id, pendingId, answer) => ipcRenderer.invoke('conversations:answer', id, pendingId, answer),
+    switchAccount: (id, account, opts) => ipcRenderer.invoke('conversations:account', id, account, opts),
+    accounts: () => ipcRenderer.invoke('accounts:list'),
+    addAccount: (opts) => ipcRenderer.invoke('accounts:add', opts),
+    removeAccount: (id) => ipcRenderer.invoke('accounts:remove', id),
+    adopt: (id) => ipcRenderer.invoke('conversations:adopt', id),
+    release: (id, to) => ipcRenderer.invoke('conversations:release', id, to),
   },
   bus: {
     declare: (apps) => ipcRenderer.send('bus:declare', apps),

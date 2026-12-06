@@ -1,7 +1,7 @@
 // 画面が読む資源の購読。購読は外せないので、会話を替えたら前の会話の差分は捨てる。
-import type { Conversation, Item, SessionsControl, SessionsHost } from '@durun-os/sdk';
+import type { Account, Conversation, Item, SessionsControl, SessionsHost } from '@durun-os/sdk';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { applyHistory, applyList, prependOlder } from './model.ts';
+import { applyAccounts, applyHistory, applyList, prependOlder } from './model.ts';
 
 export type Sessions = SessionsHost & SessionsControl;
 
@@ -13,7 +13,13 @@ export const useConversations = (sessions: Sessions): Conversation[] => {
   return list;
 };
 
-export type History = { items: Item[]; hasMore: boolean; loading: boolean; loadOlder: () => void; error: string };
+export const useAccounts = (sessions: Sessions): Account[] => {
+  const [list, setList] = useState<Account[]>([]);
+  useEffect(() => sessions.accounts.watch({ snapshot: (v) => setList(v), delta: (p) => setList((l) => applyAccounts(l, p)) }), []);
+  return list;
+};
+
+export type History ={ items: Item[]; hasMore: boolean; loading: boolean; loadOlder: () => void; error: string };
 
 export const useHistory = (sessions: Sessions, id: string): History => {
   const [items, setItems] = useState<Item[]>([]);
