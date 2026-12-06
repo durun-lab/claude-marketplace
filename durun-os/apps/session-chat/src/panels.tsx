@@ -38,6 +38,7 @@ export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions
         op('resume', '再開', 'resume', () => sessions.resume(c.id)),
         'sep',
         op('compact', '圧縮', 'compact', () => sessions.compact(c.id)),
+        op('clear', 'クリア', 'clear', () => sessions.clear(c.id)),
         op('fork', '分岐', 'fork', () => sessions.fork(c.id)),
         'sep',
         op('adopt', '引き取る', 'adopt', () => sessions.adopt(c.id)),

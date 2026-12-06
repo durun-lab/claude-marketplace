@@ -6,6 +6,7 @@ import type { PlatformEnv } from '../src/platform.ts';
 
 const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', HOME: '/h' }, home: '/h' };
 const exists = (): boolean => true;
+const noRewind = async () => ({ canRewind: false });
 
 /** 発言 1 つごとに、返ってきた発言、書き途中、確定、ターンの終わりを返す偽の query。 */
 const fakeQuery = () => {
@@ -27,7 +28,7 @@ const fakeQuery = () => {
         yield { type: 'result', subtype: 'success', is_error: false } as unknown as SDKMessage;
       }
     };
-    return Object.assign(gen(), { interrupt: async () => undefined, close: () => void (seen.closed = true) });
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: noRewind, close: () => void (seen.closed = true) });
   };
   return { query, seen };
 };
@@ -85,7 +86,7 @@ const askingQuery = (calls: { tool: string; input: Record<string, unknown>; id: 
       const asks = calls.map((c) => options.canUseTool?.(c.tool, c.input, { signal: ac.signal, toolUseID: c.id, requestId: 'r' }));
       for (const a of asks) results.push(await a);
     };
-    return Object.assign(gen(), { interrupt: async () => undefined, close: () => undefined });
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: noRewind, close: () => undefined });
   };
   return { query, results };
 };
@@ -137,7 +138,7 @@ test('プロセスが止まると、待ちを deny で片付けてから exit �
       ask = options.canUseTool?.('Bash', {}, { signal: new AbortController().signal, toolUseID: 't1', requestId: 'r' });
       throw new Error('落ちた');
     };
-    return Object.assign(gen(), { interrupt: async () => undefined, close: () => undefined });
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: noRewind, close: () => undefined });
   };
   const events: DriverEvent[] = [];
   createDriver({ query, platform, exists }).launch(launchArgs, (e) => events.push(e));
@@ -164,7 +165,7 @@ test('フック: コールバックを渡し、呼ばれたら事実として流
       yield { type: 'system', subtype: 'hook_response', hook_id: 'h1', hook_name: 'lint', hook_event: 'PostToolUse', outcome: 'error', exit_code: 2, stderr: ' bad \n' } as unknown as SDKMessage;
       yield { type: 'system', subtype: 'compact_boundary' } as unknown as SDKMessage;
     };
-    return Object.assign(gen(), { interrupt: async () => undefined, close: () => undefined });
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: noRewind, close: () => undefined });
   };
   const events: DriverEvent[] = [];
   createDriver({ query, platform, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, (e) => events.push(e));
@@ -187,4 +188,64 @@ test('子の環境: 親のセッションの値とアカウントの値を外し
   createDriver({ query, platform: { ...platform, env }, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: false, cwd: '/w' }, () => undefined);
   await settle();
   assert.deepEqual(Object.keys(seen.options?.env ?? {}).sort(), ['DURUN_OS_CONVERSATION', 'HOME', 'PATH']);
+});
+
+test('チェックポイントをいつも有効にし、その場の rewind は resume に resumeSessionAt を足す', async () => {
+  const { query, seen } = fakeQuery();
+  const driver = createDriver({ query, platform, exists });
+  driver.launch({ ...launchArgs, resume: true, resumeAt: 'a3' }, () => undefined);
+  assert.equal(seen.options?.enableFileCheckpointing, true);
+  assert.equal(seen.options?.resume, 'cs1');
+  assert.equal(seen.options?.resumeSessionAt, 'a3');
+  // 新しく始めるときは resumeSessionAt を渡さない（sessionId と一緒には渡せない）。
+  driver.launch({ ...launchArgs, resumeAt: 'a3' }, () => undefined);
+  assert.equal(seen.options?.resumeSessionAt, undefined);
+});
+
+test('rewindFiles は query の結果を写し、失敗は理由つきの ok: false にする', async () => {
+  const calls: string[] = [];
+  let fail = false;
+  const query: QueryFn = () =>
+    Object.assign((async function* (): AsyncGenerator<SDKMessage> {})(), {
+      interrupt: async () => undefined,
+      rewindFiles: async (id: string) => {
+        calls.push(id);
+        if (fail) throw new Error('チェックポイントがありません');
+        return { canRewind: true, filesChanged: ['a.ts'], insertions: 1 };
+      },
+      close: () => undefined,
+    });
+  const proc = createDriver({ query, platform, exists }).launch(launchArgs, () => undefined);
+  assert.deepEqual(await proc.rewindFiles('u1'), { ok: true, filesChanged: ['a.ts'] });
+  fail = true;
+  assert.deepEqual(await proc.rewindFiles('u2'), { ok: false, error: 'チェックポイントがありません' });
+  assert.deepEqual(calls, ['u1', 'u2']);
+});
+
+test('fork は関数の forkSession を呼び、起動しない。dir は渡さない', async () => {
+  const forks: { id: string; options: unknown }[] = [];
+  const { query, seen } = fakeQuery();
+  const driver = createDriver({ query, platform, exists, fork: async (id, options) => (forks.push({ id, options }), { sessionId: 'new' }) });
+  assert.equal(await driver.fork('cs1', { upTo: 'a2', title: '題（分岐）' }), 'new');
+  assert.equal(await driver.fork('cs1', {}), 'new');
+  assert.deepEqual(forks, [
+    { id: 'cs1', options: { upToMessageId: 'a2', title: '題（分岐）' } },
+    { id: 'cs1', options: {} },
+  ]);
+  assert.equal(seen.options, undefined);
+});
+
+test('conversation_reset は reset として流す', async () => {
+  const query: QueryFn = () =>
+    Object.assign(
+      (async function* (): AsyncGenerator<SDKMessage> {
+        yield { type: 'conversation_reset', new_conversation_id: 'cs2', uuid: 'x', session_id: 'cs1', trigger: 'clear' } as unknown as SDKMessage;
+        yield { type: 'system', subtype: 'init', session_id: 'cs2', model: 'm', claude_code_version: '2' } as unknown as SDKMessage;
+      })(),
+      { interrupt: async () => undefined, rewindFiles: noRewind, close: () => undefined },
+    );
+  const events: DriverEvent[] = [];
+  createDriver({ query, platform, exists }).launch(launchArgs, (e) => events.push(e));
+  await settle();
+  assert.deepEqual(events.slice(0, 2), [{ kind: 'reset', trigger: 'clear' }, { kind: 'init', claudeSessionId: 'cs2', model: 'm', version: '2' }]);
 });

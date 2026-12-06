@@ -9,6 +9,7 @@
 - 木の版は 2。外へ出した窓は省ける項目 `outer` に持つ。設定は木とは別の `settings.json`（版 1）。
 - 2 つ目のモック（ペインをセッションに貸す流れ）は、sandbox のサーバーとエージェント役のスクリプトで通しで動く。本物のセッションからは、まだ試していない。
 - セッションの sdk（設計は `docs/session-sdk.md`）: 縦の 1 本と単位 A（索引）・B（送信の列）・C（確認待ちと答え）・E（フック）・G（OS の差）・I（画面）がブランチ `feature/durun-os-session-sdk` にある。本物の claude で `pnpm session-check` の 7 項目（基本、送信の状態、フック、確認待ちと答え、割り込み、再起動後の履歴、索引）が通った（2026-12-06）。テストは 172 件。
+- 単位 D（compact・clear・fork・rewind、会話の id の列、情報の写し）はブランチ `feature/durun-os-session-ops`。`pnpm session-check` に 4 項目を足したが、本物ではまだ走らせていない。
 - アプリのコマンドを MCP の `durun-os <アプリ> <操作>` から呼ぶ中継と範囲 `os` は PR #381（`feature/durun-os-mcp-relay`）。sdk のブランチはその上に積んでいる。
 
 ## 再開のしかた
@@ -86,7 +87,7 @@ pnpm sandbox
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
 - 確認用に立てたサーバーが残ることがある。終わったら止める。
 - 本物の claude を起動する確かめ（`pnpm session-check` など）は、エージェントが走らせると auto モードに止められる。スクリプトを用意し、実行は request_command で人間に頼む。
-- セッションの sdk の粗: 見るだけのセッションの一覧と引き取り（単位 F）が無いので、画面は持つセッションだけを出す。質問の選択肢を画面で選ぶ口、clear・release のボタンは未実装。`sessions.watch` に購読を外す口が無い。
+- セッションの sdk の粗: 見るだけのセッションの一覧と引き取り（単位 F）が無いので、画面は持つセッションだけを出す。質問の選択肢を画面で選ぶ口、release のボタン、rewind の行き先を選ぶ画面は未実装。スラッシュコマンドの一覧（`commands`）と `setModel` も未実装。`sessions.watch` に購読を外す口が無い。
 
 ## 次にすること
 
@@ -96,7 +97,7 @@ pnpm sandbox
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
 5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。設計済みのバックエンドで残るもの: MIDI と OSC の受信（割り当て表は入っている）、認証の仲介（`safeStorage`）、開発中のアプリの差し替え。どれも、アプリのコマンドを MCP から呼ぶ中継（`durun-os <アプリ> <操作>`）の上に、並べて載せられる。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
-7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、H（環境への足跡）、J（アカウント）、K（durun-os の端末）。どれも `feature/durun-os-session-sdk` を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
+7. セッションの sdk の残りの単位（`docs/session-sdk.md` の「実装の順番」）: F（見るだけのセッション、引き取り）、H（環境への足跡）、J（アカウント）、K（durun-os の端末）。どれも `feature/durun-os-session-sdk` を土台に、別の worktree で並べて作れる。終わったら `pnpm session-check` に項目を足し、人間に走らせてもらう。
 
 ## まだ決めていないこと
 

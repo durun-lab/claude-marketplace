@@ -1,6 +1,16 @@
 // 持つセッションの起動と入出力。起動するのはここだけで、読む経路（transcript、platform）からは呼ばない。
 // 約束は Driver と DriverEvent だけにする。プロセスの持ち主をサーバーの中から別プロセスの番人へ替えても、利用者は変わらない。
-import { type CanUseTool, type Options, type PermissionResult, query as sdkQuery, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  type CanUseTool,
+  type ForkSessionOptions,
+  forkSession as sdkForkSession,
+  type Options,
+  type PermissionResult,
+  query as sdkQuery,
+  type RewindFilesResult,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
 import { currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv, withAccountEnv } from './platform.ts';
 import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
@@ -21,7 +31,11 @@ export type LaunchOptions = {
   cwd: string;
   model?: string;
   permissionMode?: Options['permissionMode'];
+  /** その場の rewind。resume のとき、会話ログのこの行までを続きの元にする。 */
+  resumeAt?: string;
 };
+
+export type RewindFilesOutcome = { ok: boolean; error?: string; filesChanged?: string[] };
 
 /** 発言は自分で振った uuid を付けて流す。届いたかはストリームの accepted と会話ログで決める。 */
 export type OutgoingMessage = { uuid: string; text: string };
@@ -31,14 +45,27 @@ export type OwnedProcess = {
   interrupt: () => Promise<void>;
   /** 確認待ちに答える。その id の待ちが無ければ false。 */
   answer: (pendingId: string, answer: PendingAnswer) => boolean;
+  /** ファイルを、その発言を送った時点に戻す。チェックポイントは起動のたびに有効にしている。 */
+  rewindFiles: (userMessageId: string) => Promise<RewindFilesOutcome>;
   /** 入力を閉じ、プロセスを止める。止まり終えると exit が届く。 */
   close: () => void;
 };
 
-export type Driver = { launch: (opts: LaunchOptions, on: (e: DriverEvent) => void) => OwnedProcess };
+/** fork は会話ログを写すだけで起動しない。upTo は元の会話ログの行の uuid で、その行までを写す。戻り値は新しい id。 */
+export type ForkOptions = { upTo?: string; title?: string };
+
+export type Driver = {
+  launch: (opts: LaunchOptions, on: (e: DriverEvent) => void) => OwnedProcess;
+  fork: (claudeSessionId: string, opts: ForkOptions) => Promise<string>;
+};
 
 /** SDK の query のうち、driver が使う分。テストは偽物を渡す。 */
-export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => AsyncIterable<SDKMessage> & { interrupt: () => Promise<unknown>; close: () => void };
+export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => AsyncIterable<SDKMessage> & {
+  interrupt: () => Promise<unknown>;
+  rewindFiles: (userMessageId: string) => Promise<RewindFilesResult>;
+  close: () => void;
+};
+export type ForkFn = (sessionId: string, options: ForkSessionOptions) => Promise<{ sessionId: string }>;
 
 /** 入力の列。push した発言を、query が読みに来た順に渡す。 */
 const createInput = () => {
@@ -74,9 +101,11 @@ export const launchOptions = (opts: LaunchOptions, executable: string, env: Reco
   ...(hooks ? { hooks } : {}),
   settingSources: ['user', 'project', 'local'],
   includePartialMessages: true,
+  // ファイルの rewind は、変更の前に取ったチェックポイントでしか戻せない。後から有効にしても遡れないので、いつも有効にする。
+  enableFileCheckpointing: true,
   ...(canUseTool ? { canUseTool } : {}),
   env: { ...env, DURUN_OS_CONVERSATION: opts.conversation },
-  ...(opts.resume ? { resume: opts.claudeSessionId } : { sessionId: opts.claudeSessionId }),
+  ...(opts.resume ? { resume: opts.claudeSessionId, ...(opts.resumeAt ? { resumeSessionAt: opts.resumeAt } : {}) } : { sessionId: opts.claudeSessionId }),
   ...(opts.model ? { model: opts.model } : {}),
   ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
 });
@@ -136,14 +165,21 @@ const pump = async (q: AsyncIterable<SDKMessage>, on: (e: DriverEvent) => void):
   }
 };
 
-/** query と platform と exists はテストが差し替える。 */
-export const createDriver = (deps: { query?: QueryFn; platform?: PlatformEnv; exists?: (path: string) => boolean } = {}): Driver => ({
+const NOT_STARTED: RewindFilesOutcome = { ok: false, error: 'claude が起動していません' };
+
+const rewindOutcome = (r: RewindFilesResult): RewindFilesOutcome => ({ ok: r.canRewind, ...(r.error ? { error: r.error } : {}), ...(r.filesChanged ? { filesChanged: r.filesChanged } : {}) });
+
+/** query、fork、platform、exists はテストが差し替える。 */
+export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: PlatformEnv; exists?: (path: string) => boolean } = {}): Driver => ({
+  // dir を渡すと git を 1 回起動するので渡さない。全部のプロジェクトのディレクトリから元を探させる。
+  fork: async (claudeSessionId, opts) =>
+    (await (deps.fork ?? sdkForkSession)(claudeSessionId, { ...(opts.upTo ? { upToMessageId: opts.upTo } : {}), ...(opts.title ? { title: opts.title } : {}) })).sessionId,
   launch: (opts, on) => {
     const platform = deps.platform ?? currentPlatform();
     const executable = resolveClaudeExecutable(platform, deps.exists);
     if (!executable) {
       queueMicrotask(() => on({ kind: 'exit', error: 'PATH に claude が見つかりません' }));
-      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, close: () => undefined };
+      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, rewindFiles: async () => NOT_STARTED, close: () => undefined };
     }
     const input = createInput();
     const asks = createAsks(on);
@@ -157,6 +193,13 @@ export const createDriver = (deps: { query?: QueryFn; platform?: PlatformEnv; ex
       send: (m) => input.push(userMessage(m)),
       interrupt: async () => void (await q.interrupt()),
       answer: asks.answer,
+      rewindFiles: async (userMessageId) => {
+        try {
+          return rewindOutcome(await q.rewindFiles(userMessageId));
+        } catch (e) {
+          return { ok: false, error: (e as Error).message };
+        }
+      },
       close: () => {
         input.close();
         q.close();

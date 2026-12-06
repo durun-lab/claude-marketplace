@@ -142,6 +142,8 @@ export type ConversationsLink = {
   page: (id: string, opts: PageOptions) => Promise<HistoryPage>;
   interrupt: (id: string) => Promise<void>;
   answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
+  /** POST <id>/<op> の操作（command・compact・clear・fork・rewind・resume・stop・label）。答えの本文をそのまま返す。 */
+  op: (id: string, op: string, body?: unknown) => Promise<unknown>;
 };
 
 /** ホストが画面に渡す窓口。Electron では preload が contextBridge で載せる。 */

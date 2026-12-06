@@ -6,21 +6,27 @@ import { basename, join } from 'node:path';
 import { getSessionInfo, getSessionMessages, listSessions, type SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
 import type { Item } from '@durun-os/sdk/sessions';
 import { type LineIndex, openLineIndex, type Stats } from './transcript/lineIndex.ts';
-import { foldCompact, type ItemBody, itemOfLine, type Line, mergeAssistant, partOf, partsOf, textOf } from './transcript/lines.ts';
+import { foldCompact, type ItemBody, itemOfLine, type Line, mergeAssistant, partOf, partsOf, type RowKind, textOf } from './transcript/lines.ts';
 
-export { type ItemBody, itemOfLine, partOf, partsOf };
+export { type ItemBody, itemOfLine, partOf, partsOf, type RowKind };
 
 const DEFAULT_PAGE = 100;
 const PREVIEW_CHARS = 80;
 
-export type HistoryRead = { items: Item[]; hasMore: boolean; unreadable: number };
+/** total は表示する枝の項目の数。会話の id の列をつないでページを送るときに使う。 */
+export type HistoryRead = { items: Item[]; hasMore: boolean; unreadable: number; total: number };
 export type HistoryOptions = { before?: number; limit?: number; leaf?: string };
+/**
+ * 項目が枝の上のどこにあるか。fork と rewind は会話ログの行の uuid を渡すので、項目の id から引く。
+ * index は項目の最初の行の、根からの位置。before はその直前の行の uuid、last は項目の最後の行の uuid。
+ */
+export type ItemPoint = { item: string; kind: RowKind; index: number; before?: string; last: string };
 export type BranchInfo = { leaf: string; preview: string; at: number };
 /** 読めない形の会話ログの代わりに、SDK の getSessionMessages の結果を Line に写して返す関数。 */
 export type SdkMessages = (sessionId: string) => Promise<Line[]>;
 export type ReaderOptions = { dir?: string; sdkMessages?: SdkMessages };
 
-const EMPTY: HistoryRead = { items: [], hasMore: false, unreadable: 0 };
+const EMPTY: HistoryRead = { items: [], hasMore: false, unreadable: 0, total: 0 };
 
 const defaultSdkMessages: SdkMessages = async (sessionId) =>
   (await getSessionMessages(sessionId)).map((m) => ({ type: m.type, uuid: m.uuid, message: m.message as Line['message'] }));
@@ -28,7 +34,7 @@ const defaultSdkMessages: SdkMessages = async (sessionId) =>
 const pageOf = (items: Item[], opts: HistoryOptions, unreadable: number): HistoryRead => {
   const end = opts.before === undefined ? items.length : Math.min(Math.max(opts.before, 0), items.length);
   const start = Math.max(0, end - (opts.limit ?? DEFAULT_PAGE));
-  return { items: items.slice(start, end), hasMore: start > 0, unreadable };
+  return { items: items.slice(start, end), hasMore: start > 0, unreadable, total: items.length };
 };
 
 type Fallback = { key: string; items: Item[] };
@@ -125,8 +131,23 @@ export const createTranscriptReader = ({ dir, sdkMessages = defaultSdkMessages }
     const total = v?.starts.length ?? 0;
     const end = opts.before === undefined ? total : Math.min(Math.max(opts.before, 0), total);
     const start = Math.max(0, end - (opts.limit ?? DEFAULT_PAGE));
-    return { items: itemsOf(index, path, start, end, opts.leaf), hasMore: start > 0, unreadable: index.unreadable() };
+    return { items: itemsOf(index, path, start, end, opts.leaf), hasMore: start > 0, unreadable: index.unreadable(), total };
   };
+
+  /** item を省くと、枝の最後の項目。item は項目の id（uuid か API のメッセージの id）か、枝の上の行の uuid。 */
+  const locate = (path: string, item?: string, leaf?: string): Promise<ItemPoint | undefined> =>
+    serial(path, async () => {
+      const index = await rebuilt(path, indexOf(path)).catch(() => undefined);
+      const v = index?.view(leaf);
+      if (!v || v.chain.length === 0) return undefined;
+      const target = item ?? (v.visible.at(-1)?.msg || v.visible.at(-1)?.uuid);
+      if (!target) return undefined;
+      const hits = v.chain.flatMap((e, i) => (e.uuid === target || e.msg === target ? [i] : []));
+      if (hits.length === 0) return undefined;
+      const first = hits[0];
+      const head = v.chain[first];
+      return { item: head.msg ?? head.uuid, kind: head.kind, index: first, ...(first > 0 ? { before: v.chain[first - 1].uuid } : {}), last: v.chain[hits.at(-1) ?? first].uuid };
+    });
 
   /** 同じ会話ログへの読みは順番に処理し、索引の更新が重ならないようにする。 */
   const serial = <T>(path: string, job: () => Promise<T>): Promise<T> => {
@@ -159,6 +180,7 @@ export const createTranscriptReader = ({ dir, sdkMessages = defaultSdkMessages }
     /** 会話ログから 1 ページを読む。before は seq で、省くと末尾のページ。leaf は別の枝の葉の uuid。ファイルが無ければ空。 */
     readHistory: (path: string | undefined, opts: HistoryOptions = {}): Promise<HistoryRead> => (path ? serial(path, () => read(path, opts)) : Promise.resolve(EMPTY)),
     branches,
+    locate,
     close: (): void => {
       for (const i of indexes.values()) i.close();
       indexes.clear();
@@ -179,6 +201,9 @@ export const readHistory = (path: string | undefined, opts: HistoryOptions = {})
 
 /** 分かれ目の項目（uuid か API のメッセージの id）から分かれた別の枝。 */
 export const readBranches = (path: string | undefined, at: string): Promise<BranchInfo[]> => (path ? reader.branches(path, at) : Promise.resolve([]));
+
+/** 項目が今の枝（leaf を渡すとその枝）のどこにあるか。無ければ undefined。 */
+export const locateItem = (path: string | undefined, item?: string, leaf?: string): Promise<ItemPoint | undefined> => (path ? reader.locate(path, item, leaf) : Promise.resolve(undefined));
 
 /** 題名と抜粋。SDK は頭と尾だけを読み、git も claude も起動しない（dir を付けない）。 */
 export const sessionInfo = (claudeSessionId: string): Promise<SDKSessionInfo | undefined> => getSessionInfo(claudeSessionId);

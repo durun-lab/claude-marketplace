@@ -8,12 +8,16 @@ import type { PageOptions, PendingAnswer, SendMessage, StartOptions } from '@dur
 import type { Bus } from './bus.ts';
 import { createHooks, type Hooks } from './hooks.ts';
 import { createConversationStore } from './conversationStore.ts';
-import { createConversationsControl, NoPending, NotFound, NotRunning } from './conversationsControl.ts';
+import { createConversationOps } from './conversationOps.ts';
+import { createConversationsControl, NoPending, NotFound, NotRunning, Refused } from './conversationsControl.ts';
 import { createConversationList, createHistory, historyIdOf } from './conversationsRead.ts';
 import { deliveriesIdOf } from './deliveryQueue.ts';
 import { CONVERSATION_PATHS } from './protocol.ts';
 
 type Reply = { status: number; body?: unknown };
+
+/** 利用者の情報のキーは「アプリの id.名前」。 */
+const LABEL_KEY = /^[^.\s]+\.\S+$/;
 
 const isDir = (path: string): boolean => {
   try {
@@ -53,8 +57,9 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
   const store = createConversationStore(opts.dataDir === ':memory:' ? ':memory:' : join(opts.dataDir, 'conversations.db'));
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform });
   const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, hooks, ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
-  const list = createConversationList({ store, bus: opts.bus, liveOf: control.liveOf });
+  const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf });
   control.bindList(list);
+  const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control });
   // 起動のたびに、途中だった送信を会話ログと突き合わせる。
   const reconciled = control.reconcile().catch(() => undefined);
 
@@ -84,15 +89,55 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
         await control.interrupt(id);
         return { status: 200 };
       }
-      if (method !== 'POST' || op !== 'send') return undefined;
-      const msg = parseSend(await body());
-      return msg ? { status: 200, body: control.send(id, msg) } : { status: 400, body: { error: 'clientId と text が要ります' } };
+      if (method !== 'POST') return undefined;
+      if (op === 'send') {
+        const msg = parseSend(await body());
+        return msg ? { status: 200, body: control.send(id, msg) } : { status: 400, body: { error: 'clientId と text が要ります' } };
+      }
+      return await operate(id, op, body);
     } catch (e) {
       if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
       if (e instanceof NotRunning) return { status: 409, body: { error: '動いていません' } };
       if (e instanceof NoPending) return { status: 409, body: { error: '答えを待っているものがありません' } };
+      if (e instanceof Refused) return { status: 409, body: { error: e.message } };
       throw e;
     }
+  };
+
+  /** 送信と答えのほかの操作。本文の形が違えば 400、今できなければ 409 で理由を返す。 */
+  const operate = async (id: string, op: string | undefined, body: () => Promise<unknown>): Promise<Reply | undefined> => {
+    const b = ((await body()) ?? {}) as Record<string, unknown>;
+    const str = (k: string): string | undefined => (typeof b[k] === 'string' && b[k] ? (b[k] as string) : undefined);
+    if (op === 'command') {
+      const name = str('name');
+      return name ? { status: 200, body: control.command(id, name, str('args')) } : { status: 400, body: { error: 'name が要ります' } };
+    }
+    const simple: Record<string, () => void> = {
+      compact: () => ops.compact(id, str('instructions')),
+      clear: () => ops.clear(id),
+      resume: () => control.resume(id),
+      stop: () => control.stop(id),
+    };
+    if (op && simple[op]) {
+      simple[op]();
+      return { status: 200 };
+    }
+    if (op === 'fork') {
+      const at = str('at');
+      return { status: 200, body: await ops.fork(id, at ? { at } : {}) };
+    }
+    if (op === 'rewind') {
+      const to = str('to');
+      if (!to || typeof b.files !== 'boolean' || (b.as !== 'inPlace' && b.as !== 'fork')) return { status: 400, body: { error: 'to と files と as（inPlace か fork）が要ります' } };
+      return { status: 200, body: await ops.rewind(id, { to, files: b.files, as: b.as }) };
+    }
+    if (op === 'label') {
+      const key = str('key');
+      if (!key || !LABEL_KEY.test(key) || (b.value !== undefined && typeof b.value !== 'string')) return { status: 400, body: { error: 'key は「アプリの id.名前」、value は文字列か省略にしてください' } };
+      ops.label(id, key, b.value as string | undefined);
+      return { status: 200 };
+    }
+    return undefined;
   };
 
   return {

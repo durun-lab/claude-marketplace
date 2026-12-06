@@ -17,8 +17,9 @@ const fakeDriver = () => {
     launch: (opts, on) => {
       const l = { opts, sent: [] as OutgoingMessage[], answers: [] as { id: string; a: unknown }[], interrupts: 0, emit: on };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => void l.interrupts++, answer: (id, a) => (l.answers.push({ id, a }), true), close: () => on({ kind: 'exit' }) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => void l.interrupts++, answer: (id, a) => (l.answers.push({ id, a }), true), rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
     },
+    fork: async () => 'forked',
   };
   return { driver, launches };
 };
