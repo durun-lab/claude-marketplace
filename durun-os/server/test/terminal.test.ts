@@ -111,10 +111,11 @@ test('ターン: 移す前の項目を印にし、その後の人間の発言だ
 const fakeDriver = (log: string[]) => {
   const launches: { opts: LaunchOptions; emit: (e: DriverEvent) => void }[] = [];
   const driver: Driver = {
+    fork: async () => 'forked',
     launch: (opts, on) => {
       launches.push({ opts, emit: on });
       log.push('launch');
-      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, close: () => (log.push('close'), void setTimeout(() => (log.push('exit'), on({ kind: 'exit' })), 5)) };
+      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => (log.push('close'), void setTimeout(() => (log.push('exit'), on({ kind: 'exit' })), 5)) };
     },
   };
   return { driver, launches };

@@ -168,10 +168,15 @@ export type SessionsControl = {
   command: (id: ConversationId, name: string, args?: string) => Promise<Delivery>;
   answer: (id: ConversationId, pendingId: string, answer: PendingAnswer) => Promise<void>;
   interrupt: (id: ConversationId) => Promise<void>;
+  /** compact と clear は送信の列に載せた時点で解ける。終わりは一覧の状態と履歴の区切りの項目で分かる。 */
   compact: (id: ConversationId, instructions?: string) => Promise<void>;
   clear: (id: ConversationId) => Promise<void>;
+  /** 起動せずに新しい会話を作り、stopped で返す。at を省くと今の枝の最後の項目まで。 */
   fork: (id: ConversationId, opts?: { at?: ItemId }) => Promise<Conversation>;
-  /** files が真なら、その時点のファイルにも戻す。as が fork なら元の会話を残して別の会話にする。 */
+  /**
+   * to は戻る先の発言で、その発言の直前までを残す。files が真なら、その発言を送った時点のファイルにも戻す。
+   * as が fork なら元の会話を残して別の会話にする。できなければ、理由を message に入れて reject する。
+   */
   rewind: (id: ConversationId, opts: { to: ItemId; files: boolean; as: 'inPlace' | 'fork' }) => Promise<Conversation>;
   resume: (id: ConversationId) => Promise<void>;
   stop: (id: ConversationId) => Promise<void>;

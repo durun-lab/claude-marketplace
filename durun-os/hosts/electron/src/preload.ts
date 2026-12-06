@@ -18,6 +18,7 @@ const api: ShellApi = {
     page: (id, opts) => ipcRenderer.invoke('conversations:page', id, opts),
     interrupt: (id) => ipcRenderer.invoke('conversations:interrupt', id),
     answer: (id, pendingId, answer) => ipcRenderer.invoke('conversations:answer', id, pendingId, answer),
+    op: (id, op, body) => ipcRenderer.invoke('conversations:op', id, op, body),
     switchAccount: (id, account, opts) => ipcRenderer.invoke('conversations:account', id, account, opts),
     accounts: () => ipcRenderer.invoke('accounts:list'),
     addAccount: (opts) => ipcRenderer.invoke('accounts:add', opts),

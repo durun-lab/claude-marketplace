@@ -1,7 +1,7 @@
 // 本物の claude で、会話の縦の 1 本を項目ごとに確かめる。人間が走らせる（認証は利用者のいつものログインを使う）。
 // サーバーを別のポートとデータで起こし、claude を haiku で何度か起動する（本物のトークンを少し使う）。
-// 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（4 件ほど）残る。要らなければ後で消す。
-// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 4〜8 分（各項目に上限がある）。
+// 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（10 件ほど）残る。要らなければ後で消す。
+// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 8〜15 分（各項目に上限がある）。
 // 引き取りの項目では OS の端末が開く。案内が出たら、その端末で /exit を打つ（人の操作を 3 分まで待つ）。
 // durun-os の端末の項目は、サーバーが持つ端末で claude --resume を起こし、/exit もスクリプトが打つ（人の操作は要らない）。
 import { spawn } from 'node:child_process';
@@ -21,13 +21,15 @@ const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
 const ACCOUNTS = process.argv.includes('--accounts');
 const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
 
-const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000, human: 180_000, handover: 600_000 };
+const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000, compact: 240_000, clear: 180_000, rewind: 300_000, human: 180_000, handover: 600_000 };
 const PROMPTS = {
   plain: '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。',
   // AskUserQuestion は利用者の許可の設定に関わらず、必ず答えを待つ。Bash などは設定で許可済みだと確認が出ない。
   ask: 'AskUserQuestion ツールで「好きな色はどれですか」と、赤・青の 2 択で 1 回だけ質問してください。答えを受け取ったら、その色の名前だけを答えてください。',
   held: '「了解」とだけ答えてください。ツールは使わないでください。',
   long: '1 から 300 までの数を、1 行に 1 つずつ省略せずに書いてください。ツールは使わないでください。',
+  write1: 'Write ツールで、今の作業フォルダに rewind.txt を作り、中身を「一」の 1 文字だけにしてください。終わったら「済み」とだけ答えてください。',
+  write2: 'Write ツールで rewind.txt の中身を「二」の 1 文字だけに書き換えてください。終わったら「済み」とだけ答えてください。',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -374,11 +376,103 @@ const thirdServer = async (ctx) => {
   }
 };
 
+/** 発言を送り、ターンが終わるまで待つ。failed なら理由で止める。 */
+const turn = async (s, id, text, ms = LIMIT.turn) => {
+  const m = mark(s, id);
+  await send(s, id, text);
+  await s.waitFor('ターンの終わり', () => failedReason(s, id) !== undefined || turnDone(s, id, m)(), ms);
+  if (failedReason(s, id)) throw new Error(`会話が failed（${failedReason(s, id)}）`);
+};
+const historyOf = async (s, id) => (await s.call('GET', `/api/host/conversations/${id}/history`)).items;
+const op = (s, id, name, body = {}) => s.call('POST', `/api/host/conversations/${id}/${name}`, body);
+
+const compactFlow = async (s, ctx) => {
+  ctx.ops = await startConversation(s, 'default');
+  const id = ctx.ops.id;
+  await turn(s, id, PROMPTS.plain);
+  const m = mark(s, id);
+  await op(s, id, 'compact');
+  await s.waitFor('compact のターンの終わり', () => failedReason(s, id) !== undefined || turnDone(s, id, m)(), LIMIT.compact);
+  if (failedReason(s, id)) throw new Error(`会話が failed（${failedReason(s, id)}）`);
+  const kinds = (await historyOf(s, id)).map((i) => i.kind);
+  if (!kinds.includes('compact')) throw new Error(`履歴に compact の区切りがありません: ${kinds.join(', ')}`);
+  const now = s.latest.get(id);
+  if (now.claudeSessionId !== ctx.ops.claudeSessionId) throw new Error('compact で Claude Code の id が変わりました');
+  return `履歴 ${kinds.length} 件、id は ${now.claudeSessionId.slice(0, 8)} のまま`;
+};
+
+const clearFlow = async (s, ctx) => {
+  const id = ctx.ops.id;
+  const before = s.latest.get(id)?.claudeSessionId ?? ctx.ops.claudeSessionId;
+  await op(s, id, 'clear');
+  await s.waitFor('新しい id', () => failedReason(s, id) !== undefined || (s.latest.get(id)?.claudeSessionId ?? before) !== before, LIMIT.clear);
+  if (failedReason(s, id)) throw new Error(`会話が failed（${failedReason(s, id)}）`);
+  await turn(s, id, PROMPTS.held);
+  const items = await historyOf(s, id);
+  const at = items.findIndex((i) => i.kind === 'clear');
+  if (at < 0) throw new Error(`履歴に clear の区切りがありません: ${items.map((i) => i.kind).join(', ')}`);
+  if (!items.slice(at + 1).some((i) => i.kind === 'assistant')) throw new Error('clear の後の返事が履歴にありません');
+  if (!items.slice(0, at).some((i) => i.kind === 'assistant')) throw new Error('clear より前の履歴が消えました');
+  return `id ${before.slice(0, 8)} → ${s.latest.get(id).claudeSessionId.slice(0, 8)}、区切りは ${at} 番目`;
+};
+
+const forkFlow = async (s, ctx) => {
+  const id = ctx.ops.id;
+  const last = (await historyOf(s, id)).filter((i) => i.kind === 'assistant').at(-1);
+  if (!last) throw new Error('fork する返事がありません');
+  const started = Date.now();
+  const f = await op(s, id, 'fork', { at: last.id });
+  const ms = Date.now() - started;
+  if (f.state !== 'stopped') throw new Error(`fork した会話が stopped ではなく ${f.state}`);
+  if (f.origin?.conversation !== id || f.origin?.at !== last.id) throw new Error(`origin が違います: ${JSON.stringify(f.origin)}`);
+  await s.call('GET', `/api/host/resources/${encodeURIComponent(`conversation/${f.id}`)}`);
+  const items = await historyOf(s, f.id);
+  if (items.at(-1)?.id !== last.id) throw new Error(`fork 先の最後の項目が ${items.at(-1)?.id}（期待 ${last.id}）`);
+  await turn(s, f.id, PROMPTS.held);
+  ctx.fork = f;
+  return `fork ${ms} ms、題名「${f.title}」、fork 先で 1 ターン話せた`;
+};
+
+const rewindFlow = async (s, ctx) => {
+  const c = await startConversation(s, 'acceptEdits');
+  const file = join(WORK, 'rewind.txt');
+  await turn(s, c.id, PROMPTS.write1);
+  await turn(s, c.id, PROMPTS.write2);
+  const text = () => (existsSync(file) ? readFileSync(file, 'utf8').trim() : '（無い）');
+  if (text() !== '二') throw new Error(`2 回目の書き込みの後のファイルが「${text()}」`);
+  const users = (await historyOf(s, c.id)).filter((i) => i.kind === 'user');
+  const second = users.at(-1);
+  await op(s, c.id, 'rewind', { to: second.id, files: true, as: 'inPlace' });
+  if (text() !== '一') throw new Error(`rewind の後のファイルが「${text()}」（期待「一」）`);
+  if ((await historyOf(s, c.id)).some((i) => i.id === second.id)) throw new Error('戻った先の発言が履歴に残っています');
+  await turn(s, c.id, PROMPTS.held);
+  const after = await historyOf(s, c.id);
+  if (after.some((i) => i.id === second.id)) throw new Error('続きを話した後、捨てた枝が今の枝に戻りました');
+  // fork した会話で、写してきた発言へのファイルの rewind は断る。
+  const copied = (await historyOf(s, ctx.fork.id)).filter((i) => i.kind === 'user').at(-2);
+  const refused = await op(s, ctx.fork.id, 'rewind', { to: copied.id, files: true, as: 'inPlace' }).then(() => undefined, (e) => e.message);
+  if (!refused?.includes('分岐より前')) throw new Error(`fork より前へのファイルの rewind を断りませんでした: ${refused ?? '通った'}`);
+  return `ファイルは「二」→「一」、続きの後の履歴 ${after.length} 件。fork より前は「${refused.split(': ').at(-1)}」で断った`;
+};
+
+const opsServer = async (ctx) => {
+  const s = await connect();
+  try {
+    await check('compact: 圧縮のターンが終わり、履歴に区切りが入り、id は変わらない', LIMIT.compact, () => compactFlow(s, ctx));
+    await check('clear: 同じ会話に新しい id が連なり、履歴は区切りを挟んで前後が読める', LIMIT.clear, () => clearFlow(s, ctx));
+    await check('fork: 起動せずに stopped の会話ができ、分かれ目が最後の項目で、fork 先で話せる', LIMIT.turn, () => forkFlow(s, ctx));
+    await check('rewind: その場でファイルと会話を発言の前に戻し、続きは戻った先から。fork より前へのファイルの rewind は断る', LIMIT.rewind, () => rewindFlow(s, ctx));
+  } finally {
+    s.stop();
+  }
+};
+
 console.log(`作業場 ${WORK}（モデル ${MODEL}、ポート ${PORT}）`);
 try {
   const ctx = await firstServer();
   await secondServer(ctx);
   await thirdServer(ctx);
+  await opsServer(ctx);
 } catch (e) {
   results.push({ name: '準備', ok: false, detail: e.message });
   console.log(`通らなかった 準備: ${e.message}`);
