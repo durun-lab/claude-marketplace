@@ -26,11 +26,15 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     ],
   },
   {
-    key: 'mouse.swapButtons',
-    type: 'boolean',
-    title: '主と副のボタンを切り替える',
+    key: 'mouse.primaryButton',
+    type: 'enum',
+    title: '主ボタン',
     category: 'mouse',
-    default: false,
+    default: 'left',
+    options: [
+      { value: 'left', label: '左' },
+      { value: 'right', label: '右' },
+    ],
   },
   {
     key: 'windows.fitOnResize',

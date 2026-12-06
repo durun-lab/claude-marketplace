@@ -22,12 +22,12 @@ test('真ん中のボタンなど、割り当ての無いボタンは掴めな�
   assert.equal(moveModeOf(1, true), undefined);
 });
 
-test('入れ替えの設定はコントロールパネルの「マウス」に出て、既定は入れ替えない', () => {
+test('入れ替えの設定はコントロールパネルの「マウス」に出て、既定は左が主ボタン', () => {
   const { schemas, errors } = collectSchemas([]);
   assert.deepEqual(errors, []);
-  assert.equal(schemas.get('mouse.swapButtons')?.category, 'mouse');
-  assert.equal(valueOf(schemas, {}, 'mouse.swapButtons'), false);
-  assert.equal(valueOf(schemas, { 'mouse.swapButtons': true }, 'mouse.swapButtons'), true);
+  assert.equal(schemas.get('mouse.primaryButton')?.category, 'mouse');
+  assert.equal(valueOf(schemas, {}, 'mouse.primaryButton'), 'left');
+  assert.equal(valueOf(schemas, { 'mouse.primaryButton': 'right' }, 'mouse.primaryButton'), 'right');
 });
 
 test('ダブルクリックは、同じ対象で間隔と動きが収まるときだけ', () => {

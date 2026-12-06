@@ -89,7 +89,7 @@ const doubleClicked = (key: string, ev: PointerEvent): boolean => {
   return hit;
 };
 
-const swapped = (): boolean => setting('mouse.swapButtons') === true;
+const swapped = (): boolean => setting('mouse.primaryButton') === 'right';
 
 /** 見出しの短いクリックの扱い。menu は右の短いクリックで出す項目、onDouble は左のダブルクリック。 */
 export type TitleClicks = { menu?: () => MenuItem[]; onDouble?: () => void };
