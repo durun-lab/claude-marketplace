@@ -2,7 +2,7 @@
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
 import { findTranscript, type PlatformEnv } from '@durun-os/claude-link/platform';
 import { type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
-import type { Can, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, Item, PageOptions } from '@durun-os/sdk/sessions';
+import type { Can, Conversation, Pending, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, Item, PageOptions } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import type { ConversationRow, ConversationStore } from './conversationStore.ts';
 
@@ -18,14 +18,14 @@ const DRAFT_FLUSH_MS = 50;
 const CACHE_ITEMS = 200;
 
 /** 動いているプロセスから分かる状態。無ければ止まっている。 */
-export type Live = { state: ConversationState; reason?: string };
+export type Live = { state: ConversationState; reason?: string; pending?: Pending[] };
 
 const notYet = (unit: string) => ({ no: `まだ作っていません（単位 ${unit}）` });
 
-const canOf = (): Can => ({
+const canOf = (live: Live | undefined): Can => ({
   send: true,
   command: notYet('D'),
-  answer: { no: '答えを待っているものがありません' },
+  answer: live?.pending?.length ? true : { no: '答えを待っているものがありません' },
   interrupt: notYet('C'),
   compact: notYet('D'),
   clear: notYet('D'),
@@ -44,8 +44,8 @@ export const toConversation = (row: ConversationRow, live: Live | undefined): Co
   cwd: row.cwd,
   title: row.title,
   labels: row.labels,
-  pending: [],
-  can: canOf(),
+  pending: live?.pending ?? [],
+  can: canOf(live),
   hooks: { state: 'off', byEvent: {} },
   ...(live?.reason ? { reason: live.reason } : {}),
   updatedAt: row.updatedAt,

@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import type { Driver, DriverEvent, OwnedProcess } from '@durun-os/claude-link/driver';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Conversation, Delivery, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, PendingAnswer, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import type { ConversationStore } from './conversationStore.ts';
 import { type ConversationList, type History, type Live, toConversation, transcriptOf } from './conversationsRead.ts';
 
@@ -29,6 +29,8 @@ const defaultTitle = async (claudeSessionId: string): Promise<string | undefined
 };
 
 export class NotFound extends Error {}
+/** 答える相手の待ちが無い（もう答えた、またはプロセスが止まった）。 */
+export class NoPending extends Error {}
 
 export const createConversationsControl = (deps: Deps) => {
   const now = deps.now ?? Date.now;
@@ -51,6 +53,17 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
     if (e.kind === 'init') return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : undefined);
+    if (e.kind === 'ask') {
+      const r = running.get(id);
+      if (!r || r.pending?.some((p) => p.id === e.pending.id)) return;
+      return changed(id, { state: 'waiting', pending: [...(r.pending ?? []), e.pending] });
+    }
+    if (e.kind === 'askEnd') {
+      const r = running.get(id);
+      if (!r) return;
+      const pending = (r.pending ?? []).filter((p) => p.id !== e.id);
+      return changed(id, { pending, ...(pending.length === 0 && r.state === 'waiting' ? { state: 'working' as const } : {}) });
+    }
     if (e.kind === 'accepted') {
       for (const d of deliveries.values()) if (d.item === e.uuid && d.state !== 'recorded') d.state = 'accepted';
       return;
@@ -113,14 +126,23 @@ export const createConversationsControl = (deps: Deps) => {
 
   const liveOf = (id: string): Live | undefined => {
     const r = running.get(id);
-    if (r) return { state: r.state, ...(r.reason ? { reason: r.reason } : {}) };
+    if (r) return { state: r.state, ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
     const error = lastExit.get(id);
     return error ? { state: 'failed', reason: error } : undefined;
+  };
+
+  /** 人間の答えを渡す。askEnd が届いて待ちが消える。 */
+  const answer = (id: string, pendingId: string, a: PendingAnswer): void => {
+    const r = running.get(id);
+    if (!r?.pending?.some((p) => p.id === pendingId) || !r.proc.answer(pendingId, a)) throw new NoPending(pendingId);
   };
 
   return {
     start,
     send,
+    answer,
+    /** 確認待ちのある会話か。送信を held にする側が問う。 */
+    isAwaitingAnswer: (id: string): boolean => (running.get(id)?.pending?.length ?? 0) > 0,
     liveOf,
     /** 一覧の資源は動いている状態を読むので、互いに参照する。一覧は後から結ぶ。 */
     bindList: (l: ConversationList): void => void (list = l),

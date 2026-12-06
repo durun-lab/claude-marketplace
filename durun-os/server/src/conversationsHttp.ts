@@ -4,10 +4,10 @@ import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Driver } from '@durun-os/claude-link/driver';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
-import type { PageOptions, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { PageOptions, PendingAnswer, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import { createConversationStore } from './conversationStore.ts';
-import { createConversationsControl, NotFound } from './conversationsControl.ts';
+import { createConversationsControl, NoPending, NotFound } from './conversationsControl.ts';
 import { createConversationList, createHistory, historyIdOf } from './conversationsRead.ts';
 import { CONVERSATION_PATHS } from './protocol.ts';
 
@@ -30,6 +30,12 @@ const parseStart = (body: unknown): StartOptions | undefined => {
 const parseSend = (body: unknown): SendMessage | undefined => {
   const b = body as Partial<SendMessage>;
   return typeof b?.clientId === 'string' && b.clientId && typeof b.text === 'string' && b.text.trim() ? { clientId: b.clientId, text: b.text } : undefined;
+};
+
+const isAnswer = (a: unknown): a is PendingAnswer => {
+  const b = a as Partial<{ kind: string; allow: unknown; answers: unknown }> | undefined;
+  if (b?.kind === 'permission') return typeof b.allow === 'boolean';
+  return b?.kind === 'question' && typeof b.answers === 'object' && b.answers !== null;
 };
 
 const parsePage = (q: URLSearchParams): PageOptions => {
@@ -63,17 +69,26 @@ export const createConversations = (opts: { dataDir: string; bus: Bus; driver: D
         const page = await history.page(id, parsePage(url.searchParams));
         return page ? { status: 200, body: page } : { status: 404, body: { error: 'not found' } };
       }
+      if (method === 'POST' && op === 'answer') {
+        const b = (await body()) as { pendingId?: unknown; answer?: PendingAnswer };
+        if (typeof b?.pendingId !== 'string' || !isAnswer(b.answer)) return { status: 400, body: { error: 'pendingId と answer が要ります' } };
+        control.answer(id, b.pendingId, b.answer);
+        return { status: 200 };
+      }
       if (method !== 'POST' || op !== 'send') return undefined;
       const msg = parseSend(await body());
       return msg ? { status: 200, body: control.send(id, msg) } : { status: 400, body: { error: 'clientId と text が要ります' } };
     } catch (e) {
       if (e instanceof NotFound) return { status: 404, body: { error: 'not found' } };
+      if (e instanceof NoPending) return { status: 409, body: { error: '答えを待っているものがありません' } };
       throw e;
     }
   };
 
   return {
     handle,
+    /** 確認待ちのある会話か。送信を held にする側が問う。 */
+    isAwaitingAnswer: control.isAwaitingAnswer,
     /** 資源 conversation/<id> を読む前に、その会話を開いて資源に登録する。 */
     prepareResource: async (resource: string): Promise<void> => {
       const id = historyIdOf(resource);

@@ -1,14 +1,14 @@
 // 持つセッションの起動と入出力。起動するのはここだけで、読む経路（transcript、platform）からは呼ばない。
 // 約束は Driver と DriverEvent だけにする。プロセスの持ち主をサーバーの中から別プロセスの番人へ替えても、利用者は変わらない。
-import { type Options, query as sdkQuery, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ConversationId } from '@durun-os/sdk/sessions';
+import { type CanUseTool, type Options, type PermissionResult, query as sdkQuery, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
 import { currentPlatform, type PlatformEnv, resolveClaudeExecutable } from './platform.ts';
 import { createStreamAssembler, type StreamEvent } from './stream.ts';
 
 export type { StreamEvent } from './stream.ts';
 
 /** ストリームから分かったことと、プロセスの終わり。どれも JSON にできる値だけで、別プロセスへも運べる。 */
-export type DriverEvent = StreamEvent | { kind: 'exit'; error?: string };
+export type DriverEvent = StreamEvent | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
 
 export type LaunchOptions = {
   conversation: ConversationId;
@@ -26,6 +26,8 @@ export type OutgoingMessage = { uuid: string; text: string };
 export type OwnedProcess = {
   send: (m: OutgoingMessage) => void;
   interrupt: () => Promise<void>;
+  /** 確認待ちに答える。その id の待ちが無ければ false。 */
+  answer: (pendingId: string, answer: PendingAnswer) => boolean;
   /** 入力を閉じ、プロセスを止める。止まり終えると exit が届く。 */
   close: () => void;
 };
@@ -61,12 +63,13 @@ const createInput = () => {
 };
 
 /** 起動の引数。利用者の設定を読み、発言をストリームに返させ、書き途中も流させる。 */
-export const launchOptions = (opts: LaunchOptions, executable: string, env: Record<string, string | undefined>): Options => ({
+export const launchOptions = (opts: LaunchOptions, executable: string, env: Record<string, string | undefined>, canUseTool?: CanUseTool): Options => ({
   cwd: opts.cwd,
   pathToClaudeCodeExecutable: executable,
   extraArgs: { 'replay-user-messages': null },
   settingSources: ['user', 'project', 'local'],
   includePartialMessages: true,
+  ...(canUseTool ? { canUseTool } : {}),
   env: { ...env, DURUN_OS_CONVERSATION: opts.conversation },
   ...(opts.resume ? { resume: opts.claudeSessionId } : { sessionId: opts.claudeSessionId }),
   ...(opts.model ? { model: opts.model } : {}),
@@ -74,6 +77,45 @@ export const launchOptions = (opts: LaunchOptions, executable: string, env: Reco
 });
 
 const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: m.text }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
+
+/** AskUserQuestion の入力から質問を取る。形が違えば空にする。 */
+const questionsOf = (input: Record<string, unknown>): Question[] => (Array.isArray(input.questions) ? (input.questions as Question[]) : []);
+
+type Ask = { input: Record<string, unknown>; settle: (r: PermissionResult) => void; promise: Promise<PermissionResult> };
+
+/** canUseTool の待ちを toolUseID の 1 つで照合する。同じ id の再呼び出しは同じ待ちを返し、二重に配らない。 */
+const createAsks = (on: (e: DriverEvent) => void) => {
+  const open = new Map<string, Ask>();
+  const finish = (id: string, result: PermissionResult): boolean => {
+    const ask = open.get(id);
+    if (!ask) return false;
+    open.delete(id);
+    ask.settle(result);
+    on({ kind: 'askEnd', id });
+    return true;
+  };
+  const canUseTool: CanUseTool = (tool, input, { toolUseID, signal }) => {
+    const known = open.get(toolUseID);
+    if (known) return known.promise;
+    let settle: (r: PermissionResult) => void = () => undefined;
+    const promise = new Promise<PermissionResult>((r) => (settle = r));
+    const pending: Pending = tool === 'AskUserQuestion' ? { id: toolUseID, kind: 'question', questions: questionsOf(input) } : { id: toolUseID, kind: 'permission', tool, input };
+    open.set(toolUseID, { input, settle, promise });
+    signal.addEventListener('abort', () => finish(toolUseID, { behavior: 'deny', message: '中断されました' }), { once: true });
+    on({ kind: 'ask', pending });
+    return promise;
+  };
+  const answer = (id: string, a: PendingAnswer): boolean => {
+    const ask = open.get(id);
+    if (!ask) return false;
+    if (a.kind === 'question') return finish(id, { behavior: 'allow', updatedInput: { ...ask.input, answers: a.answers } });
+    return finish(id, a.allow ? { behavior: 'allow', updatedInput: ask.input } : { behavior: 'deny', message: a.message ?? '人間が許可しませんでした' });
+  };
+  const abortAll = (message: string): void => {
+    for (const id of [...open.keys()]) finish(id, { behavior: 'deny', message });
+  };
+  return { canUseTool, answer, abortAll };
+};
 
 const pump = async (q: AsyncIterable<SDKMessage>, on: (e: DriverEvent) => void): Promise<void> => {
   const assembler = createStreamAssembler();
@@ -92,14 +134,20 @@ export const createDriver = (deps: { query?: QueryFn; platform?: PlatformEnv; ex
     const executable = resolveClaudeExecutable(platform, deps.exists);
     if (!executable) {
       queueMicrotask(() => on({ kind: 'exit', error: 'PATH に claude が見つかりません' }));
-      return { send: () => undefined, interrupt: async () => undefined, close: () => undefined };
+      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, close: () => undefined };
     }
     const input = createInput();
-    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, platform.env) });
-    void pump(q, on);
+    const asks = createAsks(on);
+    const q = (deps.query ?? (sdkQuery as QueryFn))({ prompt: input.iterable, options: launchOptions(opts, executable, platform.env, asks.canUseTool) });
+    void pump(q, (e) => {
+      // 待ちを先に片付けてから exit を流す。受け手が exit の後に askEnd を見ないため。
+      if (e.kind === 'exit') asks.abortAll(e.error ?? 'プロセスが止まりました');
+      on(e);
+    });
     return {
       send: (m) => input.push(userMessage(m)),
       interrupt: async () => void (await q.interrupt()),
+      answer: asks.answer,
       close: () => {
         input.close();
         q.close();
