@@ -2,9 +2,9 @@
 import type { AppManifest, SettingCategory, SettingSchema, SettingValue } from '@durun-os/sdk';
 
 /** 保存する形。値は既定から変えた項目だけを持つ（VS Code の settings.json と同じく、既定値は書かない）。 */
-export type SettingsDoc = { version: 1; values: Record<string, unknown> };
+export type SettingsDoc = { version: 2; values: Record<string, unknown> };
 
-export const emptySettings = (): SettingsDoc => ({ version: 1, values: {} });
+export const emptySettings = (): SettingsDoc => ({ version: 2, values: {} });
 
 export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'appearance', title: '画面', icon: '🎨' },
@@ -12,13 +12,14 @@ export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'devices', title: '入力機器', icon: '🎛️' },
 ];
 
-// 名前は XP のプロパティのダイアログと同じく短い項目名にする。説明が要る項目は名前を直す。
+// 項目名は機能の名前（名詞）にし、時間・回数・割合は値の側に unit で出す（iPhone の「自動ロック 1 分」と同じ）。説明は help に書き、左の欄に出す。
 export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
   {
     key: 'appearance.skin',
     type: 'enum',
     title: 'スキン',
     category: 'appearance',
+    help: 'ウィンドウやボタンの見た目を、Windows XP か Windows 98 に切り替える。',
     default: 'xp',
     options: [
       { value: 'xp', label: 'Windows XP' },
@@ -28,35 +29,41 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
   {
     key: 'windows.fitOnResize',
     type: 'boolean',
-    title: '整列した窓を大きさに追従させる',
+    title: '整列の追従',
     category: 'windows',
+    help: '整列した窓を、ホストの窓の大きさに合わせて広げたり縮めたりする。切ると、整列した窓の大きさは変わらない。',
     default: true,
   },
   {
-    key: 'windows.tearOffRatio',
+    key: 'windows.tearOffThreshold',
     type: 'number',
-    title: '切り離すはみ出しの割合',
+    title: '切り離しのしきい値',
     category: 'windows',
-    default: 0.5,
-    min: 0.4,
-    max: 0.95,
-    step: 0.05,
+    help: '窓を画面の外へこの割合以上はみ出させると、OS の別の窓として切り離す。',
+    default: 50,
+    min: 40,
+    max: 95,
+    step: 5,
+    unit: '%',
   },
   {
     key: 'windows.suspendAfterMinutes',
     type: 'number',
-    title: '裏の窓を休ませるまで（分）',
+    title: '自動休止',
     category: 'windows',
+    help: '裏に回った窓がこの時間使われないと、休ませてメモリを空ける。休んだ窓は、開くと元の状態で再開する。',
     default: 5,
     min: 1,
     max: 120,
     step: 1,
+    unit: '分',
   },
   {
     key: 'devices.midi',
     type: 'boolean',
     title: 'MIDI',
     category: 'devices',
+    help: 'MIDI 機器からの入力を受け付け、割り当てたコマンドを呼ぶ。',
     default: false,
   },
   {
@@ -64,6 +71,7 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     type: 'number',
     title: 'OSC のポート',
     category: 'devices',
+    help: 'OSC を受け取る UDP のポート番号。0 にすると受け取らない。',
     default: 0,
     min: 0,
     max: 65535,
@@ -74,6 +82,7 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     type: 'enum',
     title: 'OSC の受信元',
     category: 'devices',
+    help: 'OSC を受け取る相手。「この PC」はこの PC の中だけ、「LAN」は同じネットワークの機器からも受け取る。',
     default: 'local',
     options: [
       { value: 'local', label: 'この PC' },
@@ -103,6 +112,8 @@ export const schemaError = (s: SettingSchema, owner?: string): string | undefine
   if (!KEY.test(s.key)) return `${s.key}: キーは「範囲.名前」の形にする`;
   if (owner && !s.key.startsWith(`${owner}.`)) return `${s.key}: アプリ ${owner} の項目は「${owner}.」で始める`;
   if (!s.title) return `${s.key}: 名前が無い`;
+  if (s.help !== undefined && !s.help.trim()) return `${s.key}: help が空`;
+  if (s.type === 'number' && s.unit !== undefined && !s.unit.trim()) return `${s.key}: unit が空`;
   const category = s.category ?? owner;
   if (!category) return `${s.key}: カテゴリが無い`;
   if (category !== owner && !SYSTEM_CATEGORIES.some((c) => c.id === category)) return `${s.key}: カテゴリ ${category} が無い`;
@@ -153,6 +164,16 @@ export const resetSetting = (doc: SettingsDoc, key: string): SettingsDoc => {
   return { ...doc, values };
 };
 
+/** 版 1 の値を版 2 の項目に移す。真偽だった並び順は enum に、割合（0.5）だったしきい値は % の数にする。 */
+const migrateV1 = (values: Record<string, unknown>): void => {
+  const newest = values['notes.newestFirst'];
+  if (typeof newest === 'boolean') values['notes.order'] = newest ? 'newest' : 'oldest';
+  delete values['notes.newestFirst'];
+  const ratio = values['windows.tearOffRatio'];
+  if (typeof ratio === 'number') values['windows.tearOffThreshold'] = Math.round(ratio * 100);
+  delete values['windows.tearOffRatio'];
+};
+
 /**
  * ファイルから読んだ値を今の形に読み替える。読めない形は空にする。
  * スキーマに無いキーは残す。アプリを外している間に、そのアプリの設定を失わないため（VS Code と同じ）。
@@ -160,8 +181,10 @@ export const resetSetting = (doc: SettingsDoc, key: string): SettingsDoc => {
 export const migrateSettings = (raw: unknown): SettingsDoc => {
   if (!raw || typeof raw !== 'object') return emptySettings();
   const r = raw as { version?: unknown; values?: unknown };
-  if (r.version !== 1 || !r.values || typeof r.values !== 'object' || Array.isArray(r.values)) return emptySettings();
-  return { version: 1, values: { ...(r.values as Record<string, unknown>) } };
+  if ((r.version !== 1 && r.version !== 2) || !r.values || typeof r.values !== 'object' || Array.isArray(r.values)) return emptySettings();
+  const values = { ...(r.values as Record<string, unknown>) };
+  if (r.version === 1) migrateV1(values);
+  return { version: 2, values };
 };
 
 /** 項目のあるカテゴリだけを、システムのカテゴリ、アプリのカテゴリの順に並べる。アプリのカテゴリはアプリの名前とアイコンを使う。 */

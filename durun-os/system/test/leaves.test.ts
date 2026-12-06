@@ -93,7 +93,7 @@ const counterApp = (id: string, extra: Partial<AppManifest> = {}): AppModule<App
   },
 });
 
-const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0, settings: { version: 1, values: {} } });
+const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0, settings: { version: 2, values: {} } });
 const intent: Intent = { action: 'view', type: 'x' };
 const noop = (): void => undefined;
 const slot = (): HTMLElement => {

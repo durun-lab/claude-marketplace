@@ -119,7 +119,7 @@ const outsideRatio = (g: Grab, ev: PointerEvent): number => {
 };
 const pointerOut = (ev: PointerEvent): boolean => ev.clientX < 0 || ev.clientY < 0 || ev.clientX >= window.innerWidth || ev.clientY >= window.innerHeight;
 /** ポインタが画面の外にあり、窓が設定の割合よりはみ出したら切り離す。戻すのは、ポインタが画面に戻り、はみ出しが次の割合を割ったとき。 */
-const tearOffRatio = (): number => Number(setting('windows.tearOffRatio'));
+const tearOffRatio = (): number => Number(setting('windows.tearOffThreshold')) / 100;
 const TEAR_BACK = 0.3;
 const newWinId = (): string => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
