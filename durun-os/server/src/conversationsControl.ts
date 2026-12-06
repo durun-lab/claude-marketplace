@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
-import { openOsTerminal, type PlatformEnv, readSessionRecords, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
+import { createLivenessJudge, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
@@ -14,23 +14,46 @@ import type { Hooks } from './hooks.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, toDelivery } from './deliveryQueue.ts';
-import { clearItem, type ConversationList, factsOf, type History, isBusy, isReleased, type Live, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
+import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, type History, isBusy, isReleased, type Live, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
 /** 止まり終えを待つ上限。端末で /exit した直後の引き取りも、この間に止まり終えれば通す。 */
 const EXIT_WAIT_MS = 5_000;
 
+/** OS の端末へ渡してから、端末の claude の記録が現れるまで待つ上限。過ぎたら端末は開かなかったとみなす。 */
+const TERMINAL_START_MS = 3_600_000;
+/** 読めないセッション記録を読み直すまでの間。Claude Code が書き直し終えるのを待つ。 */
+const RECORD_REREAD_MS = 200;
+/** 止まったのを見てから探し直すまでの間。同じ会話を開き直すプロセスが起動し終えるのを待つ。 */
+const RESCAN_MS = 1_500;
+/** 探しては待つ回数の上限。開き直しが続くなら断る。 */
+const SCAN_ROUNDS = 4;
+
+/** 端末のプロセスを探した 1 回分の材料。records には記録と --resume で見つけたプロセスの両方の判定が入る。 */
+export type TerminalScan = { claudeSessionId: string; at: number; resumers: number[]; records: RecordLiveness[] };
+
 /** 引き取りと端末で続けるが使う OS の手続き。テストは偽物を渡す。 */
 export type Handover = {
-  records: () => SessionRecord[];
-  waitForExit: (r: SessionRecord, timeoutMs: number) => Promise<boolean>;
+  /** セッション記録と、読めなかった記録の数。 */
+  records: () => { records: SessionRecord[]; unreadable: number };
+  /** その session id を --resume で開いている claude の PID。問い合わせに失敗したら undefined。 */
+  resumers: (claudeSessionId: string) => Promise<number[] | undefined>;
+  /** 記録かプロセスの生死。一覧の「端末で動いている」と同じ判定を渡す。 */
+  liveness: (r: Pick<SessionRecord, 'pid' | 'startedAtMs'>) => Promise<RecordLiveness>;
+  waitForExit: (r: Pick<SessionRecord, 'pid' | 'startedAtMs'>, timeoutMs: number) => Promise<boolean>;
+  /** サーバー自身が OS の端末を開く（呼び手が起動しないとき。session-check など）。 */
   openTerminal: (opts: { cwd: string; claudeSessionId: string }) => Promise<void>;
+  /** OS の端末を開く起動の中身。扱えない OS なら undefined。 */
+  terminalCommand: (opts: { cwd: string; claudeSessionId: string }) => OsTerminalLaunch | undefined;
 };
 
-const defaultHandover = (platform: PlatformEnv): Handover => ({
-  records: () => readSessionRecords(platform),
+export const defaultHandover = (platform: PlatformEnv, liveness: LivenessJudge = createLivenessJudge(platform)): Handover => ({
+  records: () => readSessionRecordsDetailed(platform),
+  resumers: (id) => resumingPids(platform, id),
+  liveness,
   waitForExit: (r, ms) => waitForExit(platform, r, ms),
   openTerminal: (opts) => openOsTerminal(platform, opts),
+  terminalCommand: (opts) => osTerminalCommand(platform, opts),
 });
 
 /** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。 */
@@ -54,6 +77,10 @@ type Deps = {
   /** 見るだけの会話の一覧。引き取る相手を探す。 */
   observed?: Observed;
   handover?: Handover;
+  /** OS の端末へ渡してから、端末の claude の記録を待つ上限（ミリ秒）。テストは縮める。 */
+  terminalStartMs?: number;
+  /** 止まったのを見てから探し直すまでの間（ミリ秒）。テストは縮める。 */
+  rescanMs?: number;
   /** durun-os の端末。無ければ「durun-os の端末で続ける」を断る。 */
   terminals?: Terminals;
   /** 端末で claude を起動するコマンド。テストは差し替える。 */
@@ -94,6 +121,8 @@ export const createConversationsControl = (deps: Deps) => {
   const lastExit = new Map<string, string | undefined>();
   /** conversation_reset の理由。次に届く新しい id の init を、この理由で列に足す。 */
   const resets = new Map<string, string>();
+  /** ターンの途中で compact_boundary が届いた会話。ターンの終わりに履歴を会話ログから読み直す。 */
+  const compacted = new Set<string>();
   let list: ConversationList | undefined;
   /** プロセスが止まり終えるのを待っている手続き（端末で続ける）。 */
   const exitWaiters = new Map<string, (() => void)[]>();
@@ -138,7 +167,8 @@ export const createConversationsControl = (deps: Deps) => {
     // サーバーを止めた後に届く事実は、閉じた表に書けないので捨てる。次の起動の突き合わせが拾う。
     if (closing) return;
     deps.hooks?.feed(id, e);
-    if (e.kind === 'hook' || e.kind === 'compact' || e.kind === 'authFailed') return;
+    if (e.kind === 'compact') return void compacted.add(id);
+    if (e.kind === 'hook' || e.kind === 'authFailed') return;
     if (e.kind === 'identity' || e.kind === 'rateLimit') return onAccountFact(id, e);
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
@@ -168,9 +198,14 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'result') {
       // 戻った先からの続きが会話ログに書かれたので、次からは今の葉で読めばよい。
       if (running.get(id)?.resumedAt) deps.store.clearRewind(id);
-      changed(id, { state: 'idle', ...(e.error ? { reason: e.error } : {}) });
-      void queue.verify(id).catch(() => undefined);
-      return void refreshTitle(id);
+      const finish = (): void => {
+        changed(id, { state: 'idle', ...(e.error ? { reason: e.error } : {}) });
+        void queue.verify(id).catch(() => undefined);
+        void refreshTitle(id);
+      };
+      // compact の境界と要約はストリームの項目にならず、会話ログにだけ載る。入力待ちを知らせる前に、手元の履歴を会話ログから読み直す。
+      if (compacted.delete(id)) return void deps.history.reload(id).catch(() => undefined).then(finish);
+      return finish();
     }
     running.delete(id);
     // exit はプロセスが止まり終えた知らせなので、ここで書き手を none に戻す。
@@ -426,10 +461,80 @@ export const createConversationsControl = (deps: Deps) => {
     }
   };
 
-  /** その session id を動かしている端末のプロセスが、全部止まり終えるのを待つ。1 つでも残れば false。 */
-  const terminalGone = async (claudeSessionId: string): Promise<boolean> => {
-    for (const r of handover.records().filter((x) => x.sessionId === claudeSessionId)) if (!(await handover.waitForExit(r, EXIT_WAIT_MS))) return false;
-    return true;
+  /** 記録を読む。書き途中で読めないものがあれば 1 度だけ読み直し、それでも読めなければ断る（止まったとみなさない）。 */
+  const readRecords = async (): Promise<SessionRecord[]> => {
+    let read = handover.records();
+    if (read.unreadable) {
+      await new Promise((r) => setTimeout(r, RECORD_REREAD_MS));
+      read = handover.records();
+    }
+    if (read.unreadable) throw new Refused('読めないセッション記録があります。少し待ってから引き取ってください');
+    return read.records;
+  };
+
+  /**
+   * その session id を動かしている端末のプロセスが、全部止まり終えるのを待つ。1 つでも残れば false。
+   * 記録に加えて --resume の引数からもプロセスを探す。端末の claude は記録を書く前や書き直す間があり、記録だけでは見落とすため。
+   */
+  /** 今その session id を動かしているプロセスを探し、判定の材料を返す。待たない。 */
+  const scanTerminal = async (claudeSessionId: string): Promise<TerminalScan> => {
+    const pids = await handover.resumers(claudeSessionId);
+    if (!pids) throw new Refused('端末のプロセスを確かめられませんでした');
+    const records = (await readRecords()).filter((x) => x.sessionId === claudeSessionId);
+    const targets: Pick<SessionRecord, 'pid' | 'startedAtMs'>[] = [...records, ...pids.filter((pid) => !records.some((r) => r.pid === pid)).map((pid) => ({ pid }))];
+    const judged = await Promise.all(targets.map((t) => handover.liveness(t)));
+    return { claudeSessionId, at: now(), resumers: pids, records: judged };
+  };
+
+  /** 引き取りと端末で続けるが最後に見た材料。session-check が、断った・通した理由を結果に出すために読む。 */
+  const lastScan = new Map<string, TerminalScan[]>();
+
+  /**
+   * その session id を動かしている端末のプロセスが、全部止まり終えるのを待つ。1 つでも残れば false。
+   * 記録に加えて --resume の引数からもプロセスを探す。端末の claude は記録を書く前や書き直す間があり、記録だけでは見落とすため。
+   * 止まったのを見たら、少し置いてから探し直す。止まった直後に別のプロセスが同じ会話を開き直していることがある（信頼の確認の後など）。
+   */
+  const terminalGone = async (claudeSessionId: string, id: string): Promise<boolean> => {
+    const scans: TerminalScan[] = [];
+    lastScan.set(id, scans);
+    let exited = false;
+    for (let round = 0; round < SCAN_ROUNDS; round++) {
+      const scan = await scanTerminal(claudeSessionId);
+      scans.push(scan);
+      const alive = scan.records.filter((r) => r.alive);
+      if (!alive.length) {
+        if (!exited) return true;
+        exited = false;
+        await new Promise((r) => setTimeout(r, rescanMs));
+        continue;
+      }
+      terminalSeen(claudeSessionId);
+      for (const t of alive) if (!(await handover.waitForExit(t, EXIT_WAIT_MS))) return false;
+      exited = true;
+    }
+    return false;
+  };
+
+  /** OS の端末へ渡し、端末の claude をまだ見ていない会話。記録が無くても止まったとはみなさない。 */
+  const opening = new Map<string, NodeJS.Timeout>();
+  const terminalStartMs = deps.terminalStartMs ?? TERMINAL_START_MS;
+  const rescanMs = deps.rescanMs ?? RESCAN_MS;
+  const stopOpening = (id: string): void => {
+    clearTimeout(opening.get(id));
+    opening.delete(id);
+  };
+  const startOpening = (id: string): void => {
+    stopOpening(id);
+    const timer = setTimeout(() => {
+      opening.delete(id);
+      list?.publish(id);
+    }, terminalStartMs);
+    timer.unref();
+    opening.set(id, timer);
+  };
+  /** 端末の claude の記録かプロセスを見た。以後は記録が無ければ止まったとみなす。 */
+  const terminalSeen = (claudeSessionId: string): void => {
+    for (const row of deps.store.all()) if (row.claudeSessionId === claudeSessionId && opening.has(row.id)) stopOpening(row.id);
   };
 
   /** 持つセッションのプロセスを止め、exit が届くまで待つ。 */
@@ -452,7 +557,8 @@ export const createConversationsControl = (deps: Deps) => {
       if (!row) throw new NotFound(id);
       if (!transcriptOf(deps.store, deps.platform, row)) throw new Refused('会話ログが見つかりません');
       if (!(await durunTerminalGone(id))) throw new Refused(new WriterBusy('terminal').message);
-      if (!(await terminalGone(row.claudeSessionId))) throw new Refused('端末で動いています。終了すると引き取れます');
+      if (!(await terminalGone(row.claudeSessionId, id))) throw new Refused('端末で動いています。終了すると引き取れます');
+      if (opening.has(id)) throw new Refused(AWAITING_TERMINAL);
       if (table) deps.store.endSegment(id, row.claudeSessionId);
       else {
         deps.store.insert({ ...row, updatedAt: now() });
@@ -473,7 +579,7 @@ export const createConversationsControl = (deps: Deps) => {
     const w = writers.row(id);
     if (w?.kind !== 'terminal') return true;
     if (w.terminal && deps.terminals?.get(w.terminal)?.alive) return false;
-    if (w.pid !== undefined && !(await handover.waitForExit({ pid: w.pid, sessionId: '', cwd: '', updatedAt: 0 }, EXIT_WAIT_MS))) return false;
+    if (w.pid !== undefined && !(await handover.waitForExit({ pid: w.pid }, EXIT_WAIT_MS))) return false;
     writers.release(id, 'terminal');
     return true;
   };
@@ -522,7 +628,18 @@ export const createConversationsControl = (deps: Deps) => {
   deps.terminals?.onExit((info) => void terminalExited(info).catch(() => undefined));
 
   /** 端末で続ける。持つセッションを止め、止まり終えてから durun-os の端末か OS の端末で claude --resume を開く。 */
-  const release = (id: string, to: 'terminal' | 'external', size: { cols: number; rows: number } = DEFAULT_SIZE): Promise<PtyInfo | undefined> =>
+  /** 呼び手が OS の端末を起動できなかった。端末へ渡す前に戻す。 */
+  const abortRelease = (id: string): void => {
+    const row = deps.store.get(id);
+    if (!row) throw new NotFound(id);
+    if (!isReleased(deps.store, row) || !opening.has(id)) throw new Refused('端末へ渡している途中ではありません');
+    stopOpening(id);
+    deps.store.endSegment(id, row.claudeSessionId);
+    changed(id);
+  };
+
+  /** launcher が caller なら OS の端末を起動せず、起動の中身を返す（前面にいるホストが起動する）。 */
+  const release = (id: string, to: 'terminal' | 'external', size: { cols: number; rows: number } = DEFAULT_SIZE, launcher: 'server' | 'caller' = 'server'): Promise<PtyInfo | { launch: OsTerminalLaunch } | undefined> =>
     once(id, async () => {
       if (to === 'terminal' && !deps.terminals) throw new Refused('durun-os の端末がありません。OS の端末で続けてください');
       const row = deps.store.get(id);
@@ -531,7 +648,7 @@ export const createConversationsControl = (deps: Deps) => {
       if (isReleased(deps.store, row)) throw new Refused('もう端末で続けています');
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
       if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
-      if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId))) throw new Refused('プロセスが止まり終えませんでした');
+      if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId, id))) throw new Refused('プロセスが止まり終えませんでした');
       if (to === 'terminal') {
         const mark = markOf((await deps.history.page(id).catch(() => undefined))?.items ?? []);
         const info = openInTerminal(id, size, mark);
@@ -539,10 +656,22 @@ export const createConversationsControl = (deps: Deps) => {
         changed(id);
         return info;
       }
+      if (launcher === 'caller') {
+        // 前面にいる呼び手（ホスト）が起動すると、端末の窓が前に出る。サーバーは裏のプロセスなので、ここで起動すると裏に開く。
+        const launch = handover.terminalCommand({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
+        if (!launch) throw new Refused('この OS の端末はまだ扱えません');
+        deps.store.endSegment(id, row.claudeSessionId, 'release');
+        startOpening(id);
+        changed(id);
+        return { launch };
+      }
       deps.store.endSegment(id, row.claudeSessionId, 'release');
+      // 端末の窓が開き、claude が記録を書くまでには間がある（信頼の確認で止まることもある）。その間の引き取りを断る。
+      startOpening(id);
       try {
         await handover.openTerminal({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
       } catch (e) {
+        stopOpening(id);
         deps.store.endSegment(id, row.claudeSessionId);
         throw new Refused(`端末を開けませんでした: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
@@ -552,6 +681,16 @@ export const createConversationsControl = (deps: Deps) => {
     });
 
   return {
+    /** OS の端末へ渡し、端末の claude をまだ見ていない会話か。 */
+    openingTerminal: (id: string): boolean => opening.has(id),
+    terminalSeen,
+    abortRelease,
+    /** 引き取りの判定の材料。now は今探した結果（待たない）、last は最後の引き取りか端末で続けるが見た結果。 */
+    liveness: async (id: string): Promise<{ opening: boolean; now: TerminalScan; last: TerminalScan[] }> => {
+      const row = deps.store.get(id) ?? deps.observed?.get(id);
+      if (!row) throw new NotFound(id);
+      return { opening: opening.has(id), now: await scanTerminal(row.claudeSessionId), last: lastScan.get(id) ?? [] };
+    },
     /** durun-os の端末で続けている会話の端末の id。サーバーを起こし直して端末を失っていても、書き手が残る間は返す。 */
     terminalOf: (id: string): string | undefined => {
       const w = writers.row(id);
@@ -605,6 +744,7 @@ export const createConversationsControl = (deps: Deps) => {
     /** サーバーを止めるとき。プロセスは止め、次の送信で resume する。 */
     closeAll: (): void => {
       closing = true;
+      for (const id of [...opening.keys()]) stopOpening(id);
       for (const r of running.values()) r.proc.close();
       deps.hooks?.close();
     },

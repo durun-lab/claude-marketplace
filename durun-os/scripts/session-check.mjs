@@ -279,6 +279,23 @@ const interruptFlow = async (s) => {
   return `止まるまでに書き途中 ${s.drafts.get(c.id)} 回`;
 };
 
+/** 引き取りの判定の材料を 1 行にする。part が now なら今探した結果、last なら最後の引き取りが見た結果。 */
+const liveness = async (s, id, part = 'now') => {
+  const fmt = (scan) => `[${scan.records.map((r) => `pid ${r.pid} ${r.alive ? '生' : '死'}（signal ${r.signal}, 記録の開始 ${r.startedAtMs ?? '-'}, OS の開始 ${r.osStartMs ?? '-'}）`).join(' / ') || '無し'}、--resume ${scan.resumers.join(',') || '無し'}]`;
+  try {
+    const v = await s.call('GET', `/api/host/conversations/${id}/liveness`);
+    return part === 'now' ? `opening ${v.opening} ${fmt(v.now)}` : v.last.map(fmt).join(' → ') || '無し';
+  } catch (e) {
+    return `読めませんでした（${e.message}）`;
+  }
+};
+
+/** 人の操作を頼む案内。BEL で音を鳴らし、罫線で囲んでほかの出力に埋もれないようにする。 */
+const announce = (lines) => {
+  const rule = '━'.repeat(40);
+  process.stdout.write(`\x07\n${rule}\n${lines.map((l) => `　▶ ${l}`).join('\n')}\n${rule}\n\n`);
+};
+
 const handoverFlow = async (s) => {
   const c = await startConversation(s, 'default');
   const m = mark(s, c.id);
@@ -286,15 +303,26 @@ const handoverFlow = async (s) => {
   await s.waitFor('最初のターンの終わり', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.turn);
   if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
   await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' });
+  const released = Date.now();
+  const since = () => `${((Date.now() - released) / 1000).toFixed(1)} 秒`;
   await s.waitFor('見るだけになる', () => s.latest.get(c.id)?.ownership === 'observed', 15_000);
-  // 端末の claude がセッション記録を書くと、サーバーの見張りが一覧を読み直して状態が変わる。
-  await s.waitFor('端末の claude が動き出す', () => s.latest.get(c.id)?.state !== 'stopped', LIMIT.human);
-  const refused = await s.call('POST', `/api/host/conversations/${c.id}/adopt`).then(
-    () => undefined,
-    (e) => e.message,
-  );
-  if (!refused) throw new Error('端末で動いている間の引き取りが通りました');
-  console.log('　　開いた端末で /exit を打ってください（3 分待ちます）');
+  // スクリプトは裏のプロセスから動くので、端末の窓は前に出ずタスクバーで点滅することがある。音と目立つ案内で知らせる。
+  announce(['OS の端末を開きました。', 'タスクバーで点滅している端末の窓を開き、信頼の確認が出たら答えてください。', '/exit はまだ打たないでください。']);
+  // 端末へ渡した直後は starting（端末の claude の記録を待つ間）。記録が現れると idle などに変わる。
+  const adoptRefusal = () =>
+    s.call('POST', `/api/host/conversations/${c.id}/adopt`).then(
+      () => undefined,
+      (e) => e.message,
+    );
+  const whileOpening = await adoptRefusal();
+  if (!whileOpening) throw new Error('端末の起動を待つ間の引き取りが通りました');
+  await s.waitFor('端末の claude が動き出す', () => !['stopped', 'starting'].includes(s.latest.get(c.id)?.state), LIMIT.human);
+  const started = since();
+  const before = await liveness(s, c.id);
+  const refused = await adoptRefusal();
+  // 通ってしまったら、サーバーが見た判定の材料（記録・PID・--resume のプロセス・開始時刻）を出して切り分けられるようにする。
+  if (!refused) throw new Error(`端末で動いている間の引き取りが通りました（端末の claude を見たのは渡して ${started} 後）。引き取りの前: ${before}。引き取りが見たもの: ${await liveness(s, c.id, 'last')}`);
+  announce([`端末の claude が動き出しました（渡して ${started} 後）。`, '開いた端末で /exit を打ってください（3 分待ちます）。']);
   await s.waitFor('端末の終了', () => s.latest.get(c.id)?.state === 'stopped', LIMIT.human);
   const adopted = await s.call('POST', `/api/host/conversations/${c.id}/adopt`);
   if (adopted.ownership !== 'owned') throw new Error(`引き取った後も ${adopted.ownership}`);
@@ -306,7 +334,7 @@ const handoverFlow = async (s) => {
   const items = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).items;
   const users = items.filter((i) => i.kind === 'user').length;
   if (users < 2) throw new Error(`履歴の発言が ${users} 件（端末の前と引き取った後の 2 件以上のはず）`);
-  return `断った理由「${refused}」。id ${c.claudeSessionId.slice(0, 8)} のまま、履歴 ${items.length} 件`;
+  return `端末の claude を見たのは渡して ${started} 後。断った理由「${whileOpening}」「${refused}」。id ${c.claudeSessionId.slice(0, 8)} のまま、履歴 ${items.length} 件`;
 };
 
 /** 端末の出力から色や位置の指示を外す。TUI の画面の文字を探すため。 */
@@ -442,14 +470,19 @@ const rewindFlow = async (s, ctx) => {
   if (text() !== '二') throw new Error(`2 回目の書き込みの後のファイルが「${text()}」`);
   const users = (await historyOf(s, c.id)).filter((i) => i.kind === 'user');
   const second = users.at(-1);
+  if (!second) throw new Error('履歴に発言がありません');
   await op(s, c.id, 'rewind', { to: second.id, files: true, as: 'inPlace' });
   if (text() !== '一') throw new Error(`rewind の後のファイルが「${text()}」（期待「一」）`);
   if ((await historyOf(s, c.id)).some((i) => i.id === second.id)) throw new Error('戻った先の発言が履歴に残っています');
   await turn(s, c.id, PROMPTS.held);
   const after = await historyOf(s, c.id);
   if (after.some((i) => i.id === second.id)) throw new Error('続きを話した後、捨てた枝が今の枝に戻りました');
-  // fork した会話で、写してきた発言へのファイルの rewind は断る。
-  const copied = (await historyOf(s, ctx.fork.id)).filter((i) => i.kind === 'user').at(-2);
+  // fork した会話で、写してきた発言（分かれ目の項目より前の発言）へのファイルの rewind は断る。
+  if (!ctx.fork) throw new Error('fork の項目が通っていないので、fork より前の確かめができません');
+  const forked = await historyOf(s, ctx.fork.id);
+  const point = forked.find((i) => i.id === ctx.fork.origin.at);
+  const copied = point && forked.filter((i) => i.kind === 'user' && i.seq < point.seq).at(-1);
+  if (!copied) throw new Error(`fork 先の履歴に写してきた発言がありません: ${forked.map((i) => i.kind).join(', ')}`);
   const refused = await op(s, ctx.fork.id, 'rewind', { to: copied.id, files: true, as: 'inPlace' }).then(() => undefined, (e) => e.message);
   if (!refused?.includes('分岐より前')) throw new Error(`fork より前へのファイルの rewind を断りませんでした: ${refused ?? '通った'}`);
   return `ファイルは「二」→「一」、続きの後の履歴 ${after.length} 件。fork より前は「${refused.split(': ').at(-1)}」で断った`;

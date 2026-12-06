@@ -4,7 +4,10 @@ import {
   claudeConfigDir,
   defaultShell,
   findTranscript,
+  createLivenessJudge,
   isPidAlive,
+  recordLiveness,
+  launchEnv,
   isRecordAlive,
   isSameProcess,
   killProcessTree,
@@ -15,7 +18,10 @@ import {
   processStartTime,
   projectDirName,
   readSessionRecords,
+  readSessionRecordsDetailed,
   resolveClaudeExecutable,
+  resumersCommand,
+  resumingPids,
   resolveTranscriptPath,
   runCommand,
   sessionRecordsDir,
@@ -164,15 +170,83 @@ test('PID が居るかはシグナル 0 で確かめ、EPERM も居るとみな�
 test('記録のプロセスの生死: 開始時刻が大きくずれていれば PID の再利用として止まったとみなす', async () => {
   const t = Date.parse('2026-12-06T01:00:00Z');
   const run = async () => '2026-12-06T01:00:03.0000000Z';
-  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t }, run), true);
-  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t - 60_000 }, run), false);
-  assert.equal(await isRecordAlive(win, { pid: 9 }, run), true);
+  const here = () => undefined;
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t }, run, Date.now, here), true);
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t - 60_000 }, run, Date.now, here), false);
+  assert.equal(await isRecordAlive(win, { pid: 9 }, run, Date.now, here), true);
+});
+
+test('記録のプロセスの生死: 居ないと言えるのはシグナル 0 の ESRCH だけ。開始時刻の問い合わせの失敗は動いているとみなす', async () => {
+  const here = () => undefined;
+  const gone = () => {
+    throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  const fails = async (): Promise<string> => {
+    throw new Error('PowerShell が時間切れ');
+  };
+  // 混んだ PC で Get-Process が失敗しても、止まったとはみなさない（引き取りで書き手を 2 つにしない）。
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: 1 }, fails, Date.now, here), true);
+  const ran: string[] = [];
+  assert.equal(await isRecordAlive(win, { pid: 9 }, async (f) => (ran.push(f), ''), Date.now, gone), false);
+  assert.deepEqual(ran, []);
+});
+
+test('生死の判定は 1 つの規則で、材料を添えて返す。一覧が使う判定は開始時刻を PID ごとに覚え、居なくなったら忘れる', async () => {
+  const t = Date.parse('2026-12-06T01:00:00Z');
+  let alive = true;
+  const signal = () => {
+    if (!alive) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  const ran: string[] = [];
+  const run = async (f: string) => (ran.push(f), '2026-12-06T01:00:01.0000000Z');
+  const judge = createLivenessJudge(win, run, Date.now, signal);
+  const rec = { pid: 9, startedAtMs: t };
+  const once = await judge(rec);
+  assert.deepEqual(once, { pid: 9, startedAtMs: t, alive: true, signal: true, osStartMs: t + 1000 });
+  assert.deepEqual(await recordLiveness(win, rec, run, Date.now, signal), once);
+  await judge(rec);
+  assert.equal(ran.length, 2);
+  // PID の再利用（開始時刻が大きく違う）は、どちらの判定でも止まったとみなす。
+  assert.equal((await judge({ pid: 9, startedAtMs: t - 60_000 })).alive, false);
+  assert.equal(await isRecordAlive(win, { pid: 9, startedAtMs: t - 60_000 }, run, Date.now, signal), false);
+  alive = false;
+  assert.deepEqual(await judge(rec), { pid: 9, startedAtMs: t, alive: false, signal: false });
+  alive = true;
+  await judge(rec);
+  assert.equal(ran.length, 4);
+});
+
+test('--resume で会話を開いている claude を、記録に頼らずプロセスの引数から探す', async () => {
+  const id = '9c07ac10-c0c7-4fbc-975c-67be5a0ab975';
+  const w = resumersCommand(win, id);
+  assert.equal(w.file, 'powershell');
+  assert.match(w.args.at(-1) ?? '', /Win32_Process -Filter "CommandLine like '%--resume 9c07ac10-c0c7-4fbc-975c-67be5a0ab975%'"/);
+  // PowerShell 自身と Windows Terminal の窓は、同じ文字を引数に持っても数えない。
+  const winOut = `101 claude.exe\r\n202 powershell.exe\r\n303 WindowsTerminal.exe\r\n404 node.exe\r\n`;
+  assert.deepEqual(await resumingPids(win, id, async () => winOut, 1), [101, 404]);
+  assert.deepEqual(resumersCommand(mac, id), { file: 'ps', args: ['-axo', 'pid=,args='] });
+  const macOut = [`  11 /Users/me/.local/bin/claude --resume ${id}`, `  12 /usr/bin/grep --resume ${id}`, `  13 node /opt/claude/cli.js --resume ${id}x`, `  14 node /opt/claude/cli.js --resume=${id}`, `  15 /bin/zsh`].join('\n');
+  assert.deepEqual(await resumingPids(mac, id, async () => macOut, 1), [11, 14]);
+  // 自分自身は数えない。問い合わせの失敗は undefined（動いているかもしれない）。
+  assert.deepEqual(await resumingPids(mac, id, async () => macOut, 11), [14]);
   assert.equal(
-    await isRecordAlive(win, { pid: 9 }, async () => {
-      throw new Error('none');
+    await resumingPids(win, id, async () => {
+      throw new Error('時間切れ');
     }),
-    false,
+    undefined,
   );
+  assert.deepEqual(await resumingPids(win, "x' or 1=1", async () => winOut), []);
+});
+
+test('セッション記録の読みは、書き途中で読めないファイルを数える。消えたファイルは数えない', () => {
+  const read = (f: string): string => {
+    if (f.endsWith('2.json')) return '{"pid":2,"sess';
+    if (f.endsWith('3.json')) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    return JSON.stringify({ pid: 1, sessionId: 'a', cwd: '/w' });
+  };
+  const got = readSessionRecordsDetailed(mac, () => ['1.json', '2.json', '3.json'], read);
+  assert.deepEqual(got.records.map((r) => r.sessionId), ['a']);
+  assert.equal(got.unreadable, 1);
 });
 
 test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度確かめる', async () => {
@@ -193,8 +267,11 @@ test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度
     if (!alive) throw new Error('gone');
     return '2026-12-06T01:00:00.0000000Z';
   };
-  assert.equal(await waitForExit(win, { pid: 9 }, 5_000, winRun), true);
-  assert.deepEqual(calls, ['powershell (Get-Process', 'powershell Wait-Process 10000', 'powershell (Get-Process']);
+  const signal = () => {
+    if (!alive) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  assert.equal(await waitForExit(win, { pid: 9 }, 5_000, winRun, Date.now, signal), true);
+  assert.deepEqual(calls, ['powershell (Get-Process', 'powershell Wait-Process 10000']);
 
   // Mac: caffeinate が時間切れで切られ、まだ生きていれば false。
   const nowMs = Date.parse('2026-12-06T10:00:00Z');
@@ -202,25 +279,30 @@ test('止まり終え待ち: OS に終わりを待たせ、最後にもう一度
     if (file === 'caffeinate') throw new Error('timeout');
     return '60\n';
   };
-  assert.equal(await waitForExit(mac, { pid: 9, startedAtMs: nowMs - 60_000 }, 1_000, macRun, () => nowMs), false);
-  // 初めから居なければ、待つコマンドを起動しない。
+  const here = () => undefined;
+  assert.equal(await waitForExit(mac, { pid: 9, startedAtMs: nowMs - 60_000 }, 1_000, macRun, () => nowMs, here), false);
+  // 初めから居なければ、待つコマンドも開始時刻の問い合わせも起動しない。
   const none: string[] = [];
-  assert.equal(
-    await waitForExit(mac, { pid: 9 }, 1_000, async (f) => {
-      none.push(f);
-      throw new Error('none');
-    }),
-    true,
-  );
-  assert.deepEqual(none, ['ps']);
+  const gone = () => {
+    throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+  };
+  assert.equal(await waitForExit(mac, { pid: 9 }, 1_000, async (f) => (none.push(f), ''), Date.now, gone), true);
+  assert.deepEqual(none, []);
 });
 
-test('OS の端末で続けるコマンド: Windows は Windows Terminal、無ければ cmd の start。Mac は Terminal.app', () => {
-  const w: PlatformEnv = { ...win, env: { ...win.env, LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' } };
+test('OS の端末で続けるコマンド: Windows は cmd の start を通して Windows Terminal（無ければ claude を直に）。Mac は Terminal.app を前に出す', () => {
+  const w: PlatformEnv = { ...win, env: { ...win.env, LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', COMSPEC: 'C:\\Windows\\system32\\cmd.exe' } };
   const exe = 'C:\\Users\\me\\.local\\bin\\claude.exe';
   const wt = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe';
-  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe || p === wt), { file: wt, args: ['-d', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w' });
-  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe), { file: 'cmd.exe', args: ['/c', 'start', '/D', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w' });
+  const unsetEnv = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_PID'];
+  // start（ShellExecute）は前面のプロセスから呼ばれると、開いた窓に前面へ出る権利を渡す。作業ディレクトリは起動の cwd で渡す。
+  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe || p === wt), { file: 'C:\\Windows\\system32\\cmd.exe', args: ['/c', 'start', wt, '-d', 'E:\\w', exe, '--resume', 'abc'], cwd: 'E:\\w', unsetEnv });
+  assert.deepEqual(osTerminalCommand({ ...w, env: { ...w.env, COMSPEC: undefined } }, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === exe), { file: 'cmd.exe', args: ['/c', 'start', exe, '--resume', 'abc'], cwd: 'E:\\w', unsetEnv });
+  // 空白を含むパスは、start が最初の引用符付きの語を題名とみなすので 2 度並べる（VS Code と同じ）。
+  const spaced = 'C:\\Program Files\\claude\\claude.exe';
+  assert.deepEqual(osTerminalCommand(w, { cwd: 'E:\\w', claudeSessionId: 'abc' }, () => false)?.args, ['/c', 'start', 'claude', '--resume', 'abc']);
+  assert.deepEqual(osTerminalCommand({ ...w, env: { ...w.env, PATH: 'C:\\Program Files\\claude' } }, { cwd: 'E:\\w', claudeSessionId: 'abc' }, (p) => p === spaced)?.args, ['/c', 'start', spaced, spaced, '--resume', 'abc']);
+  assert.deepEqual(launchEnv({ PATH: 'x', CLAUDECODE: '1' }, { unsetEnv }), { PATH: 'x' });
   const m = osTerminalCommand(mac, { cwd: "/Users/me/it's \"x\"", claudeSessionId: 'abc' }, (p) => p === '/Users/me/.local/bin/claude');
   assert.equal(m?.file, 'osascript');
   assert.equal(m?.args[1], `tell application "Terminal" to do script "cd '/Users/me/it'\\\\''s \\"x\\"' && '/Users/me/.local/bin/claude' --resume 'abc'"`);

@@ -157,14 +157,14 @@ const setup = (o: { dataDir?: string; writerAlive?: boolean; gone?: boolean } = 
   const terminals = createTerminals({ bus, spawn: pty.spawn, flushMs: 1 });
   const commands: TerminalLaunchOptions[] = [];
   const state = { gone: o.gone ?? true };
-  const handover: Handover = { records: () => [], waitForExit: async () => state.gone, openTerminal: async () => undefined };
+  const handover: Handover = { records: () => ({ records: [], unreadable: 0 }), resumers: async () => [], liveness: async (r) => ({ pid: r.pid, alive: true, signal: true }), waitForExit: async () => state.gone, openTerminal: async () => undefined, terminalCommand: () => undefined };
   const service = createConversations({
     dataDir: o.dataDir ?? join(dir, 'data'),
     bus,
     driver: fake.driver,
     platform,
     titleOf: async () => undefined,
-    observed: { sessions: async () => [], records: () => [], alive: () => true },
+    observed: { sessions: async () => [], records: () => [] },
     handover,
     terminals,
     terminalCommand: (opts) => (commands.push(opts), { file: 'claude', args: ['--resume', opts.claudeSessionId], cwd: opts.cwd, env: { DURUN_OS_CONVERSATION: opts.conversation } }),

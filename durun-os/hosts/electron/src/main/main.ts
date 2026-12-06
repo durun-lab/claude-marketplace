@@ -5,7 +5,7 @@ import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session } from 'electron';
 import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
-import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
@@ -15,6 +15,7 @@ import { createCommandLink } from './commandLink.ts';
 import { createDevLink } from './devLink.ts';
 import { devIndexHtml } from './devAssets.ts';
 import { createOuters } from './outer.ts';
+import { launchOsTerminal } from './osTerminal.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
 import { linkServer } from './serverLink.ts';
@@ -266,7 +267,18 @@ const registerIpc = (): void => {
   ipcMain.handle('accounts:add', (_e, opts: AddAccountOptions) => link.conversations('POST', ACCOUNT_PATHS.root, opts));
   ipcMain.handle('accounts:remove', async (_e, id: string) => void (await link.conversations('POST', `${ACCOUNT_PATHS.prefix}${encodeURIComponent(id)}/remove`, {})));
   ipcMain.handle('conversations:adopt', (_e, id: string) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/adopt`, {}));
-  ipcMain.handle('conversations:release', async (_e, id: string, to: 'terminal' | 'external') => void (await link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/release`, { to })));
+  ipcMain.handle('conversations:release', async (_e, id: string, to: 'terminal' | 'external') => {
+    const base = `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}`;
+    // OS の端末は、人間がボタンを押した直後で前面にいるこのプロセスから起動し、窓を前に出す。
+    const r = (await link.conversations('POST', `${base}/release`, { to, ...(to === 'external' ? { launcher: 'caller' } : {}) })) as { launch?: OsTerminalLaunch };
+    if (!r.launch) return;
+    try {
+      await launchOsTerminal(r.launch);
+    } catch (e) {
+      await link.conversations('POST', `${base}/release-abort`, {}).catch(() => undefined);
+      throw new Error(`端末を開けませんでした: ${(e as Error).message}`);
+    }
+  });
   ipcMain.handle('conversations:page', (_e, id: string, opts: PageOptions) => {
     const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);
