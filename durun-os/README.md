@@ -10,10 +10,15 @@ pnpm install
 pnpm start      # サーバー（7340）とホストを起動する
 pnpm sandbox    # データと CLAUDE_CONFIG_DIR を一時ディレクトリに分けて起動する（7341）
 pnpm agent      # sandbox の間に別のターミナルで。セッションの代わりに MCP から durun-os browser の命令を呼ぶ
+pnpm session-check  # 本物の claude で、会話を始めて送り、書き途中が流れ、サーバーを起こし直しても履歴が出るかを確かめる（7362）
 pnpm check / pnpm test
 ```
 
-セッションのチャットの葉は、いま動いているダッシュボード（7337）の画面を包んで出す。
+セッションのチャットの葉は、durun-os が起動する持つセッション（`docs/session-sdk.md`）の一覧・履歴・送信欄を出す。PATH の `claude` を使い、利用者の設定とログインをそのまま読む。
+
+| 確かめ | 起動の仕方 | 見るところ |
+|---|---|---|
+| 縦の 1 本（本物の claude） | `pnpm session-check [発言]` | 「書き途中」の行が流れ、最後に「通った」と出る。会話ログは `CLAUDE_CONFIG_DIR`（既定 `~/.claude`）の projects に残り、durun-os のデータは一時ディレクトリに置く |
 
 ## 触ってほしいこと
 

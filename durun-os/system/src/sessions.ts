@@ -1,0 +1,43 @@
+// アプリに渡す ctx.host.sessions。読む口は資源の購読と HTTP、書く口は HTTP だけで、どちらもホストの link を通す。
+// 後の単位で入る操作は、どの単位で入るかを理由にして断る。
+import type { HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
+import type { ConversationsLink } from './types.ts';
+
+type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => void };
+
+const notYet = (op: string, unit: string) => (): Promise<never> => Promise.reject(new Error(`${op} はまだ作っていません（単位 ${unit}）`));
+
+export const sessionsHost = (link: ConversationsLink, resources: Resources): SessionsHost => ({
+  list: link.list,
+  watch: (w) => resources.watch('conversations', w as ResourceWatcher<unknown, unknown>),
+  history: {
+    page: (id, opts = {}) => link.page(id, opts),
+    watch: (id, w: ResourceWatcher<HistoryPage, HistoryPatch>) => resources.watch(`conversation/${id}`, w as ResourceWatcher<unknown, unknown>),
+    branches: notYet('branches', 'A'),
+  },
+  // フックはまだ流れてこないので、受け手を覚えるだけにする（単位 E）。
+  hooks: { on: () => undefined },
+  label: notYet('label', 'D'),
+});
+
+export const sessionsControl = (link: ConversationsLink): SessionsControl => ({
+  start: link.start,
+  send: link.send,
+  // 届いたかの知らせは送信の列と一緒に入る（単位 B）。それまでは send の戻り値だけ。
+  onDelivery: () => undefined,
+  commands: notYet('commands', 'D'),
+  command: notYet('command', 'D'),
+  answer: notYet('answer', 'C'),
+  interrupt: notYet('interrupt', 'C'),
+  compact: notYet('compact', 'D'),
+  clear: notYet('clear', 'D'),
+  fork: notYet('fork', 'D'),
+  rewind: notYet('rewind', 'D'),
+  resume: notYet('resume', 'D'),
+  stop: notYet('stop', 'D'),
+  adopt: notYet('adopt', 'F'),
+  release: notYet('release', 'K'),
+  setModel: notYet('setModel', 'D'),
+  setPermissionMode: notYet('setPermissionMode', 'C'),
+});
+

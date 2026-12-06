@@ -3,6 +3,7 @@ import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, Pane
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
+import { sessionsControl, sessionsHost } from './sessions.ts';
 import { settingsHost } from './settingsClient.ts';
 import type { SystemCtx } from './systemCommands.ts';
 import type { Boot, LayoutAction, LeafCounts, ShellApi } from './types.ts';
@@ -197,7 +198,8 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
   const host = {
     storage: caps.has('storage') ? { save } : undefined,
     browserPane: caps.has('browserPane') ? paneHost(leafId, intent.target ?? 'about:blank', register) : undefined,
-    sessions: caps.has('sessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
+    sessions: caps.has('sessions') ? { ...sessionsHost(window.shell.conversations, bus.resources), ...(caps.has('sessions.control') ? sessionsControl(window.shell.conversations) : {}) } : undefined,
+    liveSessions: caps.has('liveSessions') ? { list: () => window.shell.sessions(), base: boot.legacyBase } : undefined,
     resources: caps.has('resources') ? bus.resources : undefined,
     settings: caps.has('settings') ? settingsHost(register) : undefined,
   } as HostFor<AppManifest>;

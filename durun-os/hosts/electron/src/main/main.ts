@@ -3,8 +3,8 @@ import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, ipcMain, net, protocol, screen } from 'electron';
-import type { AppManifest, Rect, SettingValue } from '@durun-os/sdk';
-import { type AppCommands, type HostCall, type HostReply, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import type { AppManifest, PageOptions, Rect, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
+import { type AppCommands, CONVERSATION_PATHS, type HostCall, type HostReply, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
@@ -188,6 +188,13 @@ const registerIpc = (): void => {
   ipcMain.on('win:drop', (_e, id: string, x: number, y: number) => outers.drop(id, x, y));
   ipcMain.on('win:op', (_e, id: string, op: 'minimize' | 'maximize') => outers.op(id, op));
   ipcMain.handle('sessions', () => link.sessions());
+  ipcMain.handle('conversations:list', () => link.conversations('GET', CONVERSATION_PATHS.root));
+  ipcMain.handle('conversations:start', (_e, opts: StartOptions) => link.conversations('POST', CONVERSATION_PATHS.root, opts));
+  ipcMain.handle('conversations:send', (_e, id: string, msg: SendMessage) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/send`, msg));
+  ipcMain.handle('conversations:page', (_e, id: string, opts: PageOptions) => {
+    const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
+    return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);
+  });
   ipcMain.on('ready', (e) => {
     // 起動の計測と試しのスクリプトは、ホストの窓が描き終えたときだけ。
     if (e.sender !== win?.webContents) return;
