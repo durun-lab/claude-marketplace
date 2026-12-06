@@ -38,6 +38,7 @@ const canOf = (live: Live | undefined): Can => ({
   resume: notYet('D'),
   adopt: { no: '持つセッションです' },
   release: isBusy(live?.state) ? { no: '作業中です。ターンが終わると端末で続けられます' } : true,
+  switchAccount: isBusy(live?.state) ? { no: 'ターンの終わりを待つか、中断してください' } : true,
 });
 
 const RUNNING_IN_TERMINAL = '端末で動いています。終了すると引き取れます';
@@ -45,7 +46,7 @@ const RUNNING_IN_TERMINAL = '端末で動いています。終了すると引き
 /** 端末に書き手がいる会話。送ると会話が 2 つの枝に分かれるので、引き取るまでは読むだけにする。 */
 const observedCan = (rec: SessionRecord | undefined): Can => {
   const no = { no: rec ? RUNNING_IN_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
-  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt: rec ? { no: RUNNING_IN_TERMINAL } : true, release: { no: '持つセッションではありません' } };
+  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt: rec ? { no: RUNNING_IN_TERMINAL } : true, release: { no: '持つセッションではありません' }, switchAccount: no };
 };
 
 /** セッション記録の status から状態を出す。知らない値は unknown にする。 */
@@ -58,6 +59,8 @@ const stateOfRecord = (rec: SessionRecord | undefined): ConversationState => {
 export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined): Conversation => ({
   id: row.id,
   ownership: 'observed',
+  // 端末のプロセスは durun-os がアカウントを選んで起動したものではないので、既定と出す。
+  account: 'default',
   state: stateOfRecord(rec),
   claudeSessionId: row.claudeSessionId,
   cwd: row.cwd,
@@ -72,9 +75,10 @@ export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined)
 /** 端末で続けるために手放した会話か。今の id の区切りに release の終わりが書いてある。 */
 export const isReleased = (store: ConversationStore, row: ConversationRow): boolean => store.segments(row.id).find((s) => s.claudeSessionId === row.claudeSessionId)?.endedBy === 'release';
 
-export const toConversation = (row: ConversationRow, live: Live | undefined): Conversation => ({
+export const toConversation = (row: ConversationRow, live: Live | undefined, account = 'default'): Conversation => ({
   id: row.id,
   ownership: 'owned',
+  account,
   state: live?.state ?? 'stopped',
   claudeSessionId: row.claudeSessionId,
   cwd: row.cwd,
@@ -87,11 +91,11 @@ export const toConversation = (row: ConversationRow, live: Live | undefined): Co
   updatedAt: row.updatedAt,
 });
 
-type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined; observed: Observed };
+type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; liveOf: (id: string) => Live | undefined; observed: Observed; accountOf: (id: string) => string };
 
 /** 一覧の資源。持つ会話と見るだけの会話を並べ、変わった会話を upsert で流す。 */
-export const createConversationList = ({ store, bus, liveOf, observed }: Omit<Deps, 'platform'>) => {
-  const fromRow = (row: ConversationRow): Conversation => (isReleased(store, row) ? toObserved(row, observed.liveOf(row.claudeSessionId)) : toConversation(row, liveOf(row.id)));
+export const createConversationList = ({ store, bus, liveOf, observed, accountOf }: Omit<Deps, 'platform'>) => {
+  const fromRow = (row: ConversationRow): Conversation => (isReleased(store, row) ? toObserved(row, observed.liveOf(row.claudeSessionId)) : toConversation(row, liveOf(row.id), accountOf(row.id)));
   const conversationOf = (id: string): Conversation | undefined => {
     const row = store.get(id);
     if (row) return fromRow(row);
@@ -132,7 +136,7 @@ export const transcriptOf = (store: ConversationStore, platform: PlatformEnv, ro
  * 履歴の資源。開いた会話だけを資源に登録し、末尾の 1 ページを手元に持って差分を流す。
  * 見るだけの会話（observed が真）は書き手が端末にいてストリームが無いので、手元の写しを信じず会話ログから読み直す。
  */
-export const createHistory = ({ store, bus, platform, rowOf = store.get, observed = () => false }: Omit<Deps, 'liveOf' | 'observed'> & { rowOf?: (id: string) => ConversationRow | undefined; observed?: (id: string) => boolean }) => {
+export const createHistory = ({ store, bus, platform, rowOf = store.get, observed = () => false }: Omit<Deps, 'liveOf' | 'observed' | 'accountOf'> & { rowOf?: (id: string) => ConversationRow | undefined; observed?: (id: string) => boolean }) => {
   const caches = new Map<string, Cache>();
 
   const open = async (id: string): Promise<boolean> => {

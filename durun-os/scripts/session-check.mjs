@@ -16,6 +16,8 @@ const WORK = mkdtempSync(join(tmpdir(), 'durun-os-session-check-'));
 const DATA = join(WORK, 'data');
 const INDEX_DIR = join(DATA, 'transcript-index');
 const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
+// --accounts を付けると、別のアカウントで続ける項目も確かめる（途中で人間のサインインを待つ）。
+const ACCOUNTS = process.argv.includes('--accounts');
 const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
 
 const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000, human: 180_000, handover: 600_000 };
@@ -187,6 +189,13 @@ const firstServer = async () => {
         await sleep(1_000);
       }
     });
+    await check('アカウント: 起動のついでに既定のアカウントの身元（メールか組織）を覚える', LIMIT.delivery, async () => {
+      const def = (await s.call('GET', '/api/host/accounts')).find((a) => a.id === 'default');
+      if (!def?.identity?.email && !def?.identity?.organization) throw new Error(`身元がありません: ${JSON.stringify(def)}`);
+      const limit = def.limit ? `、上限 ${def.limit.state}` : '、上限の知らせはまだ無し';
+      return `${def.identity.email ?? '?'}（${def.identity.plan ?? 'プラン不明'}）${limit}`;
+    });
+    if (ACCOUNTS) await check('別のアカウントで続ける: 既定で始めた会話を、別にサインインしたアカウントで同じ id のまま resume できる', LIMIT.turn + 600_000, () => switchFlow(s, ctx.c));
     await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
     await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
     await check('引き取り: 端末で続ける → 端末で動いている間の引き取りは断る → /exit の後に引き取ると同じ id で続く', LIMIT.handover, () => handoverFlow(s));
@@ -195,6 +204,30 @@ const firstServer = async () => {
     s.stop();
   }
   return ctx;
+};
+
+/** 人間が Enter を押すまで待つ。別のアカウントへのサインインは人間の操作なので、その間だけ止める。 */
+const waitEnter = () => new Promise((resolve) => process.stdin.once('data', resolve));
+
+const switchFlow = async (s, c) => {
+  const acc = await s.call('POST', '/api/host/accounts', { label: '確かめ', kind: 'profile' });
+  const dir = join(DATA, 'accounts', acc.id);
+  console.log(`\n別の端末で次を打ち、既定とは別のアカウントで /login して /exit してから、ここで Enter を押してください。\n  CLAUDE_SECURESTORAGE_CONFIG_DIR="${dir}" claude\n`);
+  await waitEnter();
+  const r = await s.call('POST', `/api/host/conversations/${c.id}/account`, { account: acc.id, confirm: true });
+  if (!r.ok) throw new Error(`切り替えを断られました: ${r.reason}`);
+  const m = mark(s, c.id);
+  await send(s, c.id, PROMPTS.held);
+  await s.waitFor('ターンの終わり', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.turn);
+  if (failedReason(s, c.id)) throw new Error(`別のアカウントでの resume が通りませんでした（${failedReason(s, c.id)}）`);
+  const accounts = await s.call('GET', '/api/host/accounts');
+  const def = accounts.find((a) => a.id === 'default')?.identity;
+  const other = accounts.find((a) => a.id === acc.id)?.identity;
+  if (!other) throw new Error('新しいアカウントの身元を覚えていません');
+  if (def && def.email === other.email && def.organization === other.organization) throw new Error(`既定と同じ身元でした（${other.email}）。別のアカウントでサインインしてください`);
+  const now = (await s.call('GET', '/api/host/conversations')).find((x) => x.id === c.id);
+  if (now?.claudeSessionId !== c.claudeSessionId) throw new Error('session id が変わりました');
+  return `${def?.email ?? '?'} → ${other.email ?? '?'}、同じ id で続いた。後で ${dir} で /logout してください`;
 };
 
 const permissionFlow = async (s) => {

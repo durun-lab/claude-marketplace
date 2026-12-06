@@ -18,7 +18,7 @@ pnpm check / pnpm test
 
 | 確かめ | 起動の仕方 | 見るところ |
 |---|---|---|
-| 縦の 1 本（本物の claude） | `pnpm session-check [発言]` | 「書き途中」の行が流れ、最後に「通った」と出る。会話ログは `CLAUDE_CONFIG_DIR`（既定 `~/.claude`）の projects に残り、durun-os のデータは一時ディレクトリに置く |
+| 縦の 1 本（本物の claude） | `pnpm session-check [--accounts]` | 「書き途中」の行が流れ、最後に「通った」と出る。`--accounts` は別のアカウントで続ける項目を足し、途中で別のアカウントへのサインインを待つ。会話ログは `CLAUDE_CONFIG_DIR`（既定 `~/.claude`）の projects に残り、durun-os のデータは一時ディレクトリに置く |
 
 ## 触ってほしいこと
 
