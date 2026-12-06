@@ -615,7 +615,7 @@ type ContainerKind<P> = {
 
 ## アプリ単位のビルドと差し替え
 
-- `apps/<id>/` を 1 つのパッケージにする（「ディレクトリの構成」の節）。今は esbuild で 1 つにまとめ、アプリごとの ESM のビルドは差し替えを作るときに足す。
+- `apps/<id>/` を 1 つのパッケージにする（「ディレクトリの構成」の節）。普段は esbuild で 1 つにまとめ、アプリごとの ESM のビルドは開発のときだけ作る（下の「実装で決めたこと」）。
 - `preact` とシステムの API はビルドに含めず、import map で 1 つのコピーを指す（JupyterLab の `singleton` と同じ考え）。20 本が同じリポジトリにあるので、Module Federation は使わない。
 - 動かしながらの差し替えは、開発のときだけの機能にする。ESM は一度読み込んだモジュールを捨てられないので、差し替えるたびに古い版がメモリに残る。開発中はこれを許し、溜まったら画面のプロセスを作り直す。普段使いの更新は、再起動してレイアウトの木と保存値から戻す。
 - 差し替えは、システム層が次の順で行う。状態をシステムに置いて作り直す方式（VS Code の webview、Obsidian）。import map には `preact` のほか、`preact/hooks` と `preact/jsx-runtime` も入れる。
@@ -633,6 +633,22 @@ sequenceDiagram
   S->>N: 新しい版を import して mount
   Note over S: レイアウトの木と葉の id は変えず、保存値を ctx.state で渡す
 ```
+
+### アプリの差し替え（実装で決めたこと）
+
+先行事例は VS Code の webview の再読み込み（状態を保存して作り直す）と Vite の HMR（import map と見張りで差し替える）。新しく決めたのは次の点。
+
+| 項目 | 決めたこと |
+|---|---|
+| 有効にする条件 | 環境変数 `DURUN_OS_DEV=1`。普段の `pnpm start` は今までどおり 1 つに束ねた版で動く |
+| ビルド | `hosts/electron/appBuild.ts`。`apps/<ディレクトリ名>/` ごとに esbuild の ESM を `dist/apps/<名>/index.js`（CSS は `index.css`）に出し、`scripts/dev.mjs` が見張る。ビルドが通るたびに `built.json`（版と CSS の有無）を書く。失敗した版は書かず、動いている版を残す |
+| シングルトン | import map は `preact`、`preact/hooks`、`preact/jsx-runtime` に加えて `@durun-os/sdk` を `dist/vendor/*.js` の 1 つのコピーへ向ける。sdk も外すのは、部品（`ui`）が各アプリに複製されるのを避けるため。画面側（シェル）は束ねた版の preact を使うので、preact は画面とアプリで別のコピーになる。アプリの中の描画はアプリ側の 1 つのコピーで閉じる |
+| index.html | 開発のときだけ、メインがその場で import map を差し込み、CSP にそのハッシュだけを足す（inline のスクリプトを広く許さない） |
+| 通知 | メインが `dist/apps` を `fs.watch` し、`built.json` の版が変わったら全部の窓の画面へ `dev:app-built` を送る。画面は版ごとの URL（`?v=`）を import する |
+| 差し替え | `replaceApp`（`system/src/apps.ts`）。起きている葉は suspend → 保存値 → dispose → 新しい版を mount。hidden の葉は古い版を止めて suspended に落とすだけで起こさない。suspended の葉は触らず、見えたときに新しい版で開く。落ちて表示されている葉は、直した版で立ち上げ直す。通知は 1 つずつ順に処理する |
+| 画面の作り直し | 差し替えが設定の回数（コントロールパネル「デバッグ」の「画面を再読み込みするまで（回）」、既定 30。環境変数 `DURUN_OS_DEV_RELOAD_LIMIT` が勝つ）に達したとき、またはマニフェスト（コマンド・設定・イベントの宣言）が変わったとき。全部の葉を `flushLeaves` で保存してから、メインが `webContents.reload()` する。木と保存値はメインが持つので、同じ画面に戻る。宣言は起動のときに 1 度だけサーバーとメインへ送るため、変わった版は差し替えずに作り直す |
+| 設定の名前 | 分野「デバッグ」に項目「画面を再読み込みするまで（回）」。先例は VS Code の「Developer: Reload Window」（再読み込みの語）と、既存の「裏の窓を休ませるまで（分）」の「〜するまで（単位）」の形。開発者向けの設定は VS Code も Chrome の DevTools の設定も常に出すので、DURUN_OS_DEV の有無で出し分けない（効くのは開発モードのときだけ） |
+| 読めない版 | 構文エラーなどで import できない版は捨てて、動いている版を残す |
 
 ## 隔離とメモリ
 

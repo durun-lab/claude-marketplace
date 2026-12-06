@@ -89,5 +89,7 @@ DURUN_OS_EVAL="document.documentElement.dataset.skin='98'" DURUN_OS_SHOT=C:/tmp/
 | `DURUN_OS_SHOT=path` / `DURUN_OS_QUIT_AFTER_SHOT=1` | 起動 4 秒後に画面を撮る（切り離した窓も入る） / 撮ったら終える |
 | `DURUN_OS_SHOT_DELAY=ミリ秒` | 撮るまでの待ちを延ばす |
 | `DURUN_OS_SUSPEND_AFTER=ミリ秒` | 裏に回った葉を suspended に落とすまでの時間。コントロールパネルの「裏に回った窓を休ませるまでの分」（既定 5 分）より勝つ |
+| `DURUN_OS_DEV=1` | 開発モード。`pnpm start` / `pnpm sandbox` と一緒に使うと、`apps/*/` を ESM にビルドして見張り、動いている葉を保存値を引き継いで差し替える（画面は読み直さない）。普段使いでは付けない |
+| `DURUN_OS_DEV_RELOAD_LIMIT=回数` | 開発モードで、差し替えた回数がこれに達したら画面を作り直す。コントロールパネルの「デバッグ」の値（既定 30）より勝つ。古い版のモジュールがメモリに溜まるため |
 | `DURUN_OS_LOG_METRICS=1` | 2 秒ごとに、メモリ・プロセス数・葉の内訳（active / hidden / suspended / failed）を標準出力へ出す |
 | `DURUN_OS_RESIZE=ミリ秒:幅:高さ` | 起動してから、ホストの窓の大きさを変える（整列の追従を試す） |

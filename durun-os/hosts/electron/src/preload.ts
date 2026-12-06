@@ -73,6 +73,11 @@ const api: ShellApi = {
     declare: (apps) => ipcRenderer.send('commands:declare', apps),
     onCall: (fn) => on<AgentCommandCall & { id: string }>('command:call', ({ id, ...call }) => ipcRenderer.send('command:reply', id, fn(call))),
   },
+  dev: {
+    info: () => ipcRenderer.invoke('dev:info'),
+    onAppBuilt: (fn) => on('dev:app-built', fn),
+    recycle: () => ipcRenderer.send('dev:recycle'),
+  },
   pane: {
     place: (id, rect) => ipcRenderer.send('pane:place', id, rect),
     freeze: (id) => ipcRenderer.invoke('pane:freeze', id),

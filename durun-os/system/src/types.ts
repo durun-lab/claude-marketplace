@@ -153,6 +153,10 @@ export type ConversationsLink = {
   release: (id: string, to: 'terminal' | 'external') => Promise<void>;
 };
 
+/** 開発のときだけ、ホストが作った版のアプリ。version が変わるたびに import し直す。 */
+export type DevApp = { id: string; version: string; css: boolean };
+/** reloadLimit は環境変数で決めたときだけ入る。無ければ設定の「デバッグ」の値を使う。 */
+export type DevInfo = { apps: DevApp[]; reloadLimit?: number };
 /** durun-os の端末の HTTP の口。出力は bus の資源 pty/<id> で届く。 */
 export type PtyLink = {
   list: () => Promise<PtyInfo[]>;
@@ -216,6 +220,13 @@ export type ShellApi = {
     declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
     /** command は「<アプリの id>.<id>」。fn の答えを、ホストがサーバーへ返す。 */
     onCall: (fn: (call: AgentCommandCall) => CommandOutcome) => void;
+  };
+  /** アプリの差し替え。info は開発のときだけ値を返す。 */
+  dev: {
+    info: () => Promise<DevInfo | undefined>;
+    onAppBuilt: (fn: (app: DevApp) => void) => void;
+    /** 画面（レンダラー）を作り直す。古い版のモジュールがメモリに溜まったとき、保存値を書いてから呼ぶ。 */
+    recycle: () => void;
   };
   pane: {
     place: (paneId: string, rect: Rect) => void;
