@@ -69,6 +69,14 @@ DURUN_OS_EVAL="document.documentElement.dataset.skin='98'" DURUN_OS_SHOT=C:/tmp/
 4. 「メモ」の「新しいメモを上に並べる」で、開いているメモの並びがすぐ変わる。値は `<userData>/workspace/settings.json` に、既定から変えたものだけが入る。
 5. 項目を足すには、システムの項目なら `system/src/settings.ts` の `SYSTEM_SETTINGS` に、アプリの項目ならマニフェストの `settings` に 1 つ書く。画面のコードは要らない。
 
+### MIDI と OSC（本物の機器は人間が確かめる）
+
+1. `pnpm sandbox` を開き、コントロールパネルの「入力機器」で「MIDI」を入れる。
+2. Launchpad X をつなぐ（Windows ではポート `MIDIIN2 (LPX MIDI)` と `MIDIOUT2 (LPX MIDI)` を使う）。つなぐとプログラマーモードに入り、下の段のパッド 8 個がデスクトップ 1〜8 として点く（いまのデスクトップが緑、ほかは青、デスクトップが無い分は消灯）。上の段の左 4 つのボタンが白く点く。
+3. 下の段のパッドを押すとそのデスクトップへ切り替わり、緑のパッドが移る。上の段の左から、前のデスクトップ、次のデスクトップ、元に戻す、やり直す。デスクトップを足すと、点くパッドが増える。
+4. 抜き差しすると、挿し直した時点でプログラマーモードに入り直して点く。MIDI を切ると Live モードへ戻る。ポート名が違って点かないときは、開発者ツールのコンソールのエラーと、ポート名を知らせてほしい（プロファイルのポートの判定は `system/src/midiProfiles.ts`）。
+5. OSC はコントロールパネルの「OSC のポート」に 9000 などを入れる（0 は無効）。TouchOSC などから `/durun/desktop/next`、`/durun/desktop/previous`、`/durun/desktop`（0〜1 のフェーダー）を送ると、デスクトップが替わる。
+
 ## 試すための環境変数
 
 | 変数 | 働き |
