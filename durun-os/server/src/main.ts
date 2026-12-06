@@ -5,16 +5,20 @@ import { join } from 'node:path';
 import { createDriver } from '@durun-os/claude-link/driver';
 import { currentPlatform, sessionRecordsDir } from '@durun-os/claude-link/platform';
 import { configureTranscriptIndex } from '@durun-os/claude-link/transcript';
+import { BrokerError, createBroker, parseAuthState } from './authBroker.ts';
 import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
 import { createConversations, replyJson } from './conversationsHttp.ts';
 import { handleMcp } from './mcp.ts';
 import { setAppCommands } from './appCommands.ts';
-import { answerCall, streamHost } from './hostLink.ts';
+import { answerCall, onHostClosed, streamHost } from './hostLink.ts';
+import { createOscReceiver, parseOscListen } from './osc.ts';
 import { setLeases } from './panes.ts';
-import { BUS_PATHS, PATHS } from './protocol.ts';
+import { AUTH_PATHS, type AuthFetchBody, BUS_PATHS, PATHS } from './protocol.ts';
+import { spawnPty } from './pty.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
+import { createTerminals } from './terminals.ts';
 import { issueToken } from './token.ts';
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -30,6 +34,9 @@ class HttpError extends Error {
 
 const hasToken = issueToken(DATA_DIR);
 const bus = createBus();
+const broker = createBroker();
+// 秘密はメインから受けてメモリにだけ置く。ホストが切れたら捨て、つなぎ直しのときにメインが送り直す。
+onHostClosed(() => broker.clear());
 watchSessions(bus, () => liveSessions(CLAUDE_DIR));
 // 索引をデータ置き場に置き、サーバーを起こし直しても会話ログを頭から読み直さない。
 configureTranscriptIndex({ dir: join(DATA_DIR, 'transcript-index') });
@@ -51,9 +58,10 @@ const watchRecords = (onChange: () => void): (() => void) => {
   }
 };
 
-const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords });
-// 持つセッションの子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
-process.on('exit', () => conversations.close());
+const terminals = createTerminals({ bus, spawn: spawnPty });
+const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals });
+// 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
+process.on('exit', () => (terminals.closeAll(), conversations.close()));
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));
 
 /** 127.0.0.1 でだけ listen するが、DNS リバインディングとほかのサイトからの書き込みを防ぐため、Host と Origin も確かめる。 */
@@ -90,6 +98,10 @@ const sessionOf = (req: IncomingMessage): string | undefined => {
   return Number.isInteger(pid) && pid > 0 ? sessionForPid(CLAUDE_DIR, pid) : undefined;
 };
 
+// OSC のポートは設定の項目で、ホストが値を知らせる。サーバーを起こし直したら、つなぎ直したホストが送り直す。
+const osc = createOscReceiver({ onInput: (address, value) => bus.input(address, value), onError: (e) => process.stderr.write(`OSC を受けられません: ${e.message}\n`) });
+process.on('exit', () => osc.close());
+
 const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string): Promise<void> => {
   if (!hasToken(req)) throw new HttpError(401, 'unauthorized');
   if (req.method === 'GET' && path === PATHS.events) return streamHost(res);
@@ -111,7 +123,20 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
     const r = emitFromBody(bus, body);
     return r.error ? json(res, { error: r.error }, r.status) : void res.writeHead(r.status).end();
   }
+  if (path === AUTH_PATHS.state) return void (broker.setState(parseAuthState(body)), res.writeHead(204).end());
+  if (path === AUTH_PATHS.fetch) {
+    try {
+      return json(res, await broker.fetch(body as AuthFetchBody));
+    } catch (e) {
+      if (e instanceof BrokerError) return json(res, { error: e.message }, e.status);
+      throw e;
+    }
+  }
   if (path === PATHS.leases) return void (setLeases(body), res.writeHead(204).end());
+  if (path === PATHS.osc) {
+    const { port, scope } = parseOscListen(body);
+    return void (osc.listen(port, scope), res.writeHead(204).end());
+  }
   if (path === PATHS.commands) return void (setAppCommands(body), res.writeHead(204).end());
   if (path.startsWith(PATHS.reply)) return void res.writeHead(answerCall(path.slice(PATHS.reply.length), body) ? 204 : 404).end();
   throw new HttpError(404, 'not found');
