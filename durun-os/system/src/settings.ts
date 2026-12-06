@@ -10,6 +10,7 @@ export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'appearance', title: '画面', icon: '🎨' },
   { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
   { id: 'devices', title: '入力機器', icon: '🎛️' },
+  { id: 'debug', title: 'デバッグ', icon: '⚙️' },
 ];
 
 // 名前は XP のプロパティのダイアログと同じく短い項目名にする。説明が要る項目は名前を直す。
@@ -79,6 +80,16 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
       { value: 'local', label: 'この PC' },
       { value: 'lan', label: 'LAN' },
     ],
+  },
+  {
+    key: 'debug.reloadAfterSwaps',
+    type: 'number',
+    title: '画面を再読み込みするまで（回）',
+    category: 'debug',
+    default: 30,
+    min: 1,
+    max: 500,
+    step: 1,
   },
 ];
 
