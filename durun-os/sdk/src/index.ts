@@ -1,5 +1,5 @@
 // アプリが使ってよいものの全部。アプリはこのパッケージだけに依存する（VS Code の vscode.d.ts と同じ考え）。
-import type { ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
+import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
 /** 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。 */
 export type Intent = { action: 'view'; type: string; target?: string };
@@ -22,8 +22,11 @@ export type PaneView = {
   agentDoing?: string;
 };
 
-/** sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。 */
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'auth' | 'auth.manage';
+/**
+ * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
+ * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
+ */
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -188,6 +191,7 @@ export type HostFor<M extends AppManifest> = {
   sessions: 'sessions' extends M['capabilities'][number] ? SessionsHost & ('sessions.control' extends M['capabilities'][number] ? SessionsControl : unknown) : undefined;
   liveSessions: 'liveSessions' extends M['capabilities'][number] ? { list: () => Promise<SessionLite[]>; base: string } : undefined;
   settings: 'settings' extends M['capabilities'][number] ? SettingsHost : undefined;
+  pty: 'pty' extends M['capabilities'][number] ? PtyHost : undefined;
   auth: 'auth' extends M['capabilities'][number] ? AuthHost & ('auth.manage' extends M['capabilities'][number] ? AuthManage : unknown) : undefined;
 };
 

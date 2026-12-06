@@ -7,6 +7,8 @@ import { type ItemBody, itemOfLine, partOf, partsOf } from './transcript.ts';
 /** ストリームから分かったこと。driver がそのまま利用者へ渡す。 */
 export type StreamEvent =
   | { kind: 'init'; claudeSessionId: string; model?: string; version?: string }
+  /** /clear などで会話が捨てられた。この後に新しい id の init が届く。 */
+  | { kind: 'reset'; trigger?: string }
   | { kind: 'item'; item: ItemBody }
   /** 自分で uuid を付けて流した発言が、ストリームに返ってきた。 */
   | { kind: 'accepted'; uuid: string }
@@ -63,6 +65,7 @@ export const createStreamAssembler = (now: () => number = Date.now) => {
   /** 型の分岐だけを持つ。サブエージェントの分（parent_tool_use_id つき）は今は出さない。 */
   const push = (msg: SDKMessage): StreamEvent[] => {
     if ('parent_tool_use_id' in msg && msg.parent_tool_use_id) return [];
+    if (msg.type === 'conversation_reset') return [{ kind: 'reset', ...(msg.trigger ? { trigger: msg.trigger } : {}) }];
     if (msg.type === 'system' && msg.subtype === 'init') return [{ kind: 'init', claudeSessionId: msg.session_id, model: msg.model, version: msg.claude_code_version }];
     if (msg.type === 'stream_event') return onStreamEvent(msg.event as RawEvent);
     if (msg.type === 'rate_limit_event') {

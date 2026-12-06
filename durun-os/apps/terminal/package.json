@@ -1,0 +1,15 @@
+{
+  "name": "@durun-os/app-terminal",
+  "private": true,
+  "version": "0.0.0",
+  "description": "端末。サーバーが持つ端末のプロセスを、xterm.js で描いてキー入力を渡す",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "preact": "^10.29.8"
+  }
+}

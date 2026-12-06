@@ -1,6 +1,6 @@
 // アプリに渡す ctx.host.sessions。読む口は資源の購読と HTTP、書く口は HTTP だけで、どちらもホストの link を通す。
 // 後の単位で入る操作は、どの単位で入るかを理由にして断る。
-import type { DeliveriesPatch, Delivery, HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
+import type { Conversation, DeliveriesPatch, Delivery, HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
 import type { ConversationsLink } from './types.ts';
 
 type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => void };
@@ -19,7 +19,7 @@ export const sessionsHost = (link: ConversationsLink, resources: Resources): Ses
   },
   // フックはまだ流れてこないので、受け手を覚えるだけにする（単位 E）。
   hooks: { on: () => undefined },
-  label: notYet('label', 'D'),
+  label: async (id, key, value) => void (await link.op(id, 'label', { key, ...(value === undefined ? {} : { value }) })),
   accounts: {
     list: link.accounts,
     watch: (w) => resources.watch('accounts', w as ResourceWatcher<unknown, unknown>),
@@ -35,16 +35,17 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
       snapshot: (all) => (all as Delivery[]).forEach(fn),
       delta: (patch) => (patch as DeliveriesPatch).upsert.forEach(fn),
     }),
+  // 一覧は initializationResult の commands を覚える口が要るので、まだ持たない。
   commands: notYet('commands', 'D'),
-  command: notYet('command', 'D'),
+  command: async (id, name, args) => (await link.op(id, 'command', { name, ...(args ? { args } : {}) })) as Delivery,
   answer: async (id, pendingId, a) => void (await link.answer(id, pendingId, a)),
   interrupt: async (id) => void (await link.interrupt(id)),
-  compact: notYet('compact', 'D'),
-  clear: notYet('clear', 'D'),
-  fork: notYet('fork', 'D'),
-  rewind: notYet('rewind', 'D'),
-  resume: notYet('resume', 'D'),
-  stop: notYet('stop', 'D'),
+  compact: async (id, instructions) => void (await link.op(id, 'compact', instructions ? { instructions } : {})),
+  clear: async (id) => void (await link.op(id, 'clear')),
+  fork: async (id, opts = {}) => (await link.op(id, 'fork', opts)) as Conversation,
+  rewind: async (id, opts) => (await link.op(id, 'rewind', opts)) as Conversation,
+  resume: async (id) => void (await link.op(id, 'resume')),
+  stop: async (id) => void (await link.op(id, 'stop')),
   adopt: link.adopt,
   release: (id, opts) => link.release(id, opts.to),
   setModel: notYet('setModel', 'D'),

@@ -1,17 +1,20 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import type { Driver, DriverEvent, IdentityFact, LaunchOptions, OwnedProcess } from '@durun-os/claude-link/driver';
+import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { openOsTerminal, type PlatformEnv, readSessionRecords, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Conversation, Delivery, PendingAnswer, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
+import type { Terminals } from './terminals.ts';
+import { markOf, type TurnMark, turnsAfter } from './turns.ts';
+import { createWriters, WriterBusy } from './writers.ts';
 import type { Hooks } from './hooks.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, toDelivery } from './deliveryQueue.ts';
-import { type ConversationList, type History, isBusy, isReleased, type Live, toConversation, transcriptOf } from './conversationsRead.ts';
+import { clearItem, type ConversationList, factsOf, type History, isBusy, isReleased, type Live, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
 /** 止まり終えを待つ上限。端末で /exit した直後の引き取りも、この間に止まり終えれば通す。 */
@@ -30,7 +33,8 @@ const defaultHandover = (platform: PlatformEnv): Handover => ({
   openTerminal: (opts) => openOsTerminal(platform, opts),
 });
 
-type Running = Live & { proc: OwnedProcess };
+/** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。 */
+type Running = Live & { proc: OwnedProcess; resumedAt?: string };
 
 type Deps = {
   store: ConversationStore;
@@ -50,7 +54,14 @@ type Deps = {
   /** 見るだけの会話の一覧。引き取る相手を探す。 */
   observed?: Observed;
   handover?: Handover;
+  /** durun-os の端末。無ければ「durun-os の端末で続ける」を断る。 */
+  terminals?: Terminals;
+  /** 端末で claude を起動するコマンド。テストは差し替える。 */
+  terminalCommand?: (opts: TerminalLaunchOptions) => TerminalCommand | undefined;
 };
+
+/** 端末の大きさ。開く側が知らなければ、この大きさで開いて葉がつないだときに直す。 */
+const DEFAULT_SIZE = { cols: 120, rows: 30 };
 
 const defaultTitle = async (claudeSessionId: string): Promise<string | undefined> => {
   const info = await sessionInfo(claudeSessionId).catch(() => undefined);
@@ -73,11 +84,16 @@ export const createConversationsControl = (deps: Deps) => {
   const titleOf = deps.titleOf ?? defaultTitle;
   const running = new Map<string, Running>();
   const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now });
+  const writers = createWriters(deps.store);
+  /** durun-os の端末へ移す直前の会話ログの項目。端末を終えたとき、その後のターンだけを数える。 */
+  const turnMarks = new Map<string, TurnMark>();
   let closing = false;
   /** 止まった会話の理由。プロセスが無いので running には残らない。 */
   /** 起動の口で渡された model と permissionMode。再起動（resume）でも同じ値で起こす。 */
   const launchExtras = new Map<string, Pick<StartOptions, 'model' | 'permissionMode'>>();
   const lastExit = new Map<string, string | undefined>();
+  /** conversation_reset の理由。次に届く新しい id の init を、この理由で列に足す。 */
+  const resets = new Map<string, string>();
   let list: ConversationList | undefined;
   /** プロセスが止まり終えるのを待っている手続き（端末で続ける）。 */
   const exitWaiters = new Map<string, (() => void)[]>();
@@ -106,6 +122,18 @@ export const createConversationsControl = (deps: Deps) => {
     list?.publish(id);
   };
 
+  /** id が替わったら、同じ会話の id の列に足し、履歴に区切りを入れる。替わっていなければ何もしない（compact と resume）。 */
+  const followSession = (id: string, claudeSessionId: string): void => {
+    const row = deps.store.get(id);
+    if (!row || row.claudeSessionId === claudeSessionId) return;
+    const by = resets.get(id) ?? 'init';
+    resets.delete(id);
+    const seg = { conversation: id, claudeSessionId, startedBy: by, startedAt: now() };
+    deps.store.nextSegment(id, seg, by);
+    deps.store.clearRewind(id);
+    deps.history.apply(id, clearItem(seg));
+  };
+
   const onEvent = (id: string, e: DriverEvent): void => {
     // サーバーを止めた後に届く事実は、閉じた表に書けないので捨てる。次の起動の突き合わせが拾う。
     if (closing) return;
@@ -113,8 +141,12 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'hook' || e.kind === 'compact' || e.kind === 'authFailed') return;
     if (e.kind === 'identity' || e.kind === 'rateLimit') return onAccountFact(id, e);
     if (e.kind === 'item') return deps.history.apply(id, e.item);
-    // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
-    if (e.kind === 'init') return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : undefined);
+    if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
+    if (e.kind === 'init') {
+      followSession(id, e.claudeSessionId);
+      // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
+      return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : {});
+    }
     if (e.kind === 'ask') {
       const r = running.get(id);
       if (!r || r.pending?.some((p) => p.id === e.pending.id)) return;
@@ -134,11 +166,15 @@ export const createConversationsControl = (deps: Deps) => {
       return void queue.verify(id).catch(() => undefined);
     }
     if (e.kind === 'result') {
+      // 戻った先からの続きが会話ログに書かれたので、次からは今の葉で読めばよい。
+      if (running.get(id)?.resumedAt) deps.store.clearRewind(id);
       changed(id, { state: 'idle', ...(e.error ? { reason: e.error } : {}) });
       void queue.verify(id).catch(() => undefined);
       return void refreshTitle(id);
     }
     running.delete(id);
+    // exit はプロセスが止まり終えた知らせなので、ここで書き手を none に戻す。
+    writers.release(id, 'sdk');
     lastExit.set(id, e.error);
     changed(id);
     exited(id);
@@ -179,7 +215,7 @@ export const createConversationsControl = (deps: Deps) => {
     return { ...(x?.model ? { model: x.model } : {}), ...(x?.permissionMode ? { permissionMode: x.permissionMode as LaunchOptions['permissionMode'] } : {}) };
   };
 
-  /** 止まっていれば起動する。会話ログがあれば resume、無ければ表の id で新しく始める。 */
+  /** 止まっていれば起動する。会話ログがあれば resume、無ければ表の id で新しく始める。その場の rewind の後なら、戻った先から続ける。 */
   const ensureRunning = (id: string): OwnedProcess => {
     const r = running.get(id);
     if (r) return r.proc;
@@ -189,11 +225,40 @@ export const createConversationsControl = (deps: Deps) => {
     // 選んだアカウントで起動できなければ失敗として返し、既定のアカウントで代わりに起動しない。
     if ('error' in account) throw new BadAccount(account.error);
     const resume = transcriptOf(deps.store, deps.platform, row) !== undefined;
-    const proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, account, ...launchExtrasOf(id) }, (e) => onEvent(id, e));
+    const resumeAt = resume ? pendingLeaf(deps.store, row) : undefined;
+    try {
+      writers.claim(id, { kind: 'sdk', startedAt: now() });
+    } catch (e) {
+      throw e instanceof WriterBusy ? new Refused(e.message) : e;
+    }
+    let proc: OwnedProcess | undefined;
+    // 止めたプロセスの事実は捨てる。止めた直後に起こし直した新しいプロセスの状態を、古い exit で消さないため。
+    const on = (e: DriverEvent): void => {
+      if (proc && running.get(id)?.proc !== proc) return;
+      onEvent(id, e);
+    };
+    try {
+      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, account, ...launchExtrasOf(id), ...(resumeAt ? { resumeAt } : {}) }, on);
+    } catch (e) {
+      writers.release(id, 'sdk');
+      throw e;
+    }
     deps.hooks?.begin(id);
-    running.set(id, { state: 'starting', proc });
+    running.set(id, { state: 'starting', proc, ...(resumeAt ? { resumedAt: resumeAt } : {}) });
     lastExit.delete(id);
     return proc;
+  };
+
+  /** プロセスを止める。表から先に外すので、止まり終えるのを待たずに次の起動ができる。 */
+  const stopProcess = (id: string): boolean => {
+    const r = running.get(id);
+    if (!r) return false;
+    running.delete(id);
+    r.proc.close();
+    // 止めたプロセスの exit は捨てるので、書き手はここで外す。次に起こすのも durun-os の SDK なので枝は分かれない。
+    writers.release(id, 'sdk');
+    changed(id);
+    return true;
   };
 
   /** 列の先頭から流す。答え待ちなら held のまま待たせ、止まっていれば起こす。起動に失敗したら failed にして本文は表に残す。 */
@@ -238,25 +303,57 @@ export const createConversationsControl = (deps: Deps) => {
     for (const id of new Set(open.map((d) => d.conversation))) flush(id);
   };
 
-  const start = (opts: StartOptions): Conversation => {
-    if (opts.account && !deps.accounts.get(opts.account)) throw new BadAccount('そのアカウントはありません');
+  /** 会話の表に 1 行と、最初の id を書く。起動はしない。extrasFrom を渡すと、その会話の model と permissionMode を写す。 */
+  const insert = (c: { claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string }): string => {
     const id = newId();
     const at = now();
+    deps.store.insert({ id, claudeSessionId: c.claudeSessionId, cwd: c.cwd, title: c.title, createdAt: at, updatedAt: at, labels: c.labels });
+    deps.store.addSegment({ conversation: id, claudeSessionId: c.claudeSessionId, startedBy: c.startedBy, startedAt: at });
+    const extras = c.extrasFrom && launchExtras.get(c.extrasFrom);
+    if (extras) launchExtras.set(id, extras);
+    return id;
+  };
+
+  const conversation = (id: string): Conversation => {
+    const row = deps.store.get(id);
+    if (!row) throw new NotFound(id);
+    return toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id));
+  };
+
+  const start = (opts: StartOptions): Conversation => {
+    if (opts.account && !deps.accounts.get(opts.account)) throw new BadAccount('そのアカウントはありません');
     const title = opts.prompt?.trim().slice(0, TITLE_CHARS) || basename(opts.cwd) || opts.cwd;
-    const row = { id, claudeSessionId: newId(), cwd: opts.cwd, title, createdAt: at, updatedAt: at, labels: {} };
     // 起動の前に id を決めて表に書く。後から id を追わないため。
-    deps.store.insert(row);
-    deps.store.addSegment({ conversation: id, claudeSessionId: row.claudeSessionId, startedBy: 'start', startedAt: at });
+    const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start' });
     if (opts.account) deps.accounts.assign(id, opts.account, 'start');
     if (opts.model || opts.permissionMode) launchExtras.set(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
     if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt });
-    return toConversation(deps.store.get(id) ?? row, liveOf(id), deps.accounts.accountOf(id));
+    return conversation(id);
+  };
+
+  /** できない操作なら、can の理由で断る。 */
+  const requireCan = (id: string, op: Op): void => {
+    const can = conversation(id).can[op];
+    if (can !== true) throw new Refused(can.no);
+  };
+
+  /** スラッシュコマンドは、発言の先頭に /名前 を書いて送信の列に載せる。確認待ちの間は held で待つのも発言と同じ。 */
+  const command = (id: string, name: string, args?: string, sender: Sender = { kind: 'human' }): Delivery => {
+    requireCan(id, 'command');
+    const text = `/${name.replace(/^\//, '')}${args?.trim() ? ` ${args.trim()}` : ''}`;
+    return send(id, { clientId: newId(), text }, sender);
+  };
+
+  const resume = (id: string): void => {
+    requireCan(id, 'resume');
+    ensureRunning(id);
+    changed(id);
   };
 
   const stateOf = (id: string): Live | undefined => {
     const r = running.get(id);
-    if (r) return { state: r.state, ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
+    if (r) return { state: r.state, writer: 'sdk', ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
     const error = lastExit.get(id);
     return error ? { state: 'failed', reason: error } : undefined;
   };
@@ -354,6 +451,7 @@ export const createConversationsControl = (deps: Deps) => {
       const row = table ?? deps.observed?.get(id);
       if (!row) throw new NotFound(id);
       if (!transcriptOf(deps.store, deps.platform, row)) throw new Refused('会話ログが見つかりません');
+      if (!(await durunTerminalGone(id))) throw new Refused(new WriterBusy('terminal').message);
       if (!(await terminalGone(row.claudeSessionId))) throw new Refused('端末で動いています。終了すると引き取れます');
       if (table) deps.store.endSegment(id, row.claudeSessionId);
       else {
@@ -364,13 +462,69 @@ export const createConversationsControl = (deps: Deps) => {
       ensureRunning(id);
       // 流し込む入力では init が最初の発言の後に届くので、起動した時点で入力待ちとして出す。
       changed(id, { state: 'idle' });
-      return toConversation(deps.store.get(id) ?? row, liveOf(id), deps.accounts.accountOf(id));
+      return conversation(id);
     });
 
-  /** OS の端末で続ける。持つセッションを止め、止まり終えてから端末で claude --resume を開く。 */
-  const release = (id: string, to: 'terminal' | 'external'): Promise<void> =>
+  /**
+   * 書き手が durun-os の端末なら、その端末が止まり終えたかを確かめて none に戻す。
+   * サーバーを起こし直して端末を失ったときは、表の PID の終わりを OS に待たせる。
+   */
+  const durunTerminalGone = async (id: string): Promise<boolean> => {
+    const w = writers.row(id);
+    if (w?.kind !== 'terminal') return true;
+    if (w.terminal && deps.terminals?.get(w.terminal)?.alive) return false;
+    if (w.pid !== undefined && !(await handover.waitForExit({ pid: w.pid, sessionId: '', cwd: '', updatedAt: 0 }, EXIT_WAIT_MS))) return false;
+    writers.release(id, 'terminal');
+    return true;
+  };
+
+  const runTerminalCommand = deps.terminalCommand ?? ((o: TerminalLaunchOptions) => terminalCommand(o, { platform: deps.platform }));
+
+  /** 書き手が none の会話を、durun-os の端末の claude --resume で続ける。確かめから書き手を置くまで await を挟まない。 */
+  const openInTerminal = (id: string, size: { cols: number; rows: number }, mark: TurnMark): PtyInfo => {
+    const terminals = deps.terminals;
+    const row = deps.store.get(id);
+    if (!terminals || !row) throw new Refused('durun-os の端末がありません');
+    const holder = writers.of(id);
+    if (holder !== 'none') throw new Refused(new WriterBusy(holder).message);
+    const account = deps.accounts.launchEnv(deps.accounts.accountOf(id));
+    // 持つセッションと同じアカウントで開く。起動できなければ既定のアカウントで代わりに開かない。
+    if ('error' in account) throw new BadAccount(account.error);
+    const cmd = runTerminalCommand({ conversation: id, claudeSessionId: row.claudeSessionId, cwd: row.cwd, account });
+    if (!cmd) throw new Refused('PATH に claude が見つかりません');
+    const info = terminals.open({ ...cmd, ...size, title: row.title, conversation: id });
+    writers.claim(id, { kind: 'terminal', startedAt: now(), terminal: info.id, ...(terminals.pidOf(info.id) === undefined ? {} : { pid: terminals.pidOf(info.id) }) });
+    turnMarks.set(id, mark);
+    return info;
+  };
+
+  /** durun-os の端末の TUI が終わった。書き手を none に戻し、持つ会話へ戻す。その時点では SDK を起動しない。 */
+  const terminalExited = async (info: PtyInfo): Promise<void> => {
+    const id = info.conversation;
+    const w = id === undefined ? undefined : writers.row(id);
+    const row = id === undefined ? undefined : deps.store.get(id);
+    if (!id || !row || w?.kind !== 'terminal' || w.terminal !== info.id) return;
+    // まだ見るだけとして読む間に、会話ログを読み直してターンを数える。
+    const mark = turnMarks.get(id);
+    turnMarks.delete(id);
+    const after = mark ? await deps.history.page(id).catch(() => undefined) : undefined;
+    writers.release(id, 'terminal');
+    deps.store.endSegment(id, row.claudeSessionId);
+    const turns = after && mark ? turnsAfter(after.items, mark) : 0;
+    // 開いて閉じただけなら一覧の並びを動かさない。
+    if (turns > 0) {
+      deps.store.touch(id, { updatedAt: now() });
+      void refreshTitle(id);
+    }
+    await deps.history.reload(id).catch(() => undefined);
+    list?.publish(id);
+  };
+  deps.terminals?.onExit((info) => void terminalExited(info).catch(() => undefined));
+
+  /** 端末で続ける。持つセッションを止め、止まり終えてから durun-os の端末か OS の端末で claude --resume を開く。 */
+  const release = (id: string, to: 'terminal' | 'external', size: { cols: number; rows: number } = DEFAULT_SIZE): Promise<PtyInfo | undefined> =>
     once(id, async () => {
-      if (to === 'terminal') throw new Refused('durun-os の端末はまだありません（単位 K）。OS の端末で続けてください');
+      if (to === 'terminal' && !deps.terminals) throw new Refused('durun-os の端末がありません。OS の端末で続けてください');
       const row = deps.store.get(id);
       if (!row && deps.observed?.get(id)) throw new Refused('持つセッションではありません');
       if (!row) throw new NotFound(id);
@@ -378,6 +532,13 @@ export const createConversationsControl = (deps: Deps) => {
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
       if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
       if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId))) throw new Refused('プロセスが止まり終えませんでした');
+      if (to === 'terminal') {
+        const mark = markOf((await deps.history.page(id).catch(() => undefined))?.items ?? []);
+        const info = openInTerminal(id, size, mark);
+        deps.store.endSegment(id, row.claudeSessionId, 'release');
+        changed(id);
+        return info;
+      }
       deps.store.endSegment(id, row.claudeSessionId, 'release');
       try {
         await handover.openTerminal({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
@@ -387,14 +548,47 @@ export const createConversationsControl = (deps: Deps) => {
       } finally {
         changed(id);
       }
+      return undefined;
     });
 
   return {
+    /** durun-os の端末で続けている会話の端末の id。サーバーを起こし直して端末を失っていても、書き手が残る間は返す。 */
+    terminalOf: (id: string): string | undefined => {
+      const w = writers.row(id);
+      return w?.kind === 'terminal' ? (w.terminal ?? '') : undefined;
+    },
+    /** 起こし直したとき、表の書き手のプロセスの生死を確かめ、いなければ none に戻す。 */
+    recoverWriters: async (alive: (pid: number) => Promise<boolean>): Promise<string[]> => {
+      const inTerminal = new Set(deps.store.writers().filter((w) => w.kind === 'terminal').map((w) => w.conversation));
+      const freed = await writers.recover((w) => (w.pid === undefined ? Promise.resolve(false) : alive(w.pid)));
+      // durun-os の端末で続けていた会話は、端末が止まり終えていれば持つ会話へ戻す。
+      for (const id of freed.filter((x) => inTerminal.has(x))) {
+        const row = deps.store.get(id);
+        if (row) deps.store.endSegment(id, row.claudeSessionId);
+        list?.publish(id);
+      }
+      return freed;
+    },
     start,
     switchAccount,
     send,
     answer,
     interrupt,
+    command,
+    resume,
+    /** 止める。動いていなければ何もしない。 */
+    stop: (id: string): void => {
+      if (!deps.store.get(id)) throw new NotFound(id);
+      stopProcess(id);
+    },
+    insert,
+    conversation,
+    requireCan,
+    ensureRunning,
+    stopProcess,
+    isRunning: (id: string): boolean => running.has(id),
+    /** 一覧に変わったことを流す。 */
+    publish: (id: string): void => list?.publish(id),
     adopt,
     release,
     isAwaitingAnswer,
