@@ -99,10 +99,13 @@ export type PtyPatch = { data?: string; exit?: number };
 export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
-  /** <id>/history（GET、?before=&limit=）と <id>/send（POST、本文は SendMessage）、<id>/answer、<id>/interrupt、<id>/adopt、<id>/release（POST、本文は { to }）の頭。 */
+  /** <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・adopt・release（本文は { to }）・account の頭。 */
   prefix: '/api/host/conversations/',
 } as const;
 
+/** POST <id>/<op> で呼ぶ操作のうち、ホストが 1 つの口（conversations:op）で中継するもの。adopt・release・account は専用の口を通す。 */
+export const CONVERSATION_OPS = ['command', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label'] as const;
+export type ConversationOp = (typeof CONVERSATION_OPS)[number];
 // ─── 認証の仲介 ─────────────────────────────────────────────────────────
 
 /** メインが復号してサーバーへ渡す秘密。サーバーはディスクに書かない。 */

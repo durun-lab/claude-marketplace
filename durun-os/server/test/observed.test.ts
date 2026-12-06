@@ -18,6 +18,7 @@ type Log = string[];
 const fakeDriver = (log: Log) => {
   const launches: { opts: LaunchOptions; emit: (e: DriverEvent) => void }[] = [];
   const driver: Driver = {
+    fork: async () => 'forked',
     launch: (opts, on) => {
       launches.push({ opts, emit: on });
       log.push('launch');
@@ -25,6 +26,7 @@ const fakeDriver = (log: Log) => {
         send: () => undefined,
         interrupt: async () => undefined,
         answer: () => false,
+        rewindFiles: async () => ({ ok: false }),
         close: () => {
           log.push('close');
           setTimeout(() => (log.push('exit'), on({ kind: 'exit' })), 5);
