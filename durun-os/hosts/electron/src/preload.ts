@@ -18,6 +18,12 @@ const api: ShellApi = {
   onState: (fn) => {
     ipcRenderer.on('state', (_e, leafId: string, version: number, value: unknown) => fn(leafId, version, value));
   },
+  settings: {
+    declare: (apps) => ipcRenderer.send('settings:declare', apps),
+    set: (key, value) => ipcRenderer.send('settings:set', key, value),
+    reset: (key) => ipcRenderer.send('settings:reset', key),
+    onChange: (fn) => on('settings', fn),
+  },
   win: {
     drag: (id, x, y, ox, oy) => ipcRenderer.send('win:drag', id, x, y, ox, oy),
     drop: (id, x, y) => ipcRenderer.send('win:drop', id, x, y),
