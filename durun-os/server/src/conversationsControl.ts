@@ -21,7 +21,7 @@ const TITLE_CHARS = 40;
 const EXIT_WAIT_MS = 5_000;
 
 /** OS の端末へ渡してから、端末の claude の記録が現れるまで待つ上限。過ぎたら端末は開かなかったとみなす。 */
-const TERMINAL_START_MS = 120_000;
+const TERMINAL_START_MS = 3_600_000;
 /** 読めないセッション記録を読み直すまでの間。Claude Code が書き直し終えるのを待つ。 */
 const RECORD_REREAD_MS = 200;
 /** 止まったのを見てから探し直すまでの間。同じ会話を開き直すプロセスが起動し終えるのを待つ。 */
