@@ -64,8 +64,8 @@ const api: ShellApi = {
     onChange: (fn) => on('settings', fn),
   },
   win: {
-    drag: (id, x, y, ox, oy) => ipcRenderer.send('win:drag', id, x, y, ox, oy),
-    drop: (id, x, y, ox, oy) => ipcRenderer.send('win:drop', id, x, y, ox, oy),
+    drag: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drag', id, x, y, ox, oy, plain),
+    drop: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drop', id, x, y, ox, oy, plain),
     op: (id, op) => ipcRenderer.send('win:op', id, op),
     onHint: (fn) => on('drop:hint', fn),
     onOuterDrag: (fn) => on('outer:drag', fn),

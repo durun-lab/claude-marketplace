@@ -2,11 +2,11 @@
 // どこへ置くかは regions.ts が、掴んでいる窓が無いとしたときの配置で決める。
 // 窓がこの画面の外へ大きくはみ出したら、その場で OS の窓として切り離し、離すまでポインタに付いて動かす（Chrome のタブを引き抜くのと同じ）。
 import type { Rect } from '@durun-os/sdk';
-import { type Edge, type FreeProps, type LayoutAction, type LayoutDoc, type OuterDrag, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
+import { type ClickMark, DRAG_THRESHOLD, type Edge, type FreeProps, isDoubleClick, type LayoutAction, type LayoutDoc, moveModeOf, type OuterDrag, parentOf, reduce, resizeLinked, setting, type Zone } from '@durun-os/system';
 import { dispatch, rootOf, setPreview, shellState } from './ctx.ts';
+import { type MenuItem, openMenu } from './Menu.tsx';
 import { actionFor, type Dest, type Grab, regionAt, regionShapes, type Shape, type Snapshot, takeSnapshot, tileShapes } from './regions.ts';
 
-const THRESHOLD = 5;
 const TITLE_H = 28;
 const GRAB_W = 120;
 const FRAME_CHROME_W = 6;
@@ -27,16 +27,21 @@ export const keepGrabbable = (r: Rect, area: Size | undefined): Rect => {
 };
 
 /**
- * ポインタを押してから離すまで、動いた量を渡し続ける。
+ * ポインタを押してから離すまで、動いた量を渡し続ける。button は掴むボタン（0 が左、2 が右）。右のときは、離した後に OS が出す右クリックのメニューを止める（短いクリックのメニューは呼び手が出す）。
  * 掴んだ要素はドラッグの途中で描き直されて消えることがあるので、ポインタは文書の根に捕まえさせる。
  * ブラウザペインの上で離しても、捕まえているので離したことが届く。
  */
-export const drag = (e: PointerEvent, move: (dx: number, dy: number, ev: PointerEvent) => void, done: (dx: number, dy: number, ev: PointerEvent) => void): void => {
-  if (e.button !== 0) return;
+export const drag = (e: PointerEvent, move: (dx: number, dy: number, ev: PointerEvent) => void, done: (dx: number, dy: number, ev: PointerEvent) => void, button = 0): void => {
+  if (e.button !== button) return;
   e.preventDefault();
   const el = document.documentElement;
   const x0 = e.clientX;
   const y0 = e.clientY;
+  const swallow = (ev: Event): void => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
+  if (button === 2) window.addEventListener('contextmenu', swallow, true);
   let last = { dx: 0, dy: 0, ev: e };
   try {
     el.setPointerCapture(e.pointerId);
@@ -54,6 +59,8 @@ export const drag = (e: PointerEvent, move: (dx: number, dy: number, ev: Pointer
     el.removeEventListener('lostpointercapture', finish);
     if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
     if (moved) setDragging(false);
+    // contextmenu は Windows では離した後に届くので、少し待ってから外す。
+    if (button === 2) setTimeout(() => window.removeEventListener('contextmenu', swallow, true), CONTEXT_MENU_WAIT_MS);
     done(last.dx, last.dy, last.ev);
   };
   const onMove = (ev: PointerEvent): void => {
@@ -69,6 +76,23 @@ export const drag = (e: PointerEvent, move: (dx: number, dy: number, ev: Pointer
   window.addEventListener('pointerup', finish, true);
   el.addEventListener('lostpointercapture', finish);
 };
+
+/** 右ボタンを離してから OS の contextmenu が届くまでの待ち。 */
+const CONTEXT_MENU_WAIT_MS = 200;
+
+/** 動かさずに離した左クリックが、ダブルクリックの 2 回目なら真。 */
+let lastClick: ClickMark | undefined;
+const doubleClicked = (key: string, ev: PointerEvent): boolean => {
+  const cur: ClickMark = { key, time: ev.timeStamp, x: ev.clientX, y: ev.clientY };
+  const hit = isDoubleClick(lastClick, cur);
+  lastClick = hit ? undefined : cur;
+  return hit;
+};
+
+const swapped = (): boolean => setting('mouse.primaryButton') === 'right';
+
+/** 見出しの短いクリックの扱い。menu は右の短いクリックで出す項目、onDouble は左のダブルクリック。 */
+export type TitleClicks = { menu?: () => MenuItem[]; onDouble?: () => void };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DEST_LABEL: Record<Dest, string> = { window: '別の窓', pane: 'ペイン', tabs: 'タブ' };
@@ -123,20 +147,27 @@ const tearOffRatio = (): number => Number(setting('windows.tearOffThreshold')) /
 const TEAR_BACK = 0.3;
 const newWinId = (): string => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** 外へ出した窓の見出しを掴んで、OS の窓そのものを動かす。ほかの外の窓の上で離すと、その窓のペインかタブになり、ホストの窓の上で離すとホストへ戻る。 */
-export const dragOuter = (e: PointerEvent, id: string): void => {
+/** 外へ出した窓の見出しを掴んで、OS の窓そのものを動かす。整列のボタンなら、ほかの外の窓の上で離すとその窓のペインかタブになり、ホストの窓の上で離すとホストへ戻る。 */
+export const dragOuter = (e: PointerEvent, id: string, clicks: TitleClicks = {}): void => {
+  const mode = moveModeOf(e.button, swapped());
+  if (!mode) return;
+  const plain = mode === 'plain';
   const ox = e.clientX;
   const oy = e.clientY;
   let moved = false;
   drag(
     e,
-    (_dx, _dy, ev) => {
+    (dx, dy, ev) => {
+      if (!moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
       moved = true;
-      window.shell.win.drag(id, ev.screenX, ev.screenY, ox, oy);
+      window.shell.win.drag(id, ev.screenX, ev.screenY, ox, oy, plain);
     },
     (_dx, _dy, ev) => {
-      if (moved) window.shell.win.drop(id, ev.screenX, ev.screenY, ox, oy);
+      if (moved) return window.shell.win.drop(id, ev.screenX, ev.screenY, ox, oy, plain);
+      if (e.button === 2) return clicks.menu && openMenu(e.clientX, e.clientY, clicks.menu());
+      if (clicks.onDouble && doubleClicked(id, e)) clicks.onDouble();
     },
+    e.button,
   );
 };
 
@@ -218,8 +249,9 @@ export const dragResize = (e: PointerEvent, parent: string, id: string, edge: Ed
  * 枠の見出し、葉の見出し、タブを掴んで動かす。掴んでいる間から、置いたときの配置そのものを描く。
  * 少し動くまではクリックとして扱う。from は、浮かせたときの大きさを取る箱。
  */
-export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, from?: HTMLElement): void => {
-  if (e.button !== 0) return;
+export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, from?: HTMLElement, clicks: TitleClicks = {}): void => {
+  const mode = moveModeOf(e.button, swapped());
+  if (!mode) return;
   let base: LayoutDoc | undefined;
   let grab: Grab | undefined;
   let action: LayoutAction | undefined;
@@ -232,7 +264,7 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
     const out = outsideRatio(g, ev);
     if (torn) {
       if (pointerOut(ev) || out >= TEAR_BACK) {
-        window.shell.win.drag(torn, ev.screenX, ev.screenY, g.ox, g.oy);
+        window.shell.win.drag(torn, ev.screenX, ev.screenY, g.ox, g.oy, mode === 'plain');
         return true;
       }
       // 画面へ戻ってきたら、この画面の窓に戻し、続けて組み替えを描く。
@@ -255,7 +287,7 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
   drag(
     e,
     (dx, dy, ev) => {
-      if (!base && Math.hypot(dx, dy) < THRESHOLD) return;
+      if (!base && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
       // ドラッグの間に届いた木（手前に出したなど）にも当てるよう、毎回いちばん新しい木から組み替える。
       base = shellState.doc;
       grab ??= grabOf(base, node, from, ev.clientX, ev.clientY);
@@ -263,22 +295,33 @@ export const dragLive = (e: PointerEvent, node: string, onClick?: () => void, fr
       // 葉とタブの列の位置は、組み替える前（掴んだ瞬間）の画面から取っておく。
       snap ??= takeSnapshot(base, node);
       if (!snap) return;
+      if (mode === 'plain') {
+        // そのまま動かす。ポインタの下の窓や端を見ず、掴んだ位置のまま置く。
+        ws = undefined;
+        action = actionFor(base, snap, node, { kind: 'desk' }, grab, ev.clientX, ev.clientY);
+        return setPreview(action ? reduce(base, action, newPreviewId) : base);
+      }
       ({ action, ws } = liveStep(base, snap, node, grab, ev.clientX, ev.clientY, action));
     },
     (_dx, _dy, ev) => {
       markWs(undefined);
       showShapes([]);
-      if (!base) return onClick?.();
+      if (!base) {
+        if (e.button === 2) return clicks.menu && openMenu(e.clientX, e.clientY, clicks.menu());
+        if (clicks.onDouble && doubleClicked(node, e)) return clicks.onDouble();
+        return onClick?.();
+      }
       if (torn) {
         // 離した後も、木が届くまでは切り離した後の木を描き続ける。
         dropped = true;
-        return window.shell.win.drop(torn, ev.screenX, ev.screenY, grab?.ox ?? 0, grab?.oy ?? 0);
+        return window.shell.win.drop(torn, ev.screenX, ev.screenY, grab?.ox ?? 0, grab?.oy ?? 0, mode === 'plain');
       }
       const final: LayoutAction | undefined = ws ? { type: 'ws/send', node, id: ws } : action;
       if (!final) return setPreview(undefined);
       dropped = true;
       dispatch(final);
     },
+    e.button,
   );
 };
 

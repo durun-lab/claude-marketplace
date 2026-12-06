@@ -129,8 +129,8 @@ export const createOuters = (opts: Options) => {
     quit: (): void => {
       quitting = true;
     },
-    /** relay が真なら、ホストの窓の上でホストの画面へ位置を中継する。 */
-    drag: (id: string, x: number, y: number, ox: number, oy: number, relay: boolean): void => {
+    /** relay が真なら、ホストの窓の上でホストの画面へ位置を中継する。plain が真なら、組み込みも中継もせずそのまま動かす。 */
+    drag: (id: string, x: number, y: number, ox: number, oy: number, relay: boolean, plain = false): void => {
       const w = wins.get(id);
       if (!w || w.isDestroyed()) return;
       if (w.isMaximized()) w.unmaximize();
@@ -142,17 +142,18 @@ export const createOuters = (opts: Options) => {
         dragSizes.set(id, size);
       }
       w.setBounds({ x: Math.round(x - ox), y: Math.round(y - oy), ...size });
+      if (plain) return;
       const t = targetAt(id, x, y);
       hint(t?.id, t?.zone);
       if (!t && relay && relayToHost(id, x, y, ox, oy, false)) return;
       leaveHost();
     },
-    drop: (id: string, x: number, y: number, ox: number, oy: number, relay: boolean): void => {
+    drop: (id: string, x: number, y: number, ox: number, oy: number, relay: boolean, plain = false): void => {
       dragSizes.delete(id);
-      const t = targetAt(id, x, y);
+      const t = plain ? undefined : targetAt(id, x, y);
       hint(undefined);
       // 入れる先はホストの画面が決めて木へ送る。木が届いて外の窓が閉じるまで、消したままにする。
-      if (!t && relay && relayToHost(id, x, y, ox, oy, true)) return;
+      if (!plain && !t && relay && relayToHost(id, x, y, ox, oy, true)) return;
       leaveHost();
       const node = tileOf(id);
       const target = t && tileOf(t.id);

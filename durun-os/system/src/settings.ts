@@ -9,6 +9,7 @@ export const emptySettings = (): SettingsDoc => ({ version: 2, values: {} });
 export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'appearance', title: '画面', icon: '🎨' },
   { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
+  { id: 'mouse', title: 'マウス', icon: '🖱️' },
   { id: 'devices', title: '入力機器', icon: '🎛️' },
   { id: 'debug', title: 'デバッグ', icon: '⚙️' },
 ];
@@ -25,6 +26,18 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     options: [
       { value: 'xp', label: 'Windows XP' },
       { value: '98', label: 'Windows 98' },
+    ],
+  },
+  {
+    key: 'mouse.primaryButton',
+    type: 'enum',
+    title: '主ボタン',
+    category: 'mouse',
+    help: '窓を掴んで整列するボタン。もう一方のボタンで掴むと整列せずそのまま動かし、短く押すとメニューを出す。',
+    default: 'left',
+    options: [
+      { value: 'left', label: '左' },
+      { value: 'right', label: '右' },
     ],
   },
   {

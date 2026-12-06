@@ -229,8 +229,8 @@ const registerIpc = (): void => {
     for (const w of [win, ...outers.all()]) if (w && !w.isDestroyed() && w.webContents !== e.sender) w.webContents.send('state', leafId, version, value);
   });
   // ホストの画面から来たドラッグ（引き抜いた直後）は、ホストの画面が自分で戻す判定をするので中継しない。
-  ipcMain.on('win:drag', (e, id: string, x: number, y: number, ox: number, oy: number) => outers.drag(id, x, y, ox, oy, e.sender !== win?.webContents));
-  ipcMain.on('win:drop', (e, id: string, x: number, y: number, ox: number, oy: number) => outers.drop(id, x, y, ox, oy, e.sender !== win?.webContents));
+  ipcMain.on('win:drag', (e, id: string, x: number, y: number, ox: number, oy: number, plain?: boolean) => outers.drag(id, x, y, ox, oy, e.sender !== win?.webContents, plain));
+  ipcMain.on('win:drop', (e, id: string, x: number, y: number, ox: number, oy: number, plain?: boolean) => outers.drop(id, x, y, ox, oy, e.sender !== win?.webContents, plain));
   ipcMain.on('win:op', (_e, id: string, op: 'minimize' | 'maximize') => outers.op(id, op));
   ipcMain.handle('auth:list', () => auth.snapshot());
   ipcMain.handle('auth:request', (_e, a: AppRef, provider: string, scope: string) => auth.request(a, provider, scope));

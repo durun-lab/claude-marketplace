@@ -212,9 +212,10 @@ export type ShellApi = {
   };
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
   win: {
-    drag: (id: string, x: number, y: number, ox: number, oy: number) => void;
-    /** 離した。ほかの外の窓の上ならペインかタブとして入り、ホストの窓の上ならホストへ戻る。 */
-    drop: (id: string, x: number, y: number, ox: number, oy: number) => void;
+    /** plain が真なら、ほかの外の窓への組み込みとホストへの戻しを見せず、そのまま動かす。 */
+    drag: (id: string, x: number, y: number, ox: number, oy: number, plain?: boolean) => void;
+    /** 離した。ほかの外の窓の上ならペインかタブとして入り、ホストの窓の上ならホストへ戻る。plain なら動かすだけ。 */
+    drop: (id: string, x: number, y: number, ox: number, oy: number, plain?: boolean) => void;
     op: (id: string, op: 'minimize' | 'maximize') => void;
     /** 外の窓がドラッグされてきたとき、この窓のどこに入るか。undefined で消す。 */
     onHint: (fn: (zone: Zone | undefined) => void) => void;
