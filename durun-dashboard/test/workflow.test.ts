@@ -198,6 +198,13 @@ test('コマンドのアクションは command を読み、失敗してもセ�
   assert.match(error ?? '', /empty の command/);
 });
 
+test('ほかのワークフローが起こしても、OFF のワークフローは動かさない', () => {
+  writeDir(WORKFLOWS_DIR, def({ id: 'kicked', cwd: tempDir('durun-dashboard-workflow-cwd-'), prompt: '', mode: 'command', command: 'exit 3', triggers: [] }));
+  setWorkflowEnabled('kicked', false);
+  runWorkflow('kicked', false);
+  assert.equal(workflowState().workflows.find((w) => w.id === 'kicked')?.lastRunAt, undefined);
+});
+
 test('コマンドのアクションは、コマンドを動かし、失敗したら終了コードと出力を理由に出す', async () => {
   writeDir(WORKFLOWS_DIR, def({ id: 'sweep', cwd: tempDir('durun-dashboard-workflow-cwd-'), prompt: '', mode: 'command', command: 'echo 掃除できません && exit 3', triggers: [] }));
   setWorkflowEnabled('sweep', false);

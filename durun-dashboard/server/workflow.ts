@@ -779,9 +779,13 @@ const findDef = (id: string): WorkflowDef => {
   return w;
 };
 
-/** 画面の「今すぐ実行」。OFF のワークフローも動かす。改善要望のトリガーを持つなら、待機を解いて、たまった要望でウェーブを始める。 */
-export const runWorkflow = (id: string): void => {
+/**
+ * 画面の「今すぐ実行」。OFF のワークフローも動かす。改善要望のトリガーを持つなら、待機を解いて、たまった要望でウェーブを始める。
+ * manual でなければ、ほかのワークフローが curl で起こしたものとして、OFF のワークフローは動かさない。
+ */
+export const runWorkflow = (id: string, manual = true): void => {
   const w = findDef(id);
+  if (!manual && !w.enabled) return;
   const run = runOf(w.id);
   let started = false;
   if (hasFeedback(w) && pendingItems().length) {
@@ -790,7 +794,7 @@ export const runWorkflow = (id: string): void => {
     checkFeedback([w]);
     started = !!run.feedback;
   }
-  if (!started) enqueue(w, '人間が「今すぐ実行」で動かしました。');
+  if (!started) enqueue(w, manual ? '人間が「今すぐ実行」で動かしました。' : 'ほかのワークフローから起こされました。');
   dispatch(w);
   persist();
 };

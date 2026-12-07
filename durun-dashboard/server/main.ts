@@ -1524,7 +1524,8 @@ const POST_ROUTES: Route[] = [
   [/^\/api\/translate$/, (_, b) => translate(field<string>(b, 'text', 'string'), field<string>(b, 'target', 'string')), READER_MS],
   [/^\/api\/assistant$/, async (_, b) => askDolphin(await logsReady.then(buildSnapshot), toMessages(b), await focusOf(b)), HAIKU_MS],
   [/^\/api\/workflows\/consult$/, (_, b) => consultWorkflow(optionalString(b, 'id')), CLAUDE_MS],
-  [/^\/api\/workflows\/([\w-]+)\/run$/, ([, id = '']) => workflowCall(() => runWorkflow(id))],
+  // 画面のボタンだけ manual を付ける。ほかのワークフローの指示が本文なしの curl で起こしたときは、OFF なら動かさない。
+  [/^\/api\/workflows\/([\w-]+)\/run$/, ([, id = ''], b) => workflowCall(() => runWorkflow(id, (b as { manual?: unknown } | undefined)?.manual === true))],
   [/^\/api\/workflows\/([\w-]+)\/renew$/, ([, id = '']) => workflowCall(() => renewWorkflowSession(id))],
   [/^\/api\/workflows\/([\w-]+)\/settings$/, ([, id = ''], b) => workflowCall(() => updateWorkflow(id, b))],
   [/^\/api\/workflows\/([\w-]+)\/enabled$/, ([, id = ''], b) => workflowCall(() => setWorkflowEnabled(id, field<boolean>(b, 'enabled', 'boolean')))],
