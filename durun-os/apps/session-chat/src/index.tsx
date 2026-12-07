@@ -18,10 +18,10 @@ type Ctx = AppContext<typeof manifest, ChatState>;
 const NEAR_BOTTOM_PX = 40;
 
 /** 部品の ListBox は 1 行の高さに固定されているので、2 行の行は同じクラスで自前に並べる。 */
-const ConversationList = ({ list, selected, onSelect }: { list: Conversation[]; selected: string; onSelect: (id: string) => void }) => (
+const ConversationList = ({ list, selected, onSelect }: { list: Conversation[]; selected: string; onSelect: (c: Conversation) => void }) => (
   <div class="ui-list" role="listbox" tabIndex={0}>
     {list.map((c) => (
-      <div key={c.id} class="ui-list-item session-chat-row" role="option" aria-selected={c.id === selected} onPointerDown={() => onSelect(c.id)}>
+      <div key={c.id} class="ui-list-item session-chat-row" role="option" aria-selected={c.id === selected} onPointerDown={() => onSelect(c)}>
         <span class="session-chat-rowtitle">{c.title}</span>
         <span class="session-chat-rowmeta">
           {stateLabel(c)} · {ownerLabel(c)}
@@ -91,16 +91,28 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
   const [selected, setSelected] = useState(ctx.intent.target ?? '');
   const [cwd, setCwd] = useState(ctx.state?.cwd ?? '');
   const [startError, setStartError] = useState('');
-  const choose = (id: string): void => {
-    setSelected(id);
-    ctx.setIntent({ ...ctx.intent, target: id });
+  // 葉の Intent に会話のコンテキストを書き、資料などの同じコンテキストの葉がこの葉の隣に開くようにする。
+  const intent = useRef(ctx.intent);
+  const point = (c: Pick<Conversation, 'id' | 'context'>): void => {
+    const next = { action: intent.current.action, type: intent.current.type, target: c.id, ...(c.context ? { context: c.context } : {}) };
+    if (next.target === intent.current.target && next.context === intent.current.context) return;
+    intent.current = next;
+    ctx.setIntent(next);
+  };
+  const choose = (c: Conversation): void => {
+    setSelected(c.id);
+    point(c);
   };
   const start = (): void => {
     if (!cwd.trim()) return;
     ctx.host.storage.save({ cwd });
-    ctx.host.sessions.start({ cwd: cwd.trim() }).then((c) => choose(c.id), (e: Error) => setStartError(e.message));
+    ctx.host.sessions.start({ cwd: cwd.trim() }).then(choose, (e: Error) => setStartError(e.message));
   };
   const conversation = list.find((c) => c.id === selected);
+  // 開き直した葉の Intent にコンテキストが無ければ、一覧が届いたときに書き足す。
+  useEffect(() => {
+    if (conversation) point(conversation);
+  }, [conversation?.id, conversation?.context]);
   return (
     <div class="session-chat-main">
       <div class="session-chat-side">

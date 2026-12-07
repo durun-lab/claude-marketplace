@@ -1,0 +1,4 @@
+.doc-main { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--window); color: var(--text); }
+.doc-title { flex: none; padding: 4px 8px; border-bottom: 1px solid var(--sep-dark); background: var(--face); font-weight: bold; }
+.doc-body { flex: 1; min-height: 0; overflow: auto; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc-error { padding: 8px; color: var(--text-disabled); }

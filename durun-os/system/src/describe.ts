@@ -2,7 +2,7 @@
 import { activeWorkspace, leavesUnder } from './layout.ts';
 import type { LayoutDoc } from './types.ts';
 
-export type LeafInfo = { id: string; app: string; target?: string };
+export type LeafInfo = { id: string; app: string; target?: string; context?: string };
 export type WindowsReport = {
   desktops: { id: string; name: string; active: boolean; leaves: LeafInfo[] }[];
   outer: { id: string; leaves: LeafInfo[] }[];
@@ -11,7 +11,7 @@ export type WindowsReport = {
 const leafInfo = (doc: LayoutDoc, root: string): LeafInfo[] =>
   leavesUnder(doc, [root]).flatMap((id) => {
     const n = doc.nodes[id];
-    return n?.kind === 'leaf' ? [{ id, app: n.app, ...(n.intent.target ? { target: n.intent.target } : {}) }] : [];
+    return n?.kind === 'leaf' ? [{ id, app: n.app, ...(n.intent.target ? { target: n.intent.target } : {}), ...(n.intent.context ? { context: n.intent.context } : {}) }] : [];
   });
 
 export const describeWindows = (doc: LayoutDoc): WindowsReport => {

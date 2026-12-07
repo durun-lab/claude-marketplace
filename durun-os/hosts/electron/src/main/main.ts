@@ -5,7 +5,7 @@ import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session } from 'electron';
 import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
-import { ACCOUNT_PATHS, type AppCommands, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { ACCOUNT_PATHS, type AppCommands, CONTEXT_PATHS, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
@@ -158,6 +158,12 @@ const runAgentCommand = createCommandLink(() => [win, ...outers.ordered()].flatM
 const answerAgent = async (c: HostCall): Promise<HostReply> => {
   if (c.type === 'command') return runAgentCommand(c);
   if (c.type === 'os') return { text: JSON.stringify(describeWindows(doc), null, 2) };
+  if (c.type === 'open') {
+    const before = new Set(leavesOf(doc));
+    apply({ type: 'openIntent', intent: c.intent, ...(c.by ? { by: c.by } : {}) });
+    const opened = leavesOf(doc).find((id) => !before.has(id));
+    return opened ? { text: `葉 ${opened} を開きました。` } : { error: '葉を置く場所がありませんでした。' };
+  }
   return panes.run(c.paneId, c.sessionId, c.method, c.params ?? {});
 };
 
@@ -283,6 +289,9 @@ const registerIpc = (): void => {
     const q = new URLSearchParams(Object.entries(opts).filter(([k, v]) => k !== 'leaf' && v !== undefined).map(([k, v]) => [k, String(v)]));
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);
   });
+  ipcMain.handle('contexts:list', () => link.conversations('GET', CONTEXT_PATHS.root));
+  ipcMain.handle('contexts:read', (_e, id: string) => link.conversations('GET', `${CONTEXT_PATHS.prefix}${encodeURIComponent(id)}`));
+  ipcMain.handle('contexts:doc', (_e, id: string, ref: string) => link.conversations('GET', `${CONTEXT_PATHS.prefix}${encodeURIComponent(id)}/docs/${encodeURIComponent(ref)}`));
   const ptyPath = (id: string, op: string): string => `${PTY_PATHS.prefix}${encodeURIComponent(id)}/${op}`;
   ipcMain.handle('pty:list', () => link.conversations('GET', PTY_PATHS.root));
   ipcMain.handle('pty:open', (_e, opts: { conversation?: string; cwd?: string; cols: number; rows: number }) => link.conversations('POST', PTY_PATHS.root, opts));

@@ -6,6 +6,12 @@ import type { HostReply } from './protocol.ts';
 type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 export type ToolResult = { content: ToolContent[]; isError?: boolean };
 
+/**
+ * 命令の呼び手。sessionId は Claude Code の session id で、ペインの貸し先の照合に使う。
+ * conversation は durun-os が起動した会話のときだけ入り、MCP の URL に入れた会話の id で決まる。
+ */
+export type Caller = { sessionId: string; conversation?: string };
+
 export type Command = {
   /** 範囲。アプリの id か、OS 全体の命令なら os。 */
   scope: string;
@@ -14,7 +20,7 @@ export type Command = {
   summary: string;
   /** 引数の名前と説明。help に出す。 */
   args?: Record<string, string>;
-  run: (sessionId: string, args: Record<string, unknown>) => Promise<ToolResult>;
+  run: (caller: Caller, args: Record<string, unknown>) => Promise<ToolResult>;
 };
 
 const NAME = /^[a-z][a-z0-9-]*$/;
@@ -62,14 +68,14 @@ export const createRegistry = (source: Command[] | (() => Command[])) => {
   };
 
   return {
-    run: async (sessionId: string, command: string, args: Record<string, unknown>): Promise<ToolResult> => {
+    run: async (caller: Caller, command: string, args: Record<string, unknown>): Promise<ToolResult> => {
       const [scope, verb, ...rest] = parseCommand(command);
       if (!scope || scope === HELP) return help();
       if (!verb || verb === HELP) return help(scope);
       if (rest.length) return text(`命令は durun-os <範囲> <操作> の 2 段です。引数は args に渡してください: ${rest.join(' ')}`, true);
       const found = list().find((c) => c.scope === scope && c.verb === verb);
       if (!found) return text(`durun-os ${scope} ${verb} はありません。durun-os ${scope} help で一覧を読んでください。`, true);
-      return found.run(sessionId, args);
+      return found.run(caller, args);
     },
   };
 };

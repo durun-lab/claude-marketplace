@@ -53,6 +53,10 @@ export type LaunchOptions = {
   resumeAt?: string;
   /** 省くと既定のアカウント。 */
   account?: AccountEnv;
+  /** 起動の引数で渡す MCP サーバー。設定ファイルに書かないので、環境に何も残らない。 */
+  mcpServers?: Options['mcpServers'];
+  /** 確認なしで使わせるツール。渡した MCP サーバーのツールに使う。 */
+  allowedTools?: string[];
 };
 
 export type RewindFilesOutcome = { ok: boolean; error?: string; filesChanged?: string[] };
@@ -129,6 +133,8 @@ export const launchOptions = (opts: LaunchOptions, executable: string, env: Reco
   ...(opts.resume ? { resume: opts.claudeSessionId, ...(opts.resumeAt ? { resumeSessionAt: opts.resumeAt } : {}) } : { sessionId: opts.claudeSessionId }),
   ...(opts.model ? { model: opts.model } : {}),
   ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+  ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
+  ...(opts.allowedTools?.length ? { allowedTools: opts.allowedTools } : {}),
 });
 
 /** 持つセッションと端末の TUI に共通の環境。同じ関数で作り、端末へ移ってもアカウントと会話の id を変えない。 */

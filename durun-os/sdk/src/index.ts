@@ -1,8 +1,12 @@
 // アプリが使ってよいものの全部。アプリはこのパッケージだけに依存する（VS Code の vscode.d.ts と同じ考え）。
+import type { ContextId, ContextsHost } from './contexts.ts';
 import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
-/** 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。 */
-export type Intent = { action: 'view'; type: string; target?: string };
+/**
+ * 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。type は開くアプリの id。
+ * context は葉がどのコンテキストのものかを示し、open に渡すと同じコンテキストの葉の隣に開く。
+ */
+export type Intent = { action: 'view'; type: string; target?: string; context?: ContextId };
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -25,8 +29,9 @@ export type PaneView = {
 /**
  * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
  * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
+ * contexts はコンテキストを読むだけ。open は Intent を出して葉を開く。
  */
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'open';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -201,6 +206,9 @@ export type HostFor<M extends AppManifest> = {
   settings: 'settings' extends M['capabilities'][number] ? SettingsHost : undefined;
   pty: 'pty' extends M['capabilities'][number] ? PtyHost : undefined;
   auth: 'auth' extends M['capabilities'][number] ? AuthHost & ('auth.manage' extends M['capabilities'][number] ? AuthManage : unknown) : undefined;
+  contexts: 'contexts' extends M['capabilities'][number] ? ContextsHost : undefined;
+  /** Intent の type のアプリで葉を開き、この葉の隣に置く。 */
+  open: 'open' extends M['capabilities'][number] ? (intent: Intent) => void : undefined;
 };
 
 export type AppContext<M extends AppManifest, S> = {
@@ -234,8 +242,9 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   migrate?: (old: unknown, fromVersion: number) => S | undefined;
 };
 
-// 会話の契約。
+// 会話とコンテキストの契約。
 export type * from './sessions.ts';
+export type * from './contexts.ts';
 
 // 部品とその props の型。見た目はスキン（<html data-skin>）に従う。
 export * from '@durun-os/ui';

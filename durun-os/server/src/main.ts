@@ -10,11 +10,13 @@ import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
 import { createConversations, replyJson } from './conversationsHttp.ts';
-import { handleMcp } from './mcp.ts';
-import { setAppCommands } from './appCommands.ts';
-import { answerCall, onHostClosed, streamHost } from './hostLink.ts';
+import { conversationInPath, createMcp, mcpUrl } from './mcp.ts';
+import { appCommands, OS_COMMANDS, setAppCommands } from './appCommands.ts';
+import { type Caller, DURUN_OS_TOOL } from './commands.ts';
+import { contextCommands } from './contextCommands.ts';
+import { answerCall, callHost, onHostClosed, streamHost } from './hostLink.ts';
 import { createOscReceiver, parseOscListen } from './osc.ts';
-import { setLeases } from './panes.ts';
+import { BROWSER_COMMANDS, setLeases } from './panes.ts';
 import { AUTH_PATHS, type AuthFetchBody, BUS_PATHS, PATHS } from './protocol.ts';
 import { spawnPty } from './pty.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
@@ -59,7 +61,11 @@ const watchRecords = (onChange: () => void): (() => void) => {
 };
 
 const terminals = createTerminals({ bus, spawn: spawnPty });
-const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals });
+// 持つセッションには、会話の id を入れた URL で durun-os の MCP を渡す。durun-os のツールは OS 自身のものなので、確認なしで使わせる。
+const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'http' as const, url: mcpUrl(PORT, conversation) } }, allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`] });
+const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
+const contextCmds = contextCommands({ contexts: conversations.contexts, open: (intent, by) => callHost({ type: 'open', intent, by }), titleOf: conversations.titleOf });
+const mcp = createMcp(() => [...OS_COMMANDS, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => (terminals.closeAll(), conversations.close()));
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));
@@ -92,10 +98,15 @@ const json = (res: ServerResponse, value: unknown, status = 200): void => {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
 };
 
-// MCP の呼び手は、headersHelper が付けた claude の PID を、セッションの記録と照らして決める。
-const sessionOf = (req: IncomingMessage): string | undefined => {
+/**
+ * MCP の呼び手。durun-os が起動した会話は URL に入れた会話の id で決める。
+ * URL に会話の id が無ければ、headersHelper が付けた claude の PID をセッションの記録と照らす（ペインの貸し先だけに使う）。
+ */
+const callerOf = (req: IncomingMessage, conversation: string): Caller | undefined => {
+  if (conversation) return conversations.callerOf(conversation);
   const pid = Number(req.headers['x-claude-pid']);
-  return Number.isInteger(pid) && pid > 0 ? sessionForPid(CLAUDE_DIR, pid) : undefined;
+  const sessionId = Number.isInteger(pid) && pid > 0 ? sessionForPid(CLAUDE_DIR, pid) : undefined;
+  return sessionId ? { sessionId } : undefined;
 };
 
 // OSC のポートは設定の項目で、ホストが値を知らせる。サーバーを起こし直したら、つなぎ直したホストが送り直す。
@@ -144,9 +155,10 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
 
 const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
   const path = new URL(req.url ?? '/', 'http://localhost').pathname;
-  if (path === '/mcp') {
+  const conversation = conversationInPath(path);
+  if (conversation !== undefined) {
     if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
-    return handleMcp(req, res, await readBody(req), sessionOf);
+    return mcp(res, await readBody(req), callerOf(req, conversation));
   }
   if (path.startsWith('/api/host/')) return hostRoute(req, res, path);
   throw new HttpError(404, 'not found');

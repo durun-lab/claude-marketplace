@@ -35,7 +35,7 @@ pnpm sandbox
 |---|---|
 | 読む範囲の案内 | `durun-os/CLAUDE.md`、アプリは `apps/CLAUDE.md`（起動と試し方は `durun-os/README.md`） |
 | 設計書 | `durun-os/docs/design.md` |
-| コンテキストの設計 | `durun-os/docs/context.md`（会話・資料・タスク・メモを束ねる単位。人間が決めたことは末尾の節。まだ実装していない） |
+| コンテキスト | 設計は `durun-os/docs/context.md`（人間が決めたことは末尾、実装で決めたことは「実装の順番」の下）。権威は `server/src/contexts.ts`（表は `contextStore.ts`、命令は `contextCommands.ts`、HTTP は `contextsHttp.ts`）、型は `sdk/src/contexts.ts`、画面は `apps/context/` と `apps/doc/`、葉の置き場所は `system/src/layout.ts` の `intentPlace` |
 | 用語集 | `durun-os/docs/glossary.md`（木・葉・デスクトップ・持つセッションなどの言葉と識別子） |
 | 木の操作（素の TS） | `system/src/layout.ts`（アクション、外の窓）、`tree.ts`、`containers.ts`、`arrange.ts`（整列、追従、空き） |
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
@@ -89,7 +89,7 @@ pnpm sandbox
 - ブラウザの道具の列が、狭い葉ではみ出して隣の窓に重なる。
 - スキン: 98 のフォントは MS Sans Serif ではなく Tahoma と MS UI Gothic。XP のメニューとタブの影、98 のタスクバーの区切りの線とつまみが無い。壁紙の Bliss はグラデーション。
 - 外の窓: 右クリックのメニューの最大化・最小化は効かない。外の窓の最小化は合成の操作で試していない。ホストへ戻すドラッグ（自由配置・ペイン・タブ・別の窓）は `DURUN_OS_EVAL_OUTER` の合成の操作で確かめたが、本物のマウスで、透明に近くした外の窓がポインタを受け続けるかは人間が確かめる。
-- エージェントのアプリのコマンドは、本物のセッションからはまだ試していない（つなぐ方法が未定）。キーのほうは、外へ出した窓の葉へは届かないまま。
+- エージェントのアプリのコマンドは、本物のセッションからはまだ試していない。持つセッションには MCP を渡すようにしたので、session-check のコンテキストの項目が通れば同じ道で呼べる。キーのほうは、外へ出した窓の葉へは届かないまま。
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
 - 確認用に立てたサーバーが残ることがある。終わったら止める。
 - 本物の claude を起動する確かめ（`pnpm session-check` など）は、エージェントが走らせると auto モードに止められる。スクリプトを用意し、実行は request_command で人間に頼む。
@@ -101,19 +101,18 @@ pnpm sandbox
 
 1. 人間が触った結果を反映する。
 2. 人間に決めてもらうこと（下の「まだ決めていないこと」）を、判断材料を添えて聞く。
-3. セッションを durun-os のサーバーにつなぐ方法は、人間が設計する。判断材料は渡し済み（durun-dashboard の netstat 方式、Claude Code の MCP の置き場所の選択肢、Windows の制約）。
+3. 会話を durun-os のサーバーにつなぐのは、持つセッションだけにした（起動の `mcpServers` に `/mcp/<会話の id>`）。外の端末のセッションはつながない。`pnpm session-check` に足したコンテキストの 2 項目を、人間に走らせてもらう。
 4. 互換のチャットにセッション 1 つだけを出す道（2 つ目のモックの課題）。
 5. その次のモック（xterm.js と CodeMirror 6 の葉、アプリの差し替え）。開発中のアプリの差し替えは `DURUN_OS_DEV=1` で動く（`hosts/electron/appBuild.ts`、`system/src/devReload.ts`、設計は design.md の「アプリの差し替え」）。
 6. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。入れ子の引数の渡し方を決めてから。
 7. セッションの sdk の単位（`docs/session-sdk.md` の「実装の順番」）は、D（compact・clear・fork・rewind と同一性）、F（見るだけのセッション、引き取り）、H（環境に置くもの）、J（アカウント）、K（durun-os の端末）まで main に入っている。session-check に足した項目のうち本物で走らせていないものは、人間に走らせてもらう。
 8. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn（Ableton の MIDI Map に倣う）、アプリのコマンドが返す状態（`Command.state` のアプリ側の口）、OSC の送り返し、Launchpad X 以外のプロファイル（DJ コントローラ）、外へ出した窓の葉へ機器の入力を届ける道。
-9. コンテキスト（設計は `docs/context.md`）。「実装の順番」の 1（縦に通す 1 本）から始める。会話を durun-os のサーバーにつなぐ方法（3）が先に要る。残量は表示だけで、知らせも制御もしない。
+9. コンテキスト（設計は `docs/context.md`）。縦に通す 1 本はブランチ `feature/durun-os-context-slice`。次は「実装の順番」の 2 の単位（タスク、メモ、外の参照、会話を足す、読む命令など）を並べて任せる。残量は表示だけで、知らせも制御もしない。
 
 ## まだ決めていないこと
 
 - 葉を休ませるまでの待ち時間（今は 5 分。コントロールパネルで変えられる）。
 - 設定ファイルにある、スキーマに無いキーの扱い。案A（70%）ファイルに残して読まないだけ（今の実装、VS Code と同じ）／案B（30%）起動のときに消す。
 - アプリが既定のキーを宣言する口（`CommandDecl.key`）と、外の窓の葉をキーの送り先として後回しにすることで良いか。
-- セッションを durun-os のサーバーにつなぐ方法（人間が設計する）。プラグインの `.mcp.json` に足すと、全セッションのツールが増える。Windows では headersHelper の `$PPID` が claude の PID にならないので、呼び手の決め方も要る。先行事例は `durun-dashboard/server/callerPid.ts` と `platform.connectionOwner`。持つセッションは、sdk の設計どおり MCP の URL に会話の id を入れて呼び手を決める。
 - MCP の入口にもトークンを付けるか（`headersHelper`）。
 - Electron のメモリ（休ませる前で 600〜1050MB、休ませた後で約 510MB）を許容するか。

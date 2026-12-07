@@ -40,7 +40,7 @@ const toCommand = (app: AppCommands, c: CommandSpec): Command => ({
   verb: c.id,
   summary: c.confirm ? `${c.title}（人間の確認が要るため、エージェントからは呼べない）` : c.title,
   args: Object.fromEntries(c.args.map((a) => [a.name, describeArg(a)])),
-  run: async (sessionId, args) => replyToResult(await callHost({ type: 'command', sessionId, command: `${app.id}.${c.id}`, args })),
+  run: async (caller, args) => replyToResult(await callHost({ type: 'command', sessionId: caller.sessionId, command: `${app.id}.${c.id}`, args })),
 });
 
 /** いまホストに載っているアプリの命令。 */
@@ -61,6 +61,6 @@ export const OS_COMMANDS: Command[] = [
     scope: OS_SCOPE,
     verb: 'windows',
     summary: 'デスクトップと外へ出した窓ごとに、開いている窓（葉）の id・アプリ・開いているものを JSON で返す',
-    run: async (sessionId) => replyToResult(await callHost({ type: 'os', sessionId, method: 'windows' })),
+    run: async (caller) => replyToResult(await callHost({ type: 'os', sessionId: caller.sessionId, method: 'windows' })),
   },
 ];

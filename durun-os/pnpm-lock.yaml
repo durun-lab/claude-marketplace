@@ -27,7 +27,25 @@ importers:
         specifier: ^10.29.8
         version: 10.29.8
 
+  apps/context:
+    dependencies:
+      '@durun-os/sdk':
+        specifier: workspace:*
+        version: link:../../sdk
+      preact:
+        specifier: ^10.29.8
+        version: 10.29.8
+
   apps/control-panel:
+    dependencies:
+      '@durun-os/sdk':
+        specifier: workspace:*
+        version: link:../../sdk
+      preact:
+        specifier: ^10.29.8
+        version: 10.29.8
+
+  apps/doc:
     dependencies:
       '@durun-os/sdk':
         specifier: workspace:*
@@ -92,9 +110,15 @@ importers:
       '@durun-os/app-browser':
         specifier: workspace:*
         version: link:../../apps/browser
+      '@durun-os/app-context':
+        specifier: workspace:*
+        version: link:../../apps/context
       '@durun-os/app-control-panel':
         specifier: workspace:*
         version: link:../../apps/control-panel
+      '@durun-os/app-doc':
+        specifier: workspace:*
+        version: link:../../apps/doc
       '@durun-os/app-notes':
         specifier: workspace:*
         version: link:../../apps/notes

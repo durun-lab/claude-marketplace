@@ -1,6 +1,6 @@
 // ホストのブラウザペインを、人間が貸したセッションにだけ durun-os browser の命令で操作させる。
 // ペインと貸し出しの権威はホストにある。サーバーは貸し出しの写しを持ち、命令をホストへ中継する。
-import { type Command, replyToResult, text, type ToolResult } from './commands.ts';
+import { type Caller, type Command, replyToResult, text, type ToolResult } from './commands.ts';
 import { callHost, hostConnected, onHostClosed } from './hostLink.ts';
 import type { PaneLease, PaneMethod } from './protocol.ts';
 
@@ -34,9 +34,9 @@ const PANE_ARG = '貸しているペインが複数あるときだけ、操作�
 /** 貸されたペインを選び、ホストへ中継して、答えをツールの結果にする。 */
 const onPane =
   (method: PaneMethod) =>
-  async (sessionId: string, args: Record<string, unknown>): Promise<ToolResult> => {
+  async (caller: Caller, args: Record<string, unknown>): Promise<ToolResult> => {
     const { pane, ...params } = args;
-    const lease = pickLease(leases, sessionId, typeof pane === 'string' ? pane : undefined, Date.now(), hostConnected());
+    const lease = pickLease(leases, caller.sessionId, typeof pane === 'string' ? pane : undefined, Date.now(), hostConnected());
     if (typeof lease === 'string') return text(lease, true);
     // ホストは貸し出しの権威なので、呼び手のセッションも渡して、ホストの側でも確かめさせる。
     return replyToResult(await callHost({ type: 'pane', paneId: lease.paneId, sessionId: lease.sessionId, method, params }));

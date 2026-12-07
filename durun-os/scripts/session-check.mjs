@@ -30,7 +30,9 @@ const PROMPTS = {
   long: '1 から 300 までの数を、1 行に 1 つずつ省略せずに書いてください。ツールは使わないでください。',
   write1: 'Write ツールで、今の作業フォルダに rewind.txt を作り、中身を「一」の 1 文字だけにしてください。終わったら「済み」とだけ答えてください。',
   write2: 'Write ツールで rewind.txt の中身を「二」の 1 文字だけに書き換えてください。終わったら「済み」とだけ答えてください。',
+  contextOpen: 'durun-os ツールを 1 回だけ、command に "context open"、args に {"title": "確かめの資料", "body": "# 確かめ\\n会話から開いた資料です。"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。',
 };
+const CONTEXT_DOC_TITLE = '確かめの資料';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -209,6 +211,7 @@ const firstServer = async () => {
     if (ACCOUNTS) await check('別のアカウントで続ける: 既定で始めた会話を、別にサインインしたアカウントで同じ id のまま resume できる', LIMIT.turn + 600_000, () => switchFlow(s, ctx.c));
     await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
     await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
+    await check('コンテキスト: 会話が durun-os context open を呼ぶと、資料が会話のコンテキストに載る', LIMIT.turn, () => contextOpenFlow(s, ctx));
     await check('引き取り: 端末で続ける → 端末で動いている間の引き取りは断る → /exit の後に引き取ると同じ id で続く', LIMIT.handover, () => handoverFlow(s));
     await check('durun-os の端末: 端末で続ける → TUI が描かれ、送信と引き取りは断る → /exit で持つ会話に戻り、同じ id で続く', LIMIT.handover, () => durunTerminalFlow(s));
     ctx.items = (await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`)).items;
@@ -370,6 +373,25 @@ const durunTerminalFlow = async (s) => {
   return `終了コード ${s.ptys.get(pty.id).exit}。断った理由「${refusedSend}」「${refusedAdopt}」`;
 };
 
+/** 持つセッションは会話の id を入れた URL で durun-os の MCP を受け取る。ホストがいないので葉は開かないが、資料は残る。 */
+const contextOpenFlow = async (s, ctx) => {
+  const c = await startConversation(s, 'default');
+  if (!c.context) throw new Error('会話にコンテキストがありません');
+  const m = mark(s, c.id);
+  await send(s, c.id, PROMPTS.contextOpen);
+  await s.waitFor('ターンの終わり', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.turn);
+  if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+  const read = await s.call('GET', `/api/host/contexts/${c.context}`);
+  const ref = read.refs.find((r) => r.title === CONTEXT_DOC_TITLE);
+  if (!ref) {
+    const tools = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).items.flatMap((i) => i.parts.filter((p) => p.type === 'toolUse').map((p) => p.name));
+    throw new Error(`資料が載りませんでした。呼んだツール: ${tools.join(', ') || '無し'}`);
+  }
+  if (ref.addedBy.kind !== 'agent' || ref.addedBy.id !== c.id) throw new Error(`足した送り手が違います: ${JSON.stringify(ref.addedBy)}`);
+  ctx.contextDoc = { context: c.context, ref: ref.id };
+  return `資料「${ref.title}」がコンテキスト ${c.context.slice(0, 8)} に載った`;
+};
+
 const indexFiles = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);
 
 const secondServer = async (ctx) => {
@@ -380,6 +402,15 @@ const secondServer = async (ctx) => {
       const kinds = page.items.map((i) => i.kind);
       if (!kinds.includes('user') || !kinds.includes('assistant')) throw new Error(`履歴 ${kinds.join(', ') || '空'}`);
       return `${kinds.length} 件`;
+    });
+    await check('コンテキスト: サーバーを起こし直しても、会話が開いた資料と本文が残る', LIMIT.restart, async () => {
+      if (!ctx.contextDoc) throw new Error('資料を開く項目が通っていません');
+      const { context, ref } = ctx.contextDoc;
+      const read = await s.call('GET', `/api/host/contexts/${context}`);
+      if (!read.refs.some((r) => r.id === ref)) throw new Error(`資料が残っていません: ${read.refs.map((r) => r.title).join(', ') || '無し'}`);
+      const doc = await s.call('GET', `/api/host/contexts/${context}/docs/${ref}`);
+      if (!doc.body.includes('会話から開いた資料')) throw new Error(`本文が違います: ${doc.body}`);
+      return `資料 ${read.refs.length} 件`;
     });
     // 索引は会話ログを初めて読んだときに作る。起こし直して履歴を読んだので、ここでできているはず。
     ctx.index = indexFiles();

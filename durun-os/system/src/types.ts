@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, Context, ContextDoc, ContextSummary, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -65,6 +65,8 @@ export type LayoutAction =
   | { type: 'raise'; parent: string; child: string }
   | { type: 'ratios'; parent: string; ratios: number[] }
   | { type: 'open'; app: string; intent: Intent; to: Place }
+  /** Intent の type のアプリで開く。置き場所は木が決める（near の葉の隣、無ければ同じコンテキストの葉の隣で、by の会話を出す葉を先にする）。 */
+  | { type: 'openIntent'; intent: Intent; near?: string; by?: string }
   | { type: 'relocate'; node: string; to: Place }
   | { type: 'close'; node: string }
   | { type: 'intent'; leaf: string; intent: Intent }
@@ -158,6 +160,13 @@ export type ConversationsLink = {
   release: (id: string, to: 'terminal' | 'external') => Promise<void>;
 };
 
+/** コンテキストの HTTP の口。読むだけ。失敗は reject で、理由を Error の message に入れる。 */
+export type ContextsLink = {
+  list: () => Promise<ContextSummary[]>;
+  read: (id: string) => Promise<Context>;
+  doc: (id: string, ref: string) => Promise<ContextDoc>;
+};
+
 /** 開発のときだけ、ホストが作った版のアプリ。version が変わるたびに import し直す。 */
 export type DevApp = { id: string; version: string; css: boolean };
 /** reloadLimit は環境変数で決めたときだけ入る。無ければ設定の「デバッグ」の値を使う。 */
@@ -193,6 +202,8 @@ export type ShellApi = {
   sessions: () => Promise<SessionLite[]>;
   /** 会話（持つセッション）。HTTP はホストが話し、一覧と履歴の差分は bus の資源で届く。 */
   conversations: ConversationsLink;
+  /** コンテキスト。HTTP はホストが話し、差分は bus の資源で届く。 */
+  contexts: ContextsLink;
   pty: PtyLink;
   bus: BusLink;
   auth: AuthLink;

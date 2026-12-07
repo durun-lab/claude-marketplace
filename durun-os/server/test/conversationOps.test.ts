@@ -178,6 +178,10 @@ test('fork は起動せずに会話を作り、stopped で一覧に出し、題�
   assert.equal(f.title, `${c.title}（分岐）`);
   assert.deepEqual(f.labels, { 'notes.color': '赤' });
   assert.deepEqual(f.origin, { conversation: c.id, at: 'msg_1', kind: 'fork' });
+  // 分かれた会話は、新しいコンテキストを作らず元と同じコンテキストに加わる。
+  assert.ok(c.context);
+  assert.equal(f.context, c.context);
+  assert.deepEqual(s.service.contexts.read(c.context)?.conversations, [c.id, f.id]);
   assert.deepEqual(ids(await s.history(f.id)), ['f-u1', 'msg_1']);
   // at を省くと、今の枝の最後の項目まで。
   const all = (await s.post(c.id, 'fork')).body as Conversation;

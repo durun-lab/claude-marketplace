@@ -1,0 +1,5 @@
+.context-main { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; padding: 6px; background: var(--face); color: var(--text); }
+.context-head { display: flex; flex: none; }
+.context-main .ui-group { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.context-main .ui-list { flex: 1; }
+.context-empty { padding: 4px; color: var(--text-disabled); }
