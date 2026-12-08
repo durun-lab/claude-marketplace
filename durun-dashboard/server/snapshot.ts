@@ -9,7 +9,7 @@ import { DEFAULT_SUSPEND_MINUTES, accountNames, autoActionOf, isAllowable, trash
 import { isHelperSession } from './haiku.ts';
 import { improveState, workflowNameOf, workflowState } from './workflow.ts';
 import { slackKeyOf, slackLinksIn } from './slack.ts';
-import { sessionIdsIn } from '../shared/sessionIds.ts';
+import { idTokensIn, sessionIdOf } from '../shared/sessionIds.ts';
 import { badgeIssue, badgeOf, badgePr, cachedPr, findJiraKeys, jiraBase, jiraIssue, jiraKeyOfUrl, jiraRefreshedAt, mentionedBadges, prPending } from './integrations.ts';
 import { hasJev } from './jev.ts';
 import { notionEnabled } from './notion.ts';
@@ -177,19 +177,39 @@ const recordBgQuestion = (meta: SessionMeta, log: claude.LogSummary | undefined,
   persist();
 };
 
+type Scanned = { offset: number; prompts: string[]; slackLinks: string[]; idTokens: string[] };
+const scans = new WeakMap<claude.LogSummary, Scanned>();
+
+/**
+ * 会話の文から拾う値。スナップショットは約 1 秒ごとに数百のセッションを組み直し、毎回すべての文をなめるとサーバーが数百ミリ秒止まる。
+ * 要約は読み足すたびに offset が進むので、進むまでは前に拾った値を返す。
+ */
+const scanned = (log: claude.LogSummary): Scanned => {
+  const hit = scans.get(log);
+  if (hit?.offset === log.offset) return hit;
+  const said = log.texts.flatMap((t) => (t.kind === 'tool' ? [] : [t.text]));
+  const value = {
+    offset: log.offset,
+    prompts: log.texts.flatMap((t) => (t.kind === 'prompt' ? [t.text] : [])),
+    slackLinks: slackLinksIn(said),
+    idTokens: idTokensIn(said),
+  };
+  scans.set(log, value);
+  return value;
+};
+
 const firstPromptOf = (log: claude.LogSummary | undefined): string | undefined => log?.texts.find((t) => t.kind === 'prompt')?.text;
 
 /** バッジにする URL。人間がバッジに登録したものと、人間が依頼で触れたもの。 */
 export const badgeUrls = (meta: SessionMeta, log: claude.LogSummary | undefined): string[] => [
   ...(meta.badges ?? []),
-  ...mentionedBadges(log?.texts.flatMap((t) => (t.kind === 'prompt' ? [t.text] : [])) ?? [], meta.cwd, meta.archived),
+  ...mentionedBadges(log ? scanned(log).prompts : [], meta.cwd, meta.archived),
 ];
 
 /** 「スレッド」のウィジェットに並べる参照。人間が足したものを先に、チャットに出たリンクを後に並べ、同じ会話と閉じたものは除く。 */
 const slackRefs = (meta: SessionMeta, log: claude.LogSummary | undefined): string[] => {
-  const said = log?.texts.flatMap((t) => (t.kind === 'tool' ? [] : [t.text])) ?? [];
   const byKey = new Map<string, string>();
-  for (const ref of [...(meta.slack ?? []), ...slackLinksIn(said)]) {
+  for (const ref of [...(meta.slack ?? []), ...(log ? scanned(log).slackLinks : [])]) {
     const key = slackKeyOf(ref);
     if (key && !byKey.has(key) && !meta.hiddenSlack?.includes(key)) byKey.set(key, ref);
   }
@@ -198,9 +218,9 @@ const slackRefs = (meta: SessionMeta, log: claude.LogSummary | undefined): strin
 
 /** 関連セッション。人間が登録したものを先に、チャットに出た id を後に並べる。自分と親と子、人間が外したもの、一覧に無いものは除く。 */
 const relatedOf = (meta: SessionMeta, log: claude.LogSummary | undefined, ids: string[]): string[] => {
-  const said = log?.texts.flatMap((t) => (t.kind === 'tool' ? [] : [t.text])) ?? [];
+  const said = (log ? scanned(log).idTokens : []).flatMap((t) => sessionIdOf(ids, t) ?? []);
   const family = (id: string): boolean => id === meta.id || id === meta.parent || state.sessions[id]?.parent === meta.id;
-  return [...new Set([...(meta.related ?? []), ...sessionIdsIn(ids, said)])].filter((id) => ids.includes(id) && !family(id) && !meta.hiddenRelated?.includes(id));
+  return [...new Set([...(meta.related ?? []), ...said])].filter((id) => ids.includes(id) && !family(id) && !meta.hiddenRelated?.includes(id));
 };
 
 const warmedListeners = new Set<() => void>();

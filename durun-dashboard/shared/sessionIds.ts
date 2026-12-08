@@ -9,8 +9,11 @@ export const sessionIdOf = (ids: string[], text: string): string | undefined => 
   return hits.length === 1 ? hits[0] : undefined;
 };
 
-/** 文に出た、ids にあるセッションの id。省略形はフルの id に直し、出た順に重ねずに並べる。 */
-export const sessionIdsIn = (ids: string[], texts: string[]): string[] => {
+/** 文に出た、セッションの id の形をした語。ids に照らす前のもので、出た順に重ねずに並べる。 */
+export const idTokensIn = (texts: string[]): string[] => {
   const re = new RegExp(SESSION_ID.source, 'g');
-  return [...new Set(texts.flatMap((t) => [...t.matchAll(re)].flatMap((m) => sessionIdOf(ids, m[1] ?? '') ?? [])))];
+  return [...new Set(texts.flatMap((t) => [...t.matchAll(re)].map((m) => m[1] ?? '')))];
 };
+
+/** 文に出た、ids にあるセッションの id。省略形はフルの id に直し、出た順に重ねずに並べる。 */
+export const sessionIdsIn = (ids: string[], texts: string[]): string[] => [...new Set(idTokensIn(texts).flatMap((t) => sessionIdOf(ids, t) ?? []))];

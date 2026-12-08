@@ -583,16 +583,20 @@ const JIRA_AUTH =
  * ブランチ名、作業名、PR のタイトルなどに書いた課題のキー。登録したプロジェクトのキーは小文字でも拾う。
  * ほかのプロジェクトのキー（AN1-1652 など）は、JIRA の表記どおり大文字で書いたもののうち、JIRA にあるプロジェクトの、課題を読めたものを拾う。
  */
-export const findJiraKeys = (texts: (string | undefined)[], keep = false): string[] => {
-  if (!JIRA_BASE) return [];
-  const keys = new Set<string>();
-  const projects = jiraProjectKeys();
-  for (const t of texts) {
-    for (const m of (JIRA_KEY && t?.matchAll(JIRA_KEY)) || []) keys.add(`${m[1]?.toUpperCase()}-${m[2]}`);
-    // UTF-8 のような課題ではない語を拾わないよう、JIRA で課題を読めたものに限る。
-    for (const key of t?.match(ISSUE_KEY) ?? []) if (projects?.has(key.replace(/-\d+$/, '')) && jiraIssue(key, keep).summary !== undefined) keys.add(key);
-  }
-  return [...keys];
+export const findJiraKeys = (texts: (string | undefined)[], keep = false): string[] => (JIRA_BASE ? pickJiraKeys(jiraKeyCandidates(texts), keep) : []);
+
+/** 文に出た課題のキーの候補。sure は登録したプロジェクトのもの。文だけで決まり、JIRA は読まない。 */
+const jiraKeyCandidates = (texts: (string | undefined)[]): { key: string; sure: boolean }[] =>
+  texts.flatMap((t) => [
+    ...[...((JIRA_KEY && t?.matchAll(JIRA_KEY)) || [])].map((m) => ({ key: `${m[1]?.toUpperCase()}-${m[2]}`, sure: true })),
+    ...(t?.match(ISSUE_KEY) ?? []).map((key) => ({ key, sure: false })),
+  ]);
+
+const pickJiraKeys = (candidates: { key: string; sure: boolean }[], keep: boolean): string[] => {
+  const projects = candidates.some((c) => !c.sure) ? jiraProjectKeys() : undefined;
+  console.log("DBG", JSON.stringify(candidates), projects && [...projects]);
+  // UTF-8 のような課題ではない語を拾わないよう、登録したプロジェクトの外のキーは、JIRA で課題を読めたものに限る。
+  return [...new Set(candidates.flatMap(({ key, sure }) => (sure || (projects?.has(key.replace(/-\d+$/, '')) && jiraIssue(key, keep).summary !== undefined) ? [key] : [])))];
 };
 
 const browseUrl = (key: string): string => `${JIRA_BASE ?? ''}/browse/${key}`;
@@ -951,9 +955,13 @@ const REF_URL_POLICY = { maxAge: 24 * 60 * 60_000 };
 const JIRA_PROJECTS_MAX_AGE = 60 * 60_000;
 
 /** JIRA で見えるプロジェクトのキー。読み終えるまでは undefined。 */
+let projectKeySet: { keys: string[]; set: Set<string> } | undefined;
 const jiraProjectKeys = (): Set<string> | undefined => {
   const keys = JIRA_AUTH ? peekCached('jira-project-keys-v1', { maxAge: JIRA_PROJECTS_MAX_AGE }, async () => (await jiraFetch<{ key: string }[]>('project')).map((p) => p.key)) : undefined;
-  return keys && new Set(keys);
+  if (!keys) return undefined;
+  // 課題のキーを拾うたびに呼ぶので、読み直すまでは同じ Set を使う。
+  if (projectKeySet?.keys !== keys) projectKeySet = { keys, set: new Set(keys) };
+  return projectKeySet.set;
 };
 
 /**
@@ -962,9 +970,22 @@ const jiraProjectKeys = (): Set<string> | undefined => {
  * JIRA に無いプロジェクトのキーは、課題を読みに行かない。課題ではない語の分だけ、JIRA を呼ぶのを避けるため。
  */
 export const mentionedBadges = (texts: string[], cwd: string, keep = false): string[] => {
+  const { urls, refs, jira } = mentionsIn(texts);
+  const refUrls = refs.flatMap((ref) => peekCached(`ref-url:${cwd} ${ref}`, { ...REF_URL_POLICY, keep }, async () => (await ghIssue(ref, cwd)).url) ?? []);
+  return [...urls, ...refUrls, ...(JIRA_BASE ? pickJiraKeys(jira, keep).map(browseUrl) : [])];
+};
+
+type Mentions = { urls: string[]; refs: string[]; jira: { key: string; sure: boolean }[] };
+const mentionCache = new WeakMap<string[], Mentions>();
+
+/** 文から拾う候補。スナップショットは、会話ログを読み足すまで同じ配列を約 1 秒ごとに渡すので、配列ごとに覚える。渡した配列は書き換えない前提。 */
+const mentionsIn = (texts: string[]): Mentions => {
+  const hit = mentionCache.get(texts);
+  if (hit) return hit;
   const text = texts.join('\n');
-  const refs = [...new Set(text.match(REF_NUMBER))].flatMap((ref) => peekCached(`ref-url:${cwd} ${ref}`, { ...REF_URL_POLICY, keep }, async () => (await ghIssue(ref, cwd)).url) ?? []);
-  return [...(text.match(GITHUB_ITEM_URL) ?? []), ...refs, ...findJiraKeys(texts, keep).map(browseUrl)];
+  const value = { urls: text.match(GITHUB_ITEM_URL) ?? [], refs: [...new Set(text.match(REF_NUMBER))], jira: jiraKeyCandidates(texts) };
+  mentionCache.set(texts, value);
+  return value;
 };
 
 /** 課題のキーと題名をつないだ、資料に並べる題名。 */
