@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { anchorOf, type ReviewComment, reviewMessage, sendable } from '../src/model.ts';
+
+const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
+
+test('指摘はファイル名と行番号の順に並べ、書いたときの行を引用で添えて 1 通にする', () => {
+  const text = reviewMessage([c('src/b.ts', 3, '名前を直す'), c('src/a.ts', 12, '消さないで', 'old', '  keep();'), c('src/a.ts', 2, '1 行目\n2 行目')], { baseLabel: 'HEAD', summary: ' 全体に良い ' });
+  assert.equal(
+    text,
+    [
+      '差分のレビューです（比べた相手: HEAD）。指摘 3 件に対応してください。',
+      '全体: 全体に良い',
+      '1. src/a.ts:2\n   > const x = 1;\n   1 行目\n   2 行目',
+      '2. src/a.ts:12（消した行。比べた相手の行番号）\n   > keep();\n   消さないで',
+      '3. src/b.ts:3\n   > const x = 1;\n   名前を直す',
+    ].join('\n\n'),
+  );
+});
+
+test('全体のひとことが空なら、その段を出さない。空の行は空と書く', () => {
+  const text = reviewMessage([c('a', 1, 'x', 'new', '   ')], { baseLabel: 'origin/main との分岐点', summary: '  ' });
+  assert.equal(text, '差分のレビューです（比べた相手: origin/main との分岐点）。指摘 1 件に対応してください。\n\n1. a:1\n   >（空の行）\n   x');
+});
+
+test('本文の空の指摘は送らない', () => {
+  assert.deepEqual(sendable([c('a', 1, ' '), c('a', 2, 'ok')]).map((x) => x.line), [2]);
+});
+
+test('消した行は比べた相手の行番号、ほかは作業ツリーの行番号に付ける', () => {
+  assert.deepEqual(anchorOf({ kind: 'del', text: '', old: 4 }), { side: 'old', line: 4 });
+  assert.deepEqual(anchorOf({ kind: 'add', text: '', new: 5 }), { side: 'new', line: 5 });
+  assert.deepEqual(anchorOf({ kind: 'context', text: '', old: 3, new: 6 }), { side: 'new', line: 6 });
+});

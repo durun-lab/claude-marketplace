@@ -32,7 +32,7 @@ export const Head = ({ c, accounts }: { c: Conversation; accounts: Account[] }) 
   );
 };
 
-export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions; fail: Fail }) => {
+export const Ops = ({ c, sessions, fail, review }: { c: Conversation; sessions: Sessions; fail: Fail; review: () => void }) => {
   const op = (id: string, label: string, name: Parameters<typeof whyNot>[1], run: () => Promise<unknown>): ToolItem => {
     const no = whyNot(c, name);
     return { id, label, title: no ?? label, disabled: no !== undefined, onClick: () => guarded(fail, run) };
@@ -50,6 +50,8 @@ export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions
         op('adopt', '引き取る', 'adopt', () => sessions.adopt(c.id)),
         op('releaseTerminal', 'durun-os の端末で続ける', 'release', () => sessions.release(c.id, { to: 'terminal' })),
         op('release', 'OS の端末で続ける', 'release', () => sessions.release(c.id, { to: 'external' })),
+        'sep',
+        { id: 'review', label: '差分', title: '作業フォルダの差分を隣に開く', onClick: review },
       ]}
     />
   );

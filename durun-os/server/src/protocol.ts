@@ -135,6 +135,11 @@ export const CONTEXT_PATHS = {
   prefix: '/api/host/contexts/',
 } as const;
 
+/** 会話の作業フォルダの差分。GET <会話の id>?base=head|branch で一覧（ChangeSet）、GET <会話の id>/file?base=…&path=… で 1 ファイルの差分（FileDiff）。 */
+export const CHANGES_PATHS = {
+  prefix: '/api/host/changes/',
+} as const;
+
 /** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で消す。会話の切り替えは conversations/<id>/account。 */
 export const ACCOUNT_PATHS = {
   root: '/api/host/accounts',
