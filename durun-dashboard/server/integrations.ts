@@ -594,7 +594,6 @@ const jiraKeyCandidates = (texts: (string | undefined)[]): { key: string; sure: 
 
 const pickJiraKeys = (candidates: { key: string; sure: boolean }[], keep: boolean): string[] => {
   const projects = candidates.some((c) => !c.sure) ? jiraProjectKeys() : undefined;
-  console.log("DBG", JSON.stringify(candidates), projects && [...projects]);
   // UTF-8 のような課題ではない語を拾わないよう、登録したプロジェクトの外のキーは、JIRA で課題を読めたものに限る。
   return [...new Set(candidates.flatMap(({ key, sure }) => (sure || (projects?.has(key.replace(/-\d+$/, '')) && jiraIssue(key, keep).summary !== undefined) ? [key] : [])))];
 };
