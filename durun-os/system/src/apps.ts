@@ -219,6 +219,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     host,
     events: bus.events as EventsFor<AppManifest>,
     setIntent: (next) => dispatch({ type: 'intent', leaf: leafId, intent: next }),
+    close: () => dispatch({ type: 'close', node: leafId }),
     register,
     onVisible: (fn) => {
       visibleFns.add(fn);

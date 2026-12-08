@@ -8,7 +8,8 @@ import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './
  * 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。type は開くアプリの id。
  * context は葉がどのコンテキストのものかを示し、open に渡すと同じコンテキストの葉の隣に開く。
  */
-export type Intent = { action: 'view'; type: string; target?: string; context?: ContextId };
+/** title は葉の見出し。アプリが setIntent で入れると、窓の見出しとタスクバーのボタンがアプリ名の代わりに出す（無ければアプリ名）。 */
+export type Intent = { action: 'view'; type: string; target?: string; context?: ContextId; title?: string };
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -224,6 +225,8 @@ export type AppContext<M extends AppManifest, S> = {
   events: EventsFor<M>;
   /** この葉を開き直すための Intent を書き換える。 */
   setIntent: (intent: Intent) => void;
+  /** この葉を閉じる。 */
+  close: () => void;
   /** 解除は dispose のときにシステムがまとめてする（Obsidian のプラグインと同じ）。 */
   register: (dispose: () => void) => void;
   /** 葉が見えているかの変化を受ける。false の間は描画、タイマー、購読を止める（VS Code の webview の visibility と同じ）。 */

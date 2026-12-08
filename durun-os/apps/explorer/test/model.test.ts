@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FileEntry } from '@durun-os/sdk';
-import { createNav, DEFAULT_SORT, formatSize, goBack, goForward, joinPath, kindLabel, navigate, normalizePath, parentOf, sortEntries, toggleSort } from '../src/model.ts';
+import { createNav, DEFAULT_SORT, DEFAULT_SIDE, DEFAULT_WIDTHS, clampColumn, clampSide, displayName, folderTitle, initialState, migrateState, NO_SELECTION, pickSelection, pruneSelection, selectAll, statusFields, formatTotal, visibleEntries, formatSize, goBack, goForward, joinPath, kindLabel, navigate, normalizePath, parentOf, sortEntries, toggleSort } from '../src/model.ts';
 
-const start = { path: 'C:\\a', back: [], forward: [], sort: DEFAULT_SORT };
+const start = initialState('C:\\a');
 const e = (name: string, kind: FileEntry['kind'], size = 0, mtime = 0): FileEntry => ({ name, kind, size, mtime });
 
 test('1 つ上は Windows でも POSIX でも根で止まる', () => {
@@ -60,6 +60,74 @@ test('並べ替えはフォルダが先で、列の値、同点なら名前の�
 test('同じ列を押すと向きが逆、別の列なら昇順から', () => {
   assert.deepEqual(toggleSort(DEFAULT_SORT, 'name'), { key: 'name', desc: true });
   assert.deepEqual(toggleSort({ key: 'name', desc: true }, 'size'), { key: 'size', desc: false });
+});
+
+test('幅は範囲に収め、窓ごとの createNav に別々に持つ', () => {
+  assert.equal(clampColumn(3), 40);
+  assert.equal(clampSide(9999), 480);
+  const a = createNav(start);
+  const b = createNav(start);
+  a.setWidth('name', 321.4);
+  a.setSide(220);
+  assert.deepEqual([a.get().widths.name, a.get().side], [321, 220]);
+  assert.deepEqual([b.get().widths, b.get().side], [DEFAULT_WIDTHS, DEFAULT_SIDE]);
+  a.setSort('size');
+  assert.deepEqual(a.get().sort, { key: 'size', desc: false });
+});
+
+test('版 1 の保存値は幅を足して版 2 に読み替え、壊れた値は捨てる', () => {
+  const v1 = { path: 'C:\\x', back: ['C:\\'], forward: [], sort: { key: 'mtime', desc: true } };
+  assert.deepEqual(migrateState(v1, 1), { ...v1, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS });
+  assert.equal(migrateState({ path: 1 }, 1), undefined);
+  assert.equal(migrateState(v1, 9), undefined);
+});
+
+test('窓の見出しは、いまのフォルダの名前。ドライブは C:', () => {
+  assert.equal(folderTitle('C:\\Users\\me'), 'me');
+  assert.equal(folderTitle('C:\\'), 'C:');
+  assert.equal(folderTitle('D:'), 'D:');
+  assert.equal(folderTitle('/home/me/'), 'me');
+  assert.equal(folderTitle('/'), '/');
+  assert.equal(folderTitle(''), '');
+});
+
+test('隠しファイルは設定で出し分け、保護されたシステム ファイルは別の設定で隠す', () => {
+  const list: FileEntry[] = [e('a', 'file'), { ...e('.h', 'file'), hidden: true }, { ...e('s', 'file'), hidden: true, system: true }, { ...e('sys', 'file'), system: true }];
+  const names = (o: { showHidden: boolean; hideSystem: boolean }) => visibleEntries(list, { ...o, showExtensions: true }).map((x) => x.name);
+  assert.deepEqual(names({ showHidden: false, hideSystem: true }), ['a', 'sys']);
+  assert.deepEqual(names({ showHidden: true, hideSystem: true }), ['a', '.h', 'sys']);
+  assert.deepEqual(names({ showHidden: true, hideSystem: false }), ['a', '.h', 's', 'sys']);
+});
+
+test('拡張子を隠すのはファイルだけで、先頭が . の名前は丸ごと残す', () => {
+  assert.equal(displayName(e('a.tar.gz', 'file'), false), 'a.tar');
+  assert.equal(displayName(e('a.txt', 'file'), true), 'a.txt');
+  assert.equal(displayName(e('.env', 'file'), false), '.env');
+  assert.equal(displayName(e('v1.2', 'dir'), false), 'v1.2');
+});
+
+test('選択は、クリックで 1 つ、Ctrl で足し引き、Shift で範囲、Ctrl+Shift で範囲を足す', () => {
+  const order = ['a', 'b', 'c', 'd', 'e'];
+  const names = (s: { names: ReadonlySet<string> }) => [...s.names].sort();
+  const one = pickSelection(NO_SELECTION, order, 'b');
+  assert.deepEqual(names(one), ['b']);
+  assert.deepEqual(names(pickSelection(one, order, 'd', { ctrl: true })), ['b', 'd']);
+  assert.deepEqual(names(pickSelection(pickSelection(one, order, 'd', { ctrl: true }), order, 'd', { ctrl: true })), ['b']);
+  const range = pickSelection(one, order, 'd', { shift: true });
+  assert.deepEqual(names(range), ['b', 'c', 'd']);
+  assert.equal(range.anchor, 'b');
+  assert.deepEqual(names(pickSelection(pickSelection(NO_SELECTION, order, 'a'), order, 'e', { shift: true, ctrl: true })), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(names(selectAll(order)), order);
+  assert.deepEqual(names(pruneSelection(selectAll(order), ['a', 'c'])), ['a', 'c']);
+});
+
+test('ステータスバーは、項目の数と、選んだ数・ファイルの合計サイズを出す', () => {
+  const list = [e('d', 'dir'), e('a', 'file', 1024), e('b', 'file', 1536)];
+  assert.deepEqual(statusFields(list, NO_SELECTION), { count: '3 個のオブジェクト', size: '' });
+  assert.deepEqual(statusFields(list, selectAll(['a', 'b'])), { count: '2 個のオブジェクトを選択', size: '2.5 KB' });
+  assert.deepEqual(statusFields(list, selectAll(['d'])), { count: '1 個のオブジェクトを選択', size: '' });
+  assert.equal(formatTotal(500), '500 バイト');
+  assert.equal(formatTotal(5 * 1024 * 1024), '5 MB');
 });
 
 test('種類とサイズの文字は XP に倣う', () => {

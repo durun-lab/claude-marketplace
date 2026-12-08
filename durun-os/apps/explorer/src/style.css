@@ -1,18 +1,26 @@
-.explorer-main { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--face); color: var(--text); }
-.explorer-main .ui-splitview { flex: 1; }
+.explorer-main { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--face); color: var(--text); }
 .explorer-address { display: flex; flex: none; align-items: center; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--sep-dark); }
 .explorer-address .ui-input { flex: 1; min-width: 0; }
-.explorer-list { position: relative; flex: 1; min-width: 0; overflow: auto; background: var(--window); }
-.explorer-table { width: 100%; table-layout: fixed; border-collapse: collapse; white-space: nowrap; }
+.explorer-body { position: relative; display: flex; flex: 1; min-height: 0; }
+.explorer-body .ui-splitview { flex: 1; min-width: 0; }
+.explorer-body .ui-taskpane { flex-basis: var(--explorer-side); box-sizing: border-box; }
+.explorer-splitter { position: absolute; top: 0; bottom: 0; left: calc(var(--explorer-side) - 3px); width: 6px; cursor: col-resize; }
+.explorer-list { flex: 1; min-width: 0; overflow: auto; background: var(--window); }
+.explorer .ui-viewpane { display: flex; padding: 0; overflow: hidden; }
+.explorer-table { table-layout: fixed; border-collapse: collapse; white-space: nowrap; }
 .explorer-table th { position: sticky; top: 0; padding: 2px 6px; background: var(--face); border: 1px solid var(--sep-dark); border-top: 0; font-weight: normal; text-align: left; cursor: pointer; user-select: none; }
+.explorer-head { display: inline-block; max-width: 100%; overflow: hidden; vertical-align: bottom; }
+.explorer-grip { position: absolute; top: 0; right: -3px; bottom: 0; z-index: 1; width: 7px; cursor: col-resize; }
 .explorer-table td { padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; }
-.explorer-col-name { width: 34%; }
-.explorer-col-size { width: 12%; }
-.explorer-col-kind { width: 24%; }
+.explorer-table td > span { display: inline-block; }
 .explorer-size { text-align: right; }
 .explorer-arrow { margin-left: 6px; font-size: 8px; color: var(--text-disabled); }
 .explorer-icon { margin-right: 4px; }
 .explorer-row { cursor: default; user-select: none; }
+.explorer-row.is-hidden { opacity: 0.6; }
 .explorer-row.is-selected { background: var(--hilite); color: var(--hilite-text); }
 .explorer-note { padding: 8px; color: var(--text-disabled); }
 .explorer-error { padding: 8px; color: #c00; }
+.explorer-modal { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; }
+.explorer-options { display: flex; flex-direction: column; gap: 6px; }
+.explorer .ui-menu { color: var(--text); }

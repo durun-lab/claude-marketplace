@@ -60,11 +60,11 @@ const TITLE_LIMIT = 3;
 export const titleOf = (doc: LayoutDoc, id: string): string => {
   const n = doc.nodes[id];
   if (!n) return '';
-  if (n.kind === 'leaf') return leafTitle(n.app).title;
+  if (n.kind === 'leaf') return n.intent.title || leafTitle(n.app).title;
   const names: string[] = [];
   const walk = (k: string): void => {
     const c = doc.nodes[k];
-    if (c?.kind === 'leaf') names.push(leafTitle(c.app).title);
+    if (c?.kind === 'leaf') names.push(c.intent.title || leafTitle(c.app).title);
     else c?.children.forEach(walk);
   };
   walk(id);
