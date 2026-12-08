@@ -1,5 +1,6 @@
 // アプリが使ってよいものの全部。アプリはこのパッケージだけに依存する（VS Code の vscode.d.ts と同じ考え）。
 import type { ChangesHost } from './changes.ts';
+import type { FilesHost } from './files.ts';
 import type { ContextId, ContextsHost } from './contexts.ts';
 import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
@@ -7,7 +8,8 @@ import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './
  * 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。type は開くアプリの id。
  * context は葉がどのコンテキストのものかを示し、open に渡すと同じコンテキストの葉の隣に開く。
  */
-export type Intent = { action: 'view'; type: string; target?: string; context?: ContextId };
+/** title は葉の見出し。アプリが setIntent で入れると、窓の見出しとタスクバーのボタンがアプリ名の代わりに出す（無ければアプリ名）。 */
+export type Intent = { action: 'view'; type: string; target?: string; context?: ContextId; title?: string };
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -31,8 +33,9 @@ export type PaneView = {
  * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
  * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
  * contexts はコンテキストを読むだけ。open は Intent を出して葉を開く。changes は会話の作業フォルダの git の差分を読むだけ。
+ * files はこの PC のフォルダの一覧を読み、ファイルを既定のアプリで開く。
  */
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'open' | 'changes';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'open' | 'changes' | 'files';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -209,6 +212,7 @@ export type HostFor<M extends AppManifest> = {
   auth: 'auth' extends M['capabilities'][number] ? AuthHost & ('auth.manage' extends M['capabilities'][number] ? AuthManage : unknown) : undefined;
   contexts: 'contexts' extends M['capabilities'][number] ? ContextsHost : undefined;
   changes: 'changes' extends M['capabilities'][number] ? ChangesHost : undefined;
+  files: 'files' extends M['capabilities'][number] ? FilesHost : undefined;
   /** Intent の type のアプリで葉を開き、この葉の隣に置く。 */
   open: 'open' extends M['capabilities'][number] ? (intent: Intent) => void : undefined;
 };
@@ -221,6 +225,8 @@ export type AppContext<M extends AppManifest, S> = {
   events: EventsFor<M>;
   /** この葉を開き直すための Intent を書き換える。 */
   setIntent: (intent: Intent) => void;
+  /** この葉を閉じる。 */
+  close: () => void;
   /** 解除は dispose のときにシステムがまとめてする（Obsidian のプラグインと同じ）。 */
   register: (dispose: () => void) => void;
   /** 葉が見えているかの変化を受ける。false の間は描画、タイマー、購読を止める（VS Code の webview の visibility と同じ）。 */
@@ -248,6 +254,7 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
 export type * from './sessions.ts';
 export type * from './contexts.ts';
 export type * from './changes.ts';
+export type * from './files.ts';
 
 // 部品とその props の型。見た目はスキン（<html data-skin>）に従う。
 export * from '@durun-os/ui';

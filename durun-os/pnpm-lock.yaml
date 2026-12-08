@@ -54,6 +54,15 @@ importers:
         specifier: ^10.29.8
         version: 10.29.8
 
+  apps/explorer:
+    dependencies:
+      '@durun-os/sdk':
+        specifier: workspace:*
+        version: link:../../sdk
+      preact:
+        specifier: ^10.29.8
+        version: 10.29.8
+
   apps/notes:
     dependencies:
       '@durun-os/sdk':
@@ -128,6 +137,9 @@ importers:
       '@durun-os/app-doc':
         specifier: workspace:*
         version: link:../../apps/doc
+      '@durun-os/app-explorer':
+        specifier: workspace:*
+        version: link:../../apps/explorer
       '@durun-os/app-notes':
         specifier: workspace:*
         version: link:../../apps/notes

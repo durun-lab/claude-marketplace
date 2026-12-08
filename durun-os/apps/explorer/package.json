@@ -1,0 +1,13 @@
+{
+  "name": "@durun-os/app-explorer",
+  "private": true,
+  "version": "0.0.0",
+  "description": "エクスプローラー。この PC のフォルダを閲覧し、ファイルを既定のアプリで開く",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*",
+    "preact": "^10.29.8"
+  }
+}

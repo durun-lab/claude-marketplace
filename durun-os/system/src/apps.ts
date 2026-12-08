@@ -209,6 +209,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     auth: caps.has('auth') ? { ...authHost(window.shell.auth, { id: appId, title: mod.manifest.title }), ...(caps.has('auth.manage') ? authManage(window.shell.auth, register) : {}) } : undefined,
     contexts: caps.has('contexts') ? contextsHost(window.shell.contexts, bus.resources) : undefined,
     changes: caps.has('changes') ? window.shell.changes : undefined,
+    files: caps.has('files') ? window.shell.files : undefined,
     open: caps.has('open') ? (next: Intent) => dispatch({ type: 'openIntent', intent: next, near: leafId }) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {
@@ -218,6 +219,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     host,
     events: bus.events as EventsFor<AppManifest>,
     setIntent: (next) => dispatch({ type: 'intent', leaf: leafId, intent: next }),
+    close: () => dispatch({ type: 'close', node: leafId }),
     register,
     onVisible: (fn) => {
       visibleFns.add(fn);
