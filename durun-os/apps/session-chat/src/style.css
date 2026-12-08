@@ -2,6 +2,8 @@
 .session-chat-side { display: flex; flex: none; flex-direction: column; gap: 4px; width: clamp(150px, 30%, 230px); padding: 4px; border-right: 1px solid var(--sep-dark); }
 .session-chat-side .ui-list { flex: 1; }
 .session-chat-new { display: flex; flex-direction: column; gap: 3px; }
+.session-chat-field { display: flex; flex-direction: column; gap: 1px; }
+.session-chat-fieldname { font-size: 11px; opacity: 0.7; }
 .session-chat-row { flex-direction: column; align-items: stretch; gap: 0; height: auto; padding: 2px 3px; }
 .session-chat-rowtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-chat-rowmeta { font-size: 11px; opacity: 0.7; }

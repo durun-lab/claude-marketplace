@@ -1,5 +1,5 @@
 // 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
-import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op } from '@durun-os/sdk';
+import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op, StartOptions } from '@durun-os/sdk';
 
 const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
 
@@ -64,6 +64,35 @@ export const hookDetail = (h: HookHealth): string =>
   Object.entries(h.byEvent)
     .map(([name, c]) => `${name} ${c.received}/${c.expected}${c.failed ? `（失敗 ${c.failed}）` : ''}`)
     .join('\n');
+
+/** Claude Code の --model が受ける別名。ここに無い名前（フルのモデル名など）は「その他」で入れる。 */
+export const MODEL_ALIASES = ['opus', 'sonnet', 'fable', 'haiku'] as const;
+
+/** 選び欄の「その他」を表す値。モデル名としては使われない。 */
+export const MODEL_OTHER = '*other';
+
+/** 選び欄の値。空は既定、別名はそのまま、ほかは「その他」。 */
+export const modelChoice = (model: string): string => (model === '' || (MODEL_ALIASES as readonly string[]).includes(model) ? model : MODEL_OTHER);
+
+/** Agent SDK の PermissionMode が受ける値。名前は Claude Code の --permission-mode と同じ。 */
+export const PERMISSION_MODES: readonly { value: string; label: string; description: string }[] = [
+  { value: 'default', label: '標準', description: '許可の無いツールは、そのつど確かめる。' },
+  { value: 'acceptEdits', label: '編集を許す', description: 'ファイルの編集は確かめず、ほかは確かめる。' },
+  { value: 'plan', label: '計画', description: '読むだけで、計画を立てて止まる。' },
+  { value: 'auto', label: '自動', description: '分類器が安全と見たツールは確かめず通す。' },
+  { value: 'dontAsk', label: '確認しない', description: '許可の無いツールは、確かめずに断る。' },
+  { value: 'bypassPermissions', label: 'すべて許す', description: '確かめずにすべて通す。' },
+];
+
+export type StartForm = { cwd: string; model: string; permissionMode: string; account: string };
+
+/** 空の項目は渡さず、起動側の既定に任せる。permissionMode の default とアカウントの default も既定なので渡さない。 */
+export const startOptions = (f: StartForm): StartOptions => ({
+  cwd: f.cwd.trim(),
+  ...(f.model.trim() ? { model: f.model.trim() } : {}),
+  ...(f.permissionMode && f.permissionMode !== 'default' ? { permissionMode: f.permissionMode } : {}),
+  ...(f.account && f.account !== 'default' ? { account: f.account } : {}),
+});
 
 /** できない操作の理由。できるなら undefined。 */
 export const whyNot = (c: Conversation, op: Op): string | undefined => {

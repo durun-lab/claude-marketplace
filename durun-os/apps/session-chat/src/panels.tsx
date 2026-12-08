@@ -1,8 +1,9 @@
 // 会話の見出し、操作、答えの場所、送信欄、新しい会話。操作の可否は can だけで決める。
-import { type Account, Button, type Conversation, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
-import { useState } from 'preact/hooks';
+import { type Account, Button, type Conversation, Select, type SettingsHost, type StartOptions, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import type { Sessions } from './hooks.ts';
-import { accountLabel, hookDetail, hookLabel, ownerLabel, stateLabel, whyNot } from './model.ts';
+import { accountLabel, hookDetail, hookLabel, MODEL_ALIASES, MODEL_OTHER, modelChoice, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
 const newClientId = (): string => crypto.randomUUID();
 
@@ -106,12 +107,55 @@ export const Composer = ({ c, sessions }: { c: Conversation; sessions: Sessions 
   );
 };
 
-export const NewConversation = ({ cwd, setCwd, onStart, error }: { cwd: string; setCwd: (v: string) => void; onStart: () => void; error: string }) => (
-  <div class="session-chat-new">
-    <TextInput value={cwd} onInput={setCwd} onEnter={onStart} placeholder="作業フォルダ" />
-    <Button onClick={onStart} disabled={!cwd.trim()}>
-      新しい会話
-    </Button>
-    {error && <div class="session-chat-error">{error}</div>}
-  </div>
+const modelOptions = [{ value: '', label: '既定' }, ...MODEL_ALIASES.map((m) => ({ value: m, label: m })), { value: MODEL_OTHER, label: 'その他' }];
+const permissionOptions = PERMISSION_MODES.map((m) => ({ value: m.value, label: `${m.label}（${m.value}）` }));
+
+const Field = ({ label, children }: { label: string; children: ComponentChildren }) => (
+  <label class="session-chat-field">
+    <span class="session-chat-fieldname">{label}</span>
+    {children}
+  </label>
 );
+
+/** 新しい会話の起動の項目。モデルと権限の初期値は設定の項目から取り、その場で選び替えても設定は書き換えない。 */
+export const NewConversation = ({ cwd, setCwd, onStart, error, settings, accounts }: { cwd: string; setCwd: (v: string) => void; onStart: (o: StartOptions) => void; error: string; settings: SettingsHost; accounts: Account[] }) => {
+  const [model, setModel] = useState(String(settings.get('session-chat.model') ?? ''));
+  const [permissionMode, setPermissionMode] = useState(String(settings.get('session-chat.permissionMode') ?? 'default'));
+  const [account, setAccount] = useState('default');
+  const [other, setOther] = useState(modelChoice(model) === MODEL_OTHER);
+  useEffect(
+    () =>
+      settings.onChange(() => {
+        const m = String(settings.get('session-chat.model') ?? '');
+        setModel(m);
+        setOther(modelChoice(m) === MODEL_OTHER);
+        setPermissionMode(String(settings.get('session-chat.permissionMode') ?? 'default'));
+      }),
+    [settings],
+  );
+  const accountOptions = accounts.length ? accounts.map((a) => ({ value: a.id, label: a.label })) : [{ value: 'default', label: '既定' }];
+  const start = (): void => onStart(startOptions({ cwd, model, permissionMode, account }));
+  const pickModel = (v: string): void => {
+    setOther(v === MODEL_OTHER);
+    setModel(v === MODEL_OTHER ? '' : v);
+  };
+  return (
+    <div class="session-chat-new">
+      <TextInput value={cwd} onInput={setCwd} onEnter={start} placeholder="作業フォルダ" />
+      <Field label="モデル">
+        <Select value={other ? MODEL_OTHER : modelChoice(model)} options={modelOptions} onChange={pickModel} />
+      </Field>
+      {other && <TextInput value={model} onInput={setModel} onEnter={start} placeholder="モデル名" />}
+      <Field label="権限">
+        <Select value={permissionMode} options={permissionOptions} onChange={setPermissionMode} />
+      </Field>
+      <Field label="アカウント">
+        <Select value={account} options={accountOptions} onChange={setAccount} />
+      </Field>
+      <Button onClick={start} disabled={!cwd.trim()}>
+        新しい会話
+      </Button>
+      {error && <div class="session-chat-error">{error}</div>}
+    </div>
+  );
+};

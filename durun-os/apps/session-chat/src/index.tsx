@@ -1,14 +1,20 @@
 // セッションのチャット。会話の一覧、履歴、送信欄を、ctx.host.sessions の契約だけで描く。
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp } from '@durun-os/sdk';
+import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
-import { ownerLabel, stateLabel } from './model.ts';
+import { ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
 import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
 import './style.css';
 
-const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon: '💬', capabilities: ['sessions', 'sessions.control', 'storage'], stateVersion: 2, defaultSize: [720, 600] });
+/** 新しい会話の欄の初期値。欄で選び替えても書き換えない（Claude Code の model と permissions.defaultMode の設定と同じ位置づけ）。 */
+const SETTINGS: readonly SettingSchema[] = [
+  { key: 'session-chat.model', type: 'string', title: 'モデル', help: '新しい会話の既定のモデル。空なら Claude Code の既定。opus や sonnet などの別名か、モデル名を書く。', default: '' },
+  { key: 'session-chat.permissionMode', type: 'enum', title: '権限', help: '新しい会話の既定の権限モード。', default: 'default', options: PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, description: m.description })) },
+];
+
+const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon: '💬', capabilities: ['sessions', 'sessions.control', 'storage', 'settings'], stateVersion: 2, defaultSize: [720, 600], settings: SETTINGS });
 
 /** 新しい会話の作業フォルダを、次に開いたときも出す。 */
 type ChatState = { cwd: string };
@@ -88,6 +94,7 @@ const Pane = ({ ctx, c }: { ctx: Ctx; c: Conversation }) => {
 
 const Chat = ({ ctx }: { ctx: Ctx }) => {
   const list = useConversations(ctx.host.sessions);
+  const accounts = useAccounts(ctx.host.sessions);
   const [selected, setSelected] = useState(ctx.intent.target ?? '');
   const [cwd, setCwd] = useState(ctx.state?.cwd ?? '');
   const [startError, setStartError] = useState('');
@@ -103,10 +110,10 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
     setSelected(c.id);
     point(c);
   };
-  const start = (): void => {
+  const start = (opts: StartOptions): void => {
     if (!cwd.trim()) return;
     ctx.host.storage.save({ cwd });
-    ctx.host.sessions.start({ cwd: cwd.trim() }).then(choose, (e: Error) => setStartError(e.message));
+    ctx.host.sessions.start(opts).then(choose, (e: Error) => setStartError(e.message));
   };
   const conversation = list.find((c) => c.id === selected);
   // 開き直した葉の Intent にコンテキストが無ければ、一覧が届いたときに書き足す。
@@ -116,7 +123,7 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
   return (
     <div class="session-chat-main">
       <div class="session-chat-side">
-        <NewConversation cwd={cwd} setCwd={setCwd} onStart={start} error={startError} />
+        <NewConversation cwd={cwd} setCwd={setCwd} onStart={start} error={startError} settings={ctx.host.settings} accounts={accounts} />
         <ConversationList list={list} selected={selected} onSelect={choose} />
       </div>
       <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
