@@ -91,12 +91,11 @@ test('窓の見出しは、いまのフォルダの名前。ドライブは C:',
   assert.equal(folderTitle(''), '');
 });
 
-test('隠しファイルは設定で出し分け、保護されたシステム ファイルは別の設定で隠す', () => {
-  const list: FileEntry[] = [e('a', 'file'), { ...e('.h', 'file'), hidden: true }, { ...e('s', 'file'), hidden: true, system: true }, { ...e('sys', 'file'), system: true }];
-  const names = (o: { showHidden: boolean; hideSystem: boolean }) => visibleEntries(list, { ...o, showExtensions: true }).map((x) => x.name);
-  assert.deepEqual(names({ showHidden: false, hideSystem: true }), ['a', 'sys']);
-  assert.deepEqual(names({ showHidden: true, hideSystem: true }), ['a', '.h', 'sys']);
-  assert.deepEqual(names({ showHidden: true, hideSystem: false }), ['a', '.h', 's', 'sys']);
+test('隠しファイルは設定で出し分ける', () => {
+  const list: FileEntry[] = [e('a', 'file'), { ...e('.h', 'file'), hidden: true }];
+  const names = (showHidden: boolean) => visibleEntries(list, { showHidden, showExtensions: true }).map((x) => x.name);
+  assert.deepEqual(names(false), ['a']);
+  assert.deepEqual(names(true), ['a', '.h']);
 });
 
 test('拡張子を隠すのはファイルだけで、先頭が . の名前は丸ごと残す', () => {

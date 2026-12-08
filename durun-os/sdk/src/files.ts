@@ -3,8 +3,8 @@ import type { Intent } from './index.ts';
 
 export type FileKind = 'dir' | 'file' | 'link';
 
-/** フォルダの 1 項目。size は file 以外で 0、mtime は更新日時（ミリ秒）。hidden と system は OS の隠し属性とシステム属性（Windows 以外は名前が . で始まれば hidden）で、無ければ偽。 */
-export type FileEntry = { name: string; kind: FileKind; size: number; mtime: number; hidden?: boolean; system?: boolean };
+/** フォルダの 1 項目。size は file 以外で 0、mtime は更新日時（ミリ秒）。hidden は名前が . で始まる項目（どの OS でも）で、無ければ偽。 */
+export type FileEntry = { name: string; kind: FileKind; size: number; mtime: number; hidden?: boolean };
 
 /** 左の欄に並べる入口。ホームと、Windows ならドライブ。 */
 export type FileRoot = { name: string; path: string };

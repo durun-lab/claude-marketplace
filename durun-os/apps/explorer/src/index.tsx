@@ -44,9 +44,8 @@ const manifest = defineApp({
   ],
   // Windows のフォルダ オプションと同じく、全部の窓で共有する。
   settings: [
-    { key: 'explorer.showHidden', type: 'boolean', title: '隠しファイルの表示', help: 'オンにすると、隠し属性（Windows 以外では名前が . で始まるもの）の付いたファイルとフォルダも一覧に出す。', default: false },
+    { key: 'explorer.showHidden', type: 'boolean', title: '隠しファイルの表示', help: 'オンにすると、名前が . で始まるファイルとフォルダも一覧に出す。', default: false },
     { key: 'explorer.showExtensions', type: 'boolean', title: '拡張子の表示', help: 'オフにすると、ファイル名の最後の . 以降を一覧で省く。', default: true },
-    { key: 'explorer.hideSystem', type: 'boolean', title: '保護されたシステム ファイルの非表示', help: '隠し属性とシステム属性の両方が付いたファイルは、隠しファイルの表示がオンでも出さない。', default: true },
   ],
 });
 type Ctx = AppContext<typeof manifest, ExplorerState>;
@@ -86,7 +85,6 @@ const useNavState = (nav: Nav): ExplorerState => {
 const readOptions = (ctx: Ctx): ViewOptions => ({
   showHidden: ctx.host.settings.get('explorer.showHidden') === true,
   showExtensions: ctx.host.settings.get('explorer.showExtensions') !== false,
-  hideSystem: ctx.host.settings.get('explorer.hideSystem') !== false,
 });
 
 const useOptions = (ctx: Ctx): ViewOptions => {
@@ -195,7 +193,6 @@ const OptionsDialog = ({ ctx, opts, onClose }: { ctx: Ctx; opts: ViewOptions; on
         <div class="explorer-options">
           {flag('explorer.showHidden', '隠しファイルおよび隠しフォルダを表示する', opts.showHidden)}
           {flag('explorer.showExtensions', '登録されている拡張子は表示する', opts.showExtensions)}
-          {flag('explorer.hideSystem', '保護されたオペレーティング システム ファイルを表示しない', opts.hideSystem)}
         </div>
       </Dialog>
     </div>

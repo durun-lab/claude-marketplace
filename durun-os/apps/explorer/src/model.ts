@@ -142,10 +142,10 @@ export const migrateState = (old: unknown, from: number): ExplorerState | undefi
 };
 
 /** フォルダ オプションの表示の値。 */
-export type ViewOptions = { showHidden: boolean; showExtensions: boolean; hideSystem: boolean };
+export type ViewOptions = { showHidden: boolean; showExtensions: boolean };
 
-/** 隠しファイルは showHidden が偽なら隠す。保護されたシステム ファイル（隠し かつ システム）は hideSystem が真なら常に隠す。 */
-export const visibleEntries = (entries: readonly FileEntry[], o: ViewOptions): FileEntry[] => entries.filter((e) => !(o.hideSystem && e.hidden && e.system) && (o.showHidden || !e.hidden));
+/** 隠しファイル（名前が . で始まるもの）は showHidden が偽なら隠す。 */
+export const visibleEntries = (entries: readonly FileEntry[], o: ViewOptions): FileEntry[] => entries.filter((e) => o.showHidden || !e.hidden);
 
 /** 一覧に出す名前。拡張子を隠すのはファイルだけで、先頭が . の名前は拡張子と見なさない。 */
 export const displayName = (e: FileEntry, showExtensions: boolean): string => {
