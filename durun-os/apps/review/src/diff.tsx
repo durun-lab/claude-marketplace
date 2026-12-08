@@ -114,7 +114,14 @@ export const DiffView = ({ diff, edit }: { diff: FileDiff; edit: Edit }) => {
   return (
     <>
       <Orphans list={mine.filter((c) => !shown.has(anchorKey(c.path, c.side, c.line)))} edit={edit} />
-      <table class="review-table">{body}</table>
+      <table class="review-table">
+        <colgroup>
+          <col class="review-col-num" />
+          <col class="review-col-num" />
+          <col />
+        </colgroup>
+        {body}
+      </table>
       {diff.truncated && <div class="review-note">長いため途中までです</div>}
     </>
   );

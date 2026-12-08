@@ -40,6 +40,9 @@ export const Ops = ({ c, sessions, fail, review }: { c: Conversation; sessions: 
   return (
     <Toolbar
       items={[
+        // 狭い葉では列の後ろがはみ出して見えなくなるので、毎回使う「差分」を先頭に置く。
+        { id: 'review', label: '差分', title: '作業フォルダの差分を隣に開く', onClick: review },
+        'sep',
         op('interrupt', '中断', 'interrupt', () => sessions.interrupt(c.id)),
         op('resume', '再開', 'resume', () => sessions.resume(c.id)),
         'sep',
@@ -50,8 +53,6 @@ export const Ops = ({ c, sessions, fail, review }: { c: Conversation; sessions: 
         op('adopt', '引き取る', 'adopt', () => sessions.adopt(c.id)),
         op('releaseTerminal', 'durun-os の端末で続ける', 'release', () => sessions.release(c.id, { to: 'terminal' })),
         op('release', 'OS の端末で続ける', 'release', () => sessions.release(c.id, { to: 'external' })),
-        'sep',
-        { id: 'review', label: '差分', title: '作業フォルダの差分を隣に開く', onClick: review },
       ]}
     />
   );

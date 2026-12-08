@@ -4,19 +4,25 @@
 .review-root { overflow: hidden; text-overflow: ellipsis; color: var(--text-disabled); }
 .review-error { flex: none; padding: 3px 6px; color: #c00; }
 .review-body { display: flex; flex: 1; gap: 4px; min-height: 0; padding: 4px; }
-.review-files { display: flex; flex: 0 0 34%; flex-direction: column; min-width: 160px; max-width: 360px; }
-.review-files .ui-list { flex: 1; }
+.review-files { display: flex; flex: 0 0 28%; flex-direction: column; min-width: 120px; max-width: 320px; }
+.review-files .ui-list { flex: 1; overflow-x: hidden; }
+.review-files .ui-list-item > span { display: flex; flex: 1; min-width: 0; }
 .review-file { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; }
+.review-dir { margin-left: 6px; color: var(--text-disabled); }
+.ui-list-item[aria-selected='true'] .review-dir, .ui-list-item[aria-selected='true'] .review-count, .ui-list-item[aria-selected='true'] .review-mark { color: inherit; }
 .review-mark { flex: none; width: 1em; font-weight: bold; text-align: center; }
 .review-mark-added, .review-mark-untracked { color: #1a7f37; }
 .review-mark-deleted { color: #cf222e; }
 .review-mark-renamed { color: #8250df; }
-.review-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.review-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-count { flex: none; color: var(--text-disabled); }
 .review-badge { flex: none; padding: 0 4px; border: 1px solid var(--sep-dark); border-radius: 6px; font-size: 10px; line-height: 12px; }
 .review-diff { flex: 1; min-width: 0; overflow: auto; border: 1px solid var(--sep-dark); background: var(--window); }
-.review-table { width: 100%; border-collapse: collapse; font: 11px/1.45 Consolas, 'MS Gothic', monospace; }
-.review-num { width: 1%; min-width: 3em; padding: 0 6px; color: var(--text-disabled); text-align: right; white-space: nowrap; vertical-align: top; cursor: pointer; user-select: none; }
+/* 長い行や指摘の欄で表が葉より広がらないよう、列の幅を固定して本文の列だけを折り返す。 */
+.review-table { width: 100%; table-layout: fixed; border-collapse: collapse; font: 11px/1.45 Consolas, 'MS Gothic', monospace; }
+.review-col-num { width: 3.2em; }
+.review-editor textarea { box-sizing: border-box; width: 100%; }
+.review-num { padding: 0 6px; color: var(--text-disabled); text-align: right; white-space: nowrap; vertical-align: top; cursor: pointer; user-select: none; }
 .review-num:hover { color: var(--text); text-decoration: underline; }
 .review-code { padding: 0 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-sign { display: inline-block; width: 1.5em; text-align: center; user-select: none; }
@@ -24,8 +30,8 @@
 .review-add .review-num { background: color-mix(in srgb, #2da44e 30%, var(--window)); }
 .review-del { background: color-mix(in srgb, #cf222e 15%, var(--window)); }
 .review-del .review-num { background: color-mix(in srgb, #cf222e 25%, var(--window)); }
-.review-hunk td { padding: 2px 6px; background: color-mix(in srgb, #0969da 10%, var(--window)); color: var(--text-disabled); }
-.review-thread td { padding: 4px 6px 4px 7em; border-top: 1px solid var(--sep-dark); border-bottom: 1px solid var(--sep-dark); background: var(--face); font: inherit; }
+.review-hunk td { padding: 2px 6px; overflow-wrap: anywhere; background: color-mix(in srgb, #0969da 10%, var(--window)); color: var(--text-disabled); }
+.review-thread td { padding: 4px 6px 4px 8em; border-top: 1px solid var(--sep-dark); border-bottom: 1px solid var(--sep-dark); background: var(--face); font: inherit; }
 .review-thread td, .review-orphans { font-family: var(--font); font-size: 11px; }
 .review-comment, .review-editor { display: flex; flex-direction: column; gap: 3px; margin: 2px 0; padding: 4px; border: 1px solid var(--sep-dark); border-radius: 4px; background: var(--window); }
 .review-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -14,11 +14,13 @@ const manifest = defineApp({ id: 'review', title: '差分', icon: '🔍', capabi
 type ReviewState = { target: string; base: DiffBase; path?: string; comments: ReviewComment[]; summary: string };
 type Ctx = AppContext<typeof manifest, ReviewState>;
 
+/** VS Code のソース管理に倣い、ファイル名を先に、フォルダを薄く後ろに出す。狭い葉でも名前が切れないため。 */
 const fileLabel = (f: ChangedFile, count: number) => (
-  <span class="review-file">
+  <span class="review-file" title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
     <span class={`review-mark review-mark-${f.status}`}>{statusMark(f.status)}</span>
-    <span class="review-path" title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
-      {f.path}
+    <span class="review-path">
+      {f.path.split('/').pop()}
+      <span class="review-dir">{f.path.split('/').slice(0, -1).join('/')}</span>
     </span>
     <span class="review-count">{f.binary ? 'bin' : `+${f.additions} −${f.deletions}`}</span>
     {count > 0 && <span class="review-badge">{count}</span>}
