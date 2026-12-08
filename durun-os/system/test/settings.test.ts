@@ -21,6 +21,11 @@ test('誤ったスキーマを見つける', () => {
   assert.equal(schemaError(num), undefined);
 });
 
+test('ハイフンを含むアプリの id でも、項目のキーに使える', () => {
+  const s: SettingSchema = { key: 'session-chat.model', type: 'string', title: 'モデル', default: '' };
+  assert.equal(collectSchemas([{ id: 'session-chat', settings: [s] }]).errors.length, 0);
+});
+
 test('アプリの項目は自分の id で始め、カテゴリを省くと自分の分野に入る', () => {
   const ok: SettingSchema = { key: 'notes.big', type: 'boolean', title: '大きく', default: false };
   const bad: SettingSchema = { key: 'other.big', type: 'boolean', title: '大きく', default: false };

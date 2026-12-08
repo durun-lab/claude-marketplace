@@ -214,6 +214,17 @@ test('MCP サーバーと確認なしのツールを起動の引数で渡し、�
   assert.equal(seen.options?.allowedTools, undefined);
 });
 
+test('モデルと権限モードは起動の引数へそのまま渡し、渡さなければ足さない', () => {
+  const { query, seen } = fakeQuery();
+  const driver = createDriver({ query, platform, exists });
+  driver.launch({ ...launchArgs, model: 'opus', permissionMode: 'acceptEdits' }, () => undefined);
+  assert.equal(seen.options?.model, 'opus');
+  assert.equal(seen.options?.permissionMode, 'acceptEdits');
+  driver.launch(launchArgs, () => undefined);
+  assert.equal(seen.options?.model, undefined);
+  assert.equal(seen.options?.permissionMode, undefined);
+});
+
 test('rewindFiles は query の結果を写し、失敗は理由つきの ok: false にする', async () => {
   const calls: string[] = [];
   let fail = false;

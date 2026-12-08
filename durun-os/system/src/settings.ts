@@ -147,7 +147,8 @@ export const isImageName = (v: unknown): v is string => typeof v === 'string' &&
 /** 保存した画像を画面から読む URL。名前を変えるたびに URL が変わるので、読み直しが要らない。 */
 export const imageUrlOf = (key: string, name: string): string | undefined => (isImageName(name) ? `app://shell/images/${key}/${name}` : undefined);
 
-const KEY = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
+// 先頭の範囲はアプリの id と同じ形（session-chat のようにハイフンを含む）を受ける。
+const KEY = /^[a-z][a-zA-Z0-9-]*(\.[a-z][a-zA-Z0-9]*)+$/;
 
 /** 値がスキーマの型と範囲に合うか。 */
 export const fits = (s: SettingSchema, v: unknown): v is SettingValue => {

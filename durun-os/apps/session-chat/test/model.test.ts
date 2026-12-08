@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Item } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, emptyChoice, hookDetail, inputSummary, prependOlder, togglePick, whyNot } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, emptyChoice, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, togglePick, whyNot } from '../src/model.ts';
+
+test('起動の項目は、空と既定の値を渡さない', () => {
+  assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
+  assert.deepEqual(startOptions({ cwd: '/w', model: ' opus ', permissionMode: 'plan', account: 'work' }), { cwd: '/w', model: 'opus', permissionMode: 'plan', account: 'work' });
+});
+
+test('モデルの選び欄は、別名ならその名前、ほかの名前なら「その他」', () => {
+  assert.equal(modelChoice(''), '');
+  assert.equal(modelChoice('sonnet'), 'sonnet');
+  assert.equal(modelChoice('claude-opus-4-1'), MODEL_OTHER);
+});
 
 const item = (seq: number, extra: Partial<Item> = {}): Item => ({ id: `i${seq}`, seq, kind: 'assistant', at: seq, parts: [], ...extra });
 
