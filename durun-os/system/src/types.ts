@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, Context, ContextDoc, ContextSummary, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextSummary, Conversation, Delivery, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -167,6 +167,9 @@ export type ContextsLink = {
   doc: (id: string, ref: string) => Promise<ContextDoc>;
 };
 
+/** 会話の作業フォルダの差分の HTTP の口。読むだけで、アプリの ChangesHost と同じ形。 */
+export type ChangesLink = ChangesHost;
+
 /** 開発のときだけ、ホストが作った版のアプリ。version が変わるたびに import し直す。 */
 export type DevApp = { id: string; version: string; css: boolean };
 /** reloadLimit は環境変数で決めたときだけ入る。無ければ設定の「デバッグ」の値を使う。 */
@@ -204,6 +207,8 @@ export type ShellApi = {
   conversations: ConversationsLink;
   /** コンテキスト。HTTP はホストが話し、差分は bus の資源で届く。 */
   contexts: ContextsLink;
+  /** 差分。HTTP はホストが話す。 */
+  changes: ChangesLink;
   pty: PtyLink;
   bus: BusLink;
   auth: AuthLink;

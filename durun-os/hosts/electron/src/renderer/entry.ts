@@ -4,6 +4,7 @@ import { contextApp } from '@durun-os/app-context';
 import { controlPanelApp } from '@durun-os/app-control-panel';
 import { docApp } from '@durun-os/app-doc';
 import { notesApp } from '@durun-os/app-notes';
+import { reviewApp } from '@durun-os/app-review';
 import { sessionChatApp } from '@durun-os/app-session-chat';
 import { terminalApp } from '@durun-os/app-terminal';
 import { uiGalleryApp } from '@durun-os/app-ui-gallery';
@@ -11,7 +12,7 @@ import type { AppModule } from '@durun-os/sdk';
 import { startShell } from '@durun-os/shell';
 import { loadDevApps, startDevReload } from '@durun-os/system';
 
-const APPS = [sessionChatApp, contextApp, docApp, terminalApp, browserApp, notesApp, controlPanelApp, uiGalleryApp] as unknown as AppModule[];
+const APPS = [sessionChatApp, contextApp, docApp, reviewApp, terminalApp, browserApp, notesApp, controlPanelApp, uiGalleryApp] as unknown as AppModule[];
 
 const main = async (root: HTMLElement): Promise<void> => {
   // 開発のときは、ビルドした ESM からアプリを読み、以後の差し替えを聞く。普段はここに束ねた版を使う。

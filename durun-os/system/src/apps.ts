@@ -208,6 +208,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     pty: caps.has('pty') && appId === PTY_APP ? ptyHost(window.shell.pty, bus.resources) : undefined,
     auth: caps.has('auth') ? { ...authHost(window.shell.auth, { id: appId, title: mod.manifest.title }), ...(caps.has('auth.manage') ? authManage(window.shell.auth, register) : {}) } : undefined,
     contexts: caps.has('contexts') ? contextsHost(window.shell.contexts, bus.resources) : undefined,
+    changes: caps.has('changes') ? window.shell.changes : undefined,
     open: caps.has('open') ? (next: Intent) => dispatch({ type: 'openIntent', intent: next, near: leafId }) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {

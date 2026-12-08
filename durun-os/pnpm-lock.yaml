@@ -63,6 +63,15 @@ importers:
         specifier: ^10.29.8
         version: 10.29.8
 
+  apps/review:
+    dependencies:
+      '@durun-os/sdk':
+        specifier: workspace:*
+        version: link:../../sdk
+      preact:
+        specifier: ^10.29.8
+        version: 10.29.8
+
   apps/session-chat:
     dependencies:
       '@durun-os/sdk':
@@ -122,6 +131,9 @@ importers:
       '@durun-os/app-notes':
         specifier: workspace:*
         version: link:../../apps/notes
+      '@durun-os/app-review':
+        specifier: workspace:*
+        version: link:../../apps/review
       '@durun-os/app-session-chat':
         specifier: workspace:*
         version: link:../../apps/session-chat

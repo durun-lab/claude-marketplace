@@ -32,6 +32,10 @@ const api: ShellApi = {
     read: (id) => ipcRenderer.invoke('contexts:read', id),
     doc: (id, ref) => ipcRenderer.invoke('contexts:doc', id, ref),
   },
+  changes: {
+    list: (id, base) => ipcRenderer.invoke('changes:list', id, base),
+    file: (id, base, path) => ipcRenderer.invoke('changes:file', id, base, path),
+  },
   pty: {
     list: () => ipcRenderer.invoke('pty:list'),
     open: (opts) => ipcRenderer.invoke('pty:open', opts),
