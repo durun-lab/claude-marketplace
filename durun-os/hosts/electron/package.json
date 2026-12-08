@@ -16,6 +16,7 @@
     "@durun-os/app-context": "workspace:*",
     "@durun-os/app-control-panel": "workspace:*",
     "@durun-os/app-doc": "workspace:*",
+    "@durun-os/app-explorer": "workspace:*",
     "@durun-os/app-review": "workspace:*",
     "@durun-os/app-notes": "workspace:*",
     "@durun-os/app-session-chat": "workspace:*",
