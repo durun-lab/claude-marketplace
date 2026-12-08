@@ -3,6 +3,7 @@ import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
 import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { startAttention } from './attention.tsx';
 import { ConfirmLayer } from './Confirm.tsx';
 import { handleKey, startAgentCommands, startMouseNav } from './commands.ts';
 import { startDevices } from './devices.ts';
@@ -119,6 +120,7 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   setFailureView(leafFailureView);
   startLeafWatch();
   startBus();
+  startAttention();
   startAgentCommands();
   startDevices();
   render(<Shell />, root);

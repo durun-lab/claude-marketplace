@@ -200,6 +200,8 @@
   & .ui-task { align-self: center; border: 1px solid; border-color: #306fd9 #1d50c2 #2652bc #3067dd; border-radius: 3px; box-shadow: inset 1px 1px #6da4f6; background: linear-gradient(#4892f7, #3d81f3 4px, #3980f4 7px, #3980f4 calc(100% - 3px), #316fe8); color: #fff; font-size: 11px; }
   & .ui-task:hover { background: linear-gradient(#5aa2fc, #4e93f9 4px, #4a90f9 7px, #4a90f9 calc(100% - 3px), #3e7ef0); }
   & .ui-task.is-active { border-color: #0c3cae #1e52b7 #2156b7 #0c3cae; box-shadow: inset 1px 1px #123d94; background: linear-gradient(#184aa6, #1951b9 2px, #1a50b8 4px, #1d53b8 calc(100% - 3px), #2156b7); }
+  /* XP の点滅は橙。数回点いて消えた後は、見るまで橙のまま残す。 */
+  & .ui-task.is-flashing { border-color: #d88a1e #b86c0c #a85f08 #d88a1e; background: linear-gradient(#fcc77e, #f8a948 4px, #f59c34 calc(100% - 3px), #e2861d); color: #fff; animation: ui-task-flash-xp 1s steps(1) 4; }
   & .ui-tray { border-left: 1px solid #0a2e52; box-shadow: inset 1px 0 #22c7f5; background: linear-gradient(#0c59b9 0, #16adf0 1px, #19b9f3 2px, #149eec 3px, #1290e8 5px, #0d8dea 15px, #0d96ee 21px, #0e9ff0 24px, #119dea 26px, #1584db 28px, #095bc9 29px); color: #fff; font-size: 11px; }
   /* ─── スタートメニュー: 左は白（固定・最近・すべてのプログラム）、右は薄い青（場所と設定）。上は利用者の見出し、下は終了の帯。 ─── */
   & .ui-startmenu {
@@ -255,3 +257,5 @@
   & .ui-icon-item:hover .ui-icon-label { text-decoration: underline; }
   & .ui-icon-text small { color: #666; }
 }
+
+@keyframes ui-task-flash-xp { 50% { border-color: #306fd9 #1d50c2 #2652bc #3067dd; background: linear-gradient(#4892f7, #3980f4 7px, #316fe8); } }

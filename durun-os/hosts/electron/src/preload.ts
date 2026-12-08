@@ -60,6 +60,7 @@ const api: ShellApi = {
   reportLeaves: (counts) => ipcRenderer.send('leaves', counts),
   onMetrics: (fn) => on('metrics', fn),
   onServer: (fn) => on('server', fn),
+  attention: { get: () => ipcRenderer.invoke('attention'), on: (fn) => on('attention', fn) },
   onState: (fn) => {
     ipcRenderer.on('state', (_e, leafId: string, version: number, value: unknown) => fn(leafId, version, value));
   },

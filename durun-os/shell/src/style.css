@@ -113,5 +113,11 @@ svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; tex
 .server.connected::before { content: "● "; color: #2c2; }
 .server.unsupported::before, .server.no-token::before, .server.offline::before { content: "● "; color: #e90; }
 
+/* ─── 会話の印: アイコンの右下に重ねる。答え待ちは OS のタスクバーに重ねるアイコンと同じ黄色の丸に「!」 ─── */
+.att-icon { position: relative; display: inline-flex; margin-right: 3px; }
+.att-badge { position: absolute; right: -4px; bottom: -3px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.att-waiting { width: 10px; height: 10px; border: 1px solid #8a5a00; border-radius: 50%; background: #f5b400; color: #fff; font: 700 8px/1 Tahoma, sans-serif; }
+.att-working { width: 8px; height: 10px; }
+
 /* ─── 機器からの呼び出しの確認 ─── */
 .confirm-layer { position: fixed; inset: 0; z-index: 3500; display: flex; align-items: center; justify-content: center; }

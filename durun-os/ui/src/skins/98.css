@@ -156,6 +156,8 @@
   & .ui-start-logo { width: 16px; height: 16px; }
   & .ui-task { height: 22px; padding: 0 6px; border: 0; background: var(--face); box-shadow: var(--raised); }
   & .ui-task.is-active { background: var(--checker); box-shadow: var(--sunken); font-weight: 700; padding: 1px 5px 0 7px; }
+  /* 98 の点滅は選択の色への反転。数回点いて消えた後は、見るまで反転のまま残す。 */
+  & .ui-task.is-flashing { background: var(--hilite); color: var(--hilite-text); animation: ui-task-flash-98 1s steps(1) 4; }
   & .ui-tray { height: 22px; padding: 0 8px; box-shadow: var(--thin-sunken); }
   /* ─── スタートメニュー: 左の縦の帯（下から上へ読む）と 1 列。固定・最近は出さず、プログラム ▶、設定、終了を並べる。 ─── */
   & .ui-startmenu { flex-direction: row; align-items: stretch; min-width: 190px; padding: 3px; background: var(--face); font: 12px Tahoma, 'MS UI Gothic', sans-serif; box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf, inset -2px -2px #808080, inset 2px 2px #fff; }
@@ -203,3 +205,5 @@
   & .ui-icon-item:focus-visible { outline: none; }
   & .ui-icon-item:focus-visible .ui-icon-label, & .ui-icon-item:active .ui-icon-label { background: var(--hilite); color: var(--hilite-text); outline: 1px dotted var(--hilite-text); outline-offset: -1px; }
 }
+
+@keyframes ui-task-flash-98 { 50% { background: var(--face); color: inherit; } }

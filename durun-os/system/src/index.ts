@@ -1,5 +1,6 @@
 export * from './types.ts';
 export * from './layout.ts';
+export { type LeafMark, type Marks, markUnder } from './attention.ts';
 export * from './apps.ts';
 export { type DevDeps, loadDevApps, startDevReload } from './devReload.ts';
 export { DEFAULT_SUSPEND_AFTER_MS } from './lifecycle.ts';

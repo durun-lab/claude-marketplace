@@ -1,8 +1,9 @@
 // タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
 import { useEffect, useState } from 'preact/hooks';
 import { StartButton, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
-import { activeWorkspace, type FreeProps, type History, type LayoutDoc, type Metrics, type ServerStatus } from '@durun-os/system';
-import { dispatch, iconOf, markSwitch, titleOf } from './ctx.ts';
+import { activeWorkspace, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus } from '@durun-os/system';
+import { MarkIcon, markTitle, useMarks } from './attention.tsx';
+import { dispatch, iconOf, markSwitch, titleOf, useSetting } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
 import { run } from './commands.ts';
 import { frameMenu, workspaceMenu } from './menus.ts';
@@ -23,6 +24,8 @@ const Clock = () => {
 
 const Pager = ({ doc }: { doc: LayoutDoc }) => {
   const active = activeWorkspace(doc).id;
+  const marks = useMarks();
+  const flash = useSetting('notify.flash') !== false;
   const [editing, setEditing] = useState<string | undefined>();
   const rename = (id: string, name: string): void => {
     setEditing(undefined);
@@ -47,7 +50,7 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
           <button
             type="button"
             key={w.id}
-            class={`ui-task ws${w.id === active ? ' is-active on' : ''}`}
+            class={`ui-task ws${w.id === active ? ' is-active on' : ''}${flash && w.id !== active && markUnder(doc, w.rootId, marks)?.alert ? ' is-flashing' : ''}`}
             data-drop="ws"
             data-ws={w.id}
             title={`Ctrl+Alt+${i + 1}。ダブルクリックで名前を変える。葉の見出しをここへ落とすと送れる`}
@@ -79,6 +82,8 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
 
 /** 今のデスクトップの根が自由配置なら、枠ごとのボタンを出す。押すと XP と同じく、手前に出す・最小化・戻すを切り替える。 */
 const Tasks = ({ doc }: { doc: LayoutDoc }) => {
+  const marks = useMarks();
+  const flash = useSetting('notify.flash') !== false;
   const root = doc.nodes[activeWorkspace(doc).rootId];
   if (root?.kind !== 'container' || root.layout !== 'free') return <div class="tasks" />;
   const props = root.props as FreeProps;
@@ -88,13 +93,15 @@ const Tasks = ({ doc }: { doc: LayoutDoc }) => {
     <div class="tasks">
       {root.children.map((c) => {
         const min = props.minimized?.includes(c);
+        const mark = markUnder(doc, c, marks);
         return (
           <TaskButton
             key={c}
             active={c === top}
-            icon={iconOf(doc, c)}
+            flashing={flash && !!mark?.alert}
+            icon={<MarkIcon icon={iconOf(doc, c)} mark={mark} />}
             label={titleOf(doc, c)}
-            title={min ? '最小化しています' : undefined}
+            title={[min && '最小化しています', markTitle(mark)].filter(Boolean).join('・') || undefined}
             onClick={() => {
               markSwitch();
               if (c === top) dispatch({ type: 'minimize', parent: root.id, child: c, on: true });

@@ -78,6 +78,16 @@ DURUN_OS_EVAL="document.documentElement.dataset.skin='98'" DURUN_OS_SHOT=C:/tmp/
 4. 抜き差しすると、挿し直した時点でプログラマーモードに入り直して点く。MIDI を切ると Live モードへ戻る。ポート名が違って点かないときは、開発者ツールのコンソールのエラーと、ポート名を知らせてほしい（プロファイルのポートの判定は `system/src/midiProfiles.ts`）。
 5. OSC はコントロールパネルの「OSC のポート」に 9000 などを入れる（0 は無効）。別の機器から送るときは「OSC の受信元」を「LAN」にする（既定はこの PC だけ）。TouchOSC などから `/durun/desktop/next`、`/durun/desktop/previous`、`/durun/desktop`（0〜1 のフェーダー）を送ると、デスクトップが替わる。
 
+### 会話の知らせと印（通知を押すのは人間が確かめる）
+
+1. `pnpm sandbox` で会話を始めて送り、その窓を最小化するか、別のデスクトップへ移る。作業中は、タスクバーのボタンと窓の見出しのアイコンに砂時計が重なる。
+2. 返答が終わると OS の通知が出て、タスクバーのボタン（別のデスクトップならデスクトップのボタン）が XP は橙、98 は紺で点滅し、見るまでその色で残る。durun-os が裏にあれば、OS のタスクバーも点滅する。
+3. 通知を押すと、そのデスクトップへ移り、窓が戻って前に出る。
+4. 許可の確認で止まると、通知が出て、アイコンに黄色の「!」が重なる。Windows では OS のタスクバーのアイコンにも「!」が重なる。
+5. 会話の窓を前に出して durun-os を操作している間は、通知を出さない。条件はコントロールパネルの「通知」で変える。
+
+偽の会話で試すときは、`CLAUDE_CONFIG_DIR/sessions/` に `{"pid": 動いているプロセス, "sessionId": "...", "cwd": "...", "status": "busy"}` を書き、葉を `{ type: 'openIntent', intent: { action: 'view', type: 'session-chat', target: sessionId } }` で開いてから、`status` を `idle` や `waiting` に書き換える。標準出力に `notify done <会話の id>` が出る。
+
 ## 試すための環境変数
 
 | 変数 | 働き |

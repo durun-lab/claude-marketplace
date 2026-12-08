@@ -9,6 +9,7 @@ import { ACCOUNT_PATHS, type AppCommands, CONTEXT_PATHS, CONVERSATION_OPS, CONVE
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
+import { createAttentionHost } from './attention.ts';
 import { type AppRef, createAuth } from './auth.ts';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
@@ -118,6 +119,7 @@ const apply = (action: LayoutAction): void => {
   syncPanes();
   outers.sync();
   sendLayout();
+  attention.view();
 };
 
 const panes = createPanes({
@@ -201,7 +203,10 @@ const auth = createAuth({
   changed: (snap) => broadcast('auth:changed', snap),
 });
 
-const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => broadcast('bus', m) });
+const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => (broadcast('bus', m), attention.handle(m)) });
+
+const outerById = (id: string): BrowserWindow | undefined => outers.all().find((w) => outers.idOf(w.webContents) === id);
+const attention = createAttentionHost({ read: (r) => busLink.read(r), doc: () => doc, apply: (a) => apply(a), host: () => win, outer: outerById, windows: () => [win, ...outers.all()].flatMap((w) => (w ? [w] : [])), setting: (k) => settings.get(k), broadcast });
 
 /** OSC の受信口はサーバーが持つので、ポートの設定をサーバーへ知らせる。MIDI は画面が設定を直接読む。 */
 const applyDeviceSettings = (): void => link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
@@ -222,10 +227,10 @@ const registerIpc = (): void => {
   // 値が変わったら、外へ出した窓を含む全部の画面へ配る。書いた画面にも返し、どの画面も同じ値から描く。
   ipcMain.on('settings:declare', (_e, apps: Pick<AppManifest, 'id' | 'settings'>[]) => settings.declare(apps));
   ipcMain.on('settings:set', (_e, key: string, value: SettingValue) => {
-    if (settings.set(key, value)) (broadcast('settings', settings.doc()), applyDeviceSettings());
+    if (settings.set(key, value)) (broadcast('settings', settings.doc()), applyDeviceSettings(), attention.view());
   });
   ipcMain.on('settings:reset', (_e, key: string) => {
-    if (settings.reset(key)) (broadcast('settings', settings.doc()), applyDeviceSettings());
+    if (settings.reset(key)) (broadcast('settings', settings.doc()), applyDeviceSettings(), attention.view());
   });
   ipcMain.handle('settings:image', (_e, key: string, type: string, bytes: ArrayBuffer) => {
     const ok = settings.setImage(key, type, new Uint8Array(bytes));
@@ -239,6 +244,7 @@ const registerIpc = (): void => {
     return ok;
   });
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
+  ipcMain.handle('attention', () => attention.marks());
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
     if (e.sender === win?.webContents) link.setCommands(apps);
   });
@@ -453,6 +459,7 @@ void app.whenReady().then(() => {
   registerIpc();
   applyDeviceSettings();
   createWindow();
+  attention.start();
 });
 
 app.on('window-all-closed', () => app.quit());

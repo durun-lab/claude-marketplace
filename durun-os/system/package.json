@@ -5,6 +5,8 @@
   "description": "レイアウトの木、アプリの登録と mount、ペインの生かし方",
   "exports": {
     ".": "./src/index.ts",
+    "./attention": "./src/attention.ts",
+    "./bus": "./src/bus.ts",
     "./describe": "./src/describe.ts",
     "./layout": "./src/layout.ts",
     "./settings": "./src/settings.ts",

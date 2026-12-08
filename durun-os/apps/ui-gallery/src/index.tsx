@@ -153,6 +153,7 @@ const PartsSample = () => (
       <StartButton />
       <TaskButton icon="🖥" label="マイ コンピュータ" active />
       <TaskButton icon="📝" label="メモ" />
+      <TaskButton icon="💬" label="会話" flashing />
       <Tray>12:00</Tray>
     </Taskbar>
   </div>

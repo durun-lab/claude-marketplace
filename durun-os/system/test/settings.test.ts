@@ -31,7 +31,7 @@ test('アプリの項目は自分の id で始め、カテゴリを省くと自�
   assert.equal(set.schemas.get('appearance.skin')?.type, 'enum');
   assert.equal(set.errors.length, 2);
   const cats = categoriesOf(set.schemas, [{ id: 'notes', title: 'メモ', icon: '📝' }, { id: 'browser', title: 'ブラウザ', icon: '🌐' }]);
-  assert.deepEqual(cats.map((c) => c.id), ['appearance', 'windows', 'mouse', 'devices', 'debug', 'notes']);
+  assert.deepEqual(cats.map((c) => c.id), ['appearance', 'windows', 'mouse', 'devices', 'notify', 'debug', 'notes']);
 });
 
 test('未設定、型の合わない値、範囲の外は既定値に戻す。スキーマに無いキーは読めない', () => {

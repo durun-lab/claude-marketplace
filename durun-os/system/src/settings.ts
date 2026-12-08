@@ -11,6 +11,7 @@ export const SYSTEM_CATEGORIES: readonly SettingCategory[] = [
   { id: 'windows', title: 'ウィンドウ', icon: '🪟' },
   { id: 'mouse', title: 'マウス', icon: '🖱️' },
   { id: 'devices', title: '入力機器', icon: '🎛️' },
+  { id: 'notify', title: '通知', icon: '🔔' },
   { id: 'debug', title: 'デバッグ', icon: '⚙️' },
 ];
 
@@ -123,6 +124,27 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
       { value: 'local', label: 'この PC' },
       { value: 'lan', label: 'LAN' },
     ],
+  },
+  {
+    key: 'notify.desktop',
+    type: 'enum',
+    title: 'OS の通知',
+    category: 'notify',
+    help: '会話の返答が終わったときと、許可や質問の答えを待つときに OS の通知を出す。「見ていないとき」は、その会話の窓を手前に出して durun-os を操作している間は出さない。通知を押すと、その会話の窓へ移る。',
+    default: 'unseen',
+    options: [
+      { value: 'unseen', label: '見ていないとき' },
+      { value: 'always', label: 'いつも' },
+      { value: 'off', label: '出さない' },
+    ],
+  },
+  {
+    key: 'notify.flash',
+    type: 'boolean',
+    title: 'タスクバーの点滅',
+    category: 'notify',
+    help: '知らせた会話を見るまで、タスクバーのボタンを点滅させる。durun-os が裏にあるときは、OS のタスクバーも点滅させる。',
+    default: true,
   },
   {
     key: 'debug.reloadAfterSwaps',

@@ -15,13 +15,15 @@ type TaskButtonProps = {
   label: ComponentChildren;
   icon?: ComponentChildren;
   active?: boolean;
+  /** 人間に見てほしい窓。XP は橙、98 は反転の色で点滅し、見るまでその色で残る（FlashWindowEx と同じ）。 */
+  flashing?: boolean;
   title?: string;
   onClick?: () => void;
   onContextMenu?: (e: MouseEvent) => void;
 };
 
-export const TaskButton = ({ label, icon, active, title, onClick, onContextMenu }: TaskButtonProps) => (
-  <button type="button" class={`ui-task${active ? ' is-active' : ''}`} title={title} onClick={onClick} onContextMenu={(e) => onContextMenu?.(e)}>
+export const TaskButton = ({ label, icon, active, flashing, title, onClick, onContextMenu }: TaskButtonProps) => (
+  <button type="button" class={`ui-task${active ? ' is-active' : ''}${flashing ? ' is-flashing' : ''}`} title={title} onClick={onClick} onContextMenu={(e) => onContextMenu?.(e)}>
     {icon !== undefined && <span>{icon}</span>}
     <span class="ui-task-label">{label}</span>
   </button>
