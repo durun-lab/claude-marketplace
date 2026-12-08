@@ -403,6 +403,16 @@ const secondServer = async (ctx) => {
       if (!kinds.includes('user') || !kinds.includes('assistant')) throw new Error(`履歴 ${kinds.join(', ') || '空'}`);
       return `${kinds.length} 件`;
     });
+    // durun-os を開発する会話は、開発中にサーバーを起こし直しても次の送信で resume して続く必要がある。
+    await check('続き: サーバーを起こし直した後の送信で、同じ id のまま resume して続きが履歴に載る', LIMIT.turn, async () => {
+      const before = (await historyOf(s, ctx.c.id)).filter((i) => i.kind === 'assistant').length;
+      await turn(s, ctx.c.id, PROMPTS.held);
+      const after = (await historyOf(s, ctx.c.id)).filter((i) => i.kind === 'assistant').length;
+      if (after <= before) throw new Error(`返事が履歴に増えません（${before} → ${after}）`);
+      const listed = (await s.call('GET', '/api/host/conversations')).find((x) => x.id === ctx.c.id);
+      if (!listed) throw new Error('一覧から同じ id の会話が消えました');
+      return `返事 ${before} → ${after} 件`;
+    });
     await check('コンテキスト: サーバーを起こし直しても、会話が開いた資料と本文が残る', LIMIT.restart, async () => {
       if (!ctx.contextDoc) throw new Error('資料を開く項目が通っていません');
       const { context, ref } = ctx.contextDoc;

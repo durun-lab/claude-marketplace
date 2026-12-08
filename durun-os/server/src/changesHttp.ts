@@ -1,0 +1,32 @@
+// 差分のレビューの HTTP の口。読むだけで、git から毎回作り直す。
+import type { DiffBase } from '@durun-os/sdk/changes';
+import { type Changes, UnknownFile } from './changes.ts';
+import { CHANGES_PATHS } from './protocol.ts';
+
+type Reply = { status: number; body?: unknown };
+
+const NOT_FOUND: Reply = { status: 404, body: { error: 'not found' } };
+
+const baseOf = (v: string | null): DiffBase | undefined => (v === 'head' || v === 'branch' ? v : undefined);
+
+/** 差分の道でなければ undefined。 */
+export const handleChanges = async (changes: Changes, method: string, url: URL): Promise<Reply | undefined> => {
+  if (method !== 'GET' || !url.pathname.startsWith(CHANGES_PATHS.prefix)) return undefined;
+  const [id, sub, ...rest] = url.pathname.slice(CHANGES_PATHS.prefix.length).split('/').map(decodeURIComponent);
+  const base = baseOf(url.searchParams.get('base'));
+  if (!id || rest.length) return NOT_FOUND;
+  if (!base) return { status: 400, body: { error: 'base には head か branch を渡してください' } };
+  if (sub === undefined) {
+    const set = await changes.list(id, base);
+    return set ? { status: 200, body: set } : NOT_FOUND;
+  }
+  const path = url.searchParams.get('path');
+  if (sub !== 'file' || !path) return NOT_FOUND;
+  try {
+    const diff = await changes.file(id, base, path);
+    return diff ? { status: 200, body: diff } : NOT_FOUND;
+  } catch (e) {
+    if (e instanceof UnknownFile) return { status: 404, body: { error: e.message } };
+    throw e;
+  }
+};

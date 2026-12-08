@@ -85,15 +85,27 @@ export const resolveTranscriptPath = (
   return input.recorded;
 };
 
-/** コマンドを非同期に実行して標準出力を返す。execFile は待たずに戻るので、呼んだスレッドを止めない。 */
-export type RunCommand = (file: string, args: string[], opts?: { timeoutMs?: number }) => Promise<string>;
+/** コマンドを非同期に実行して標準出力を返す。execFile は待たずに戻るので、呼んだスレッドを止めない。env は今の環境に足す。 */
+export type RunCommand = (file: string, args: string[], opts?: { timeoutMs?: number; cwd?: string; env?: Record<string, string>; maxBuffer?: number }) => Promise<string>;
 
 const RUN_TIMEOUT_MS = 10_000;
 
 export const runCommand: RunCommand = (file, args, opts) =>
   new Promise((resolve, reject) => {
-    execFile(file, args, { windowsHide: true, timeout: opts?.timeoutMs ?? RUN_TIMEOUT_MS }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    const extra = { ...(opts?.cwd ? { cwd: opts.cwd } : {}), ...(opts?.env ? { env: { ...process.env, ...opts.env } } : {}), ...(opts?.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}) };
+    execFile(file, args, { windowsHide: true, timeout: opts?.timeoutMs ?? RUN_TIMEOUT_MS, ...extra }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
   });
+
+/**
+ * git を作業フォルダで実行する。GIT_OPTIONAL_LOCKS=0 は、会話が同じフォルダで git を使っている間に index の lock を取り合わないため（VS Code と同じ）。
+ * Windows でも git.exe は PATH から execFile で起動できるので、OS で分けない。
+ */
+export const runGit = (cwd: string, args: string[], run: RunCommand = runCommand): Promise<string> =>
+  run('git', ['-c', 'core.quotepath=off', ...args], { cwd, env: { GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: GIT_MAX_BUFFER, timeoutMs: GIT_TIMEOUT_MS });
+
+// 大きな差分の全文を受けられる上限。画面に出す行数はサーバーが別に切る。
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+const GIT_TIMEOUT_MS = 20_000;
 
 export type ProcessIdentity = { pid: number; startedAtMs: number };
 

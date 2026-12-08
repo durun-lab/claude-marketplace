@@ -1,0 +1,13 @@
+{
+  "name": "@durun-os/app-review",
+  "private": true,
+  "version": "0.0.0",
+  "description": "差分。会話が変えたファイルと差分を見て、行への指摘をまとめて会話へ送る",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "dependencies": {
+    "@durun-os/sdk": "workspace:*",
+    "preact": "^10.29.8"
+  }
+}

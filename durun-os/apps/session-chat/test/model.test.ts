@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Item } from '@durun-os/sdk';
-import { accountLabel, applyAccounts, applyHistory, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, whyNot } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, emptyChoice, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, togglePick, whyNot } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -54,4 +54,20 @@ test('見出しのアカウント: ラベルと区分、上限の状態を出し
 test('アカウントの差分は同じ id を置き換え、消えたものを除く', () => {
   const a = (id: string, label = id): Account => ({ id, label, kind: 'profile' });
   assert.deepEqual(applyAccounts([a('x'), a('y')], { upsert: [a('y', 'Y')], remove: ['x'] }), [a('y', 'Y')]);
+});
+
+test('質問の答え: 単一選択は置き換え、複数選択は入れ替え、「その他」は ", " でつなぐ', () => {
+  const single = togglePick(togglePick(emptyChoice, '赤', false), '青', false);
+  assert.equal(answerOf(single), '青');
+  const multi = togglePick(togglePick(togglePick(emptyChoice, 'a', true), 'b', true), 'a', true);
+  assert.equal(answerOf(multi), 'b');
+  assert.equal(answerOf({ picked: ['a', 'b'], other: ' 緑 ' }), 'a, b, 緑');
+  assert.equal(answerOf(togglePick({ picked: [], other: '緑' }, '赤', false)), '赤');
+});
+
+test('答えの表は質問の文がキー。1 問でも空なら返さない', () => {
+  const qs = [{ question: '色は？' }, { question: '数は？', multiSelect: true }];
+  assert.equal(collectAnswers(qs, [{ picked: ['赤'], other: '' }, emptyChoice]), undefined);
+  assert.deepEqual(collectAnswers(qs, [{ picked: ['赤'], other: '' }, { picked: ['1', '2'], other: '' }]), { '色は？': '赤', '数は？': '1, 2' });
+  assert.equal(collectAnswers([], []), undefined);
 });

@@ -12,4 +12,4 @@
   - 関数が文字列を返すと、エージェントにはそれが結果として渡る。`false` は「効かなかった」。
   - 消すなど取り返しのつかない操作は `confirm: true` にする。人間の確認の画面ができるまで、エージェントからは呼べない。
 - 新しいアプリを載せるには、`hosts/electron/src/renderer/entry.ts` の一覧と `hosts/electron/package.json` の依存に足す。
-- 例: `apps/notes/`（storage と stateVersion、アプリの設定の項目）、`apps/control-panel/`（settings）、`apps/browser/`（browserPane）、`apps/session-chat/`（会話。capability `sessions` と `sessions.control`）、`apps/terminal/`（durun-os の端末。capability `pty` は id が terminal のアプリにだけ渡り、xterm.js を使えるのもこのアプリだけ）。
+- 例: `apps/notes/`（storage と stateVersion、アプリの設定の項目）、`apps/control-panel/`（settings）、`apps/browser/`（browserPane）、`apps/session-chat/`（会話。capability `sessions` と `sessions.control`）、`apps/review/`（差分。capability `changes` で git の差分を読み、`sessions.control` の send で指摘を送る）、`apps/terminal/`（durun-os の端末。capability `pty` は id が terminal のアプリにだけ渡り、xterm.js を使えるのもこのアプリだけ）。

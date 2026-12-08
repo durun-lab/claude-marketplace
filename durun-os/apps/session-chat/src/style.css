@@ -33,6 +33,15 @@
 .session-chat-pending { padding: 4px 6px; border-top: 1px solid var(--sep-dark); }
 .session-chat-ask { display: flex; align-items: center; gap: 4px; }
 .session-chat-askname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.session-chat-pending { max-height: 50%; overflow: auto; }
+.session-chat-askform { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.session-chat-askform .ui-tabpanel { padding: 4px 6px; }
+.session-chat-question { margin: 4px 0; font-weight: bold; overflow-wrap: anywhere; }
+.session-chat-options { display: flex; flex-direction: column; gap: 3px; }
+.session-chat-optdesc { margin-left: 20px; color: var(--text-disabled); font-size: 11px; overflow-wrap: anywhere; }
+.session-chat-other { display: flex; align-items: center; gap: 6px; }
+.session-chat-other > :last-child { flex: 1; }
+.session-chat-askrow { display: flex; justify-content: flex-end; }
 .session-chat-composer { display: flex; flex-direction: column; gap: 3px; padding: 4px; border-top: 1px solid var(--sep-dark); }
 .session-chat-composer-row { display: flex; align-items: center; gap: 4px; }
 .session-chat-nosend { padding: 6px; border-top: 1px solid var(--sep-dark); color: var(--text-disabled); }

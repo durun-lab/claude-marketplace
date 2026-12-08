@@ -14,7 +14,7 @@ const SETTINGS: readonly SettingSchema[] = [
   { key: 'session-chat.permissionMode', type: 'enum', title: '権限', help: '新しい会話の既定の権限モード。', default: 'default', options: PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, description: m.description })) },
 ];
 
-const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon: '💬', capabilities: ['sessions', 'sessions.control', 'storage', 'settings'], stateVersion: 2, defaultSize: [720, 600], settings: SETTINGS });
+const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon: '💬', capabilities: ['sessions', 'sessions.control', 'storage', 'settings', 'open'], stateVersion: 2, defaultSize: [720, 600], settings: SETTINGS });
 
 /** 新しい会話の作業フォルダを、次に開いたときも出す。 */
 type ChatState = { cwd: string };
@@ -83,7 +83,7 @@ const Pane = ({ ctx, c }: { ctx: Ctx; c: Conversation }) => {
   return (
     <>
       <Head c={c} accounts={accounts} />
-      <Ops c={c} sessions={ctx.host.sessions} fail={setError} />
+      <Ops c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} id={c.id} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
