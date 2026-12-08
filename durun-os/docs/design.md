@@ -744,8 +744,33 @@ sequenceDiagram
 
 ## ブランチの進め方
 
-- durun-os は `feature/native-app` で作る。`durun-dashboard/` には手を入れない。
+- 作業は main から `feature/...` か `fix/...` を切り、PR は main に向ける。`durun-dashboard/` には手を入れない。
 - `durun-dashboard/` のコードは持ち込まない。先行事例として読み、durun-os の中で書き直す（過去の技術負債を持ち込まないため）。
+
+### durun-os の中で durun-os を開発する
+
+durun-os の会話の窓からセッションに指示して、durun-os そのものを直させる。会話を動かしている durun-os と、直している durun-os を分ける。
+
+先行事例から採るもの:
+
+| 先行事例 | 採ること |
+|---|---|
+| VS Code の拡張の開発（Extension Development Host） | 使っている窓とは別の窓・別の設定で、開発中のものを起こして試す |
+| Chromium の `--user-data-dir`、Electron の `userData` | 試す側のデータを別のディレクトリに置き、普段のデータを汚さない |
+| git worktree | 会話ごとに作業ツリーを分け、動いている版のファイルを書き換えない |
+
+決まり:
+
+| 決まり | 理由 |
+|---|---|
+| 会話を動かす durun-os は main のチェックアウトで起動し、開発の間は触らない（`pnpm install` もビルドもしない） | 動いている Electron とサーバーのファイルを消すと、会話の窓ごと落ちる |
+| セッションの作業フォルダは worktree にし、ブランチは main から切る | 並行する会話と、動いている版の両方とぶつからない |
+| 変更は、worktree の中で別のポートとデータの sandbox を起こして試す（`DURUN_OS_PORT=7351` など、`DURUN_OS_DATA_DIR`・`DURUN_OS_USER_DATA`・`CLAUDE_CONFIG_DIR` を一時ディレクトリへ） | 試す側の窓が、動いている版の保存値と会話を書き換えない |
+| 画面の確かめは `DURUN_OS_SHOT` と `DURUN_OS_EVAL` で撮り、本物のマウスとキーボードは人間が触る | 人間が同じ PC で作業している |
+| 立てた sandbox は、試し終えたら止める | 残るとポートとメモリを取り続ける |
+| マージした変更を使うときは、人間が main を取り込んで、動いている durun-os を起こし直す | 起こし直しても持つセッションは次の送信で resume して続く（`pnpm session-check` の「続き」の項目）ので、会話は失われない |
+
+一通り試す手順は README の「durun-os の中で durun-os を開発する」。
 
 ## ディレクトリの構成
 

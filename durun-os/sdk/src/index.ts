@@ -1,4 +1,5 @@
 // アプリが使ってよいものの全部。アプリはこのパッケージだけに依存する（VS Code の vscode.d.ts と同じ考え）。
+import type { ChangesHost } from './changes.ts';
 import type { ContextId, ContextsHost } from './contexts.ts';
 import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
@@ -29,9 +30,9 @@ export type PaneView = {
 /**
  * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
  * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
- * contexts はコンテキストを読むだけ。open は Intent を出して葉を開く。
+ * contexts はコンテキストを読むだけ。open は Intent を出して葉を開く。changes は会話の作業フォルダの git の差分を読むだけ。
  */
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'open';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'open' | 'changes';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -207,6 +208,7 @@ export type HostFor<M extends AppManifest> = {
   pty: 'pty' extends M['capabilities'][number] ? PtyHost : undefined;
   auth: 'auth' extends M['capabilities'][number] ? AuthHost & ('auth.manage' extends M['capabilities'][number] ? AuthManage : unknown) : undefined;
   contexts: 'contexts' extends M['capabilities'][number] ? ContextsHost : undefined;
+  changes: 'changes' extends M['capabilities'][number] ? ChangesHost : undefined;
   /** Intent の type のアプリで葉を開き、この葉の隣に置く。 */
   open: 'open' extends M['capabilities'][number] ? (intent: Intent) => void : undefined;
 };
@@ -242,9 +244,10 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   migrate?: (old: unknown, fromVersion: number) => S | undefined;
 };
 
-// 会話とコンテキストの契約。
+// 会話とコンテキストと差分の契約。
 export type * from './sessions.ts';
 export type * from './contexts.ts';
+export type * from './changes.ts';
 
 // 部品とその props の型。見た目はスキン（<html data-skin>）に従う。
 export * from '@durun-os/ui';

@@ -39,7 +39,7 @@ export type AddAccountOptions = { label: string; kind: 'profile'; group?: string
 export type SwitchAccountResult = { ok: true } | { ok: false; reason: string; confirm?: 'crossGroup' | 'identity' };
 
 /** 人間の答えを待っているもの。照合のキーは toolUseId の 1 つだけ。中身は単位 C で決める。 */
-export type Question = { question: string; options?: { label: string; description?: string }[]; multiSelect?: boolean };
+export type Question = { question: string; /** タブの見出しに使う短い名詞。 */ header?: string; options?: { label: string; description?: string }[]; multiSelect?: boolean };
 export type Pending = { id: string; kind: 'permission'; tool: string; input: unknown } | { id: string; kind: 'question'; questions: Question[] };
 export type PendingAnswer = { kind: 'permission'; allow: boolean; message?: string } | { kind: 'question'; answers: Record<string, string> };
 

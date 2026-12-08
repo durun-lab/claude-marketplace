@@ -8,6 +8,8 @@ import type { AddAccountOptions, PageOptions, PendingAnswer, PtyInfo, SendMessag
 import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Caller } from './commands.ts';
+import { createChanges } from './changes.ts';
+import { handleChanges } from './changesHttp.ts';
 import { createContexts, docFilesIn, memoryDocFiles } from './contexts.ts';
 import { handleContexts } from './contextsHttp.ts';
 import { createContextStore } from './contextStore.ts';
@@ -129,6 +131,7 @@ export const createConversations = (opts: Options) => {
     const row = store.get(id);
     return row ? isReleased(store, row) : observed.get(id) !== undefined;
   };
+  const changes = createChanges({ cwdOf: (id) => (store.get(id) ?? observed.get(id))?.cwd });
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
   const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, contexts, ...(opts.mcp ? { mcp: opts.mcp } : {}), hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), handover, ...(opts.terminalStartMs === undefined ? {} : { terminalStartMs: opts.terminalStartMs }), ...(opts.rescanMs === undefined ? {} : { rescanMs: opts.rescanMs }), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
   const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, contextOf: contexts.contextOf, terminalOf: control.terminalOf, openingTerminal: control.openingTerminal });
@@ -172,6 +175,8 @@ export const createConversations = (opts: Options) => {
     if (acc) return acc;
     const ctx = handleContexts(contexts, method, path);
     if (ctx) return ctx;
+    const ch = await handleChanges(changes, method, url);
+    if (ch) return ch;
     if (path === CONVERSATION_PATHS.root) {
       if (method === 'GET') {
         await refreshObserved().catch(() => undefined);

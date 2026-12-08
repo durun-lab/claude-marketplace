@@ -1,6 +1,7 @@
 // 会話の見出し、操作、答えの場所、送信欄、新しい会話。操作の可否は can だけで決める。
 import { type Account, Button, type Conversation, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
 import { useState } from 'preact/hooks';
+import { QuestionForm } from './ask.tsx';
 import type { Sessions } from './hooks.ts';
 import { accountLabel, hookDetail, hookLabel, ownerLabel, stateLabel, whyNot } from './model.ts';
 
@@ -32,7 +33,7 @@ export const Head = ({ c, accounts }: { c: Conversation; accounts: Account[] }) 
   );
 };
 
-export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions; fail: Fail }) => {
+export const Ops = ({ c, sessions, fail, review }: { c: Conversation; sessions: Sessions; fail: Fail; review: () => void }) => {
   const op = (id: string, label: string, name: Parameters<typeof whyNot>[1], run: () => Promise<unknown>): ToolItem => {
     const no = whyNot(c, name);
     return { id, label, title: no ?? label, disabled: no !== undefined, onClick: () => guarded(fail, run) };
@@ -40,6 +41,9 @@ export const Ops = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions
   return (
     <Toolbar
       items={[
+        // 狭い葉では列の後ろがはみ出して見えなくなるので、毎回使う「差分」を先頭に置く。
+        { id: 'review', label: '差分', title: '作業フォルダの差分を隣に開く', onClick: review },
+        'sep',
         op('interrupt', '中断', 'interrupt', () => sessions.interrupt(c.id)),
         op('resume', '再開', 'resume', () => sessions.resume(c.id)),
         'sep',
@@ -73,9 +77,7 @@ export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: 
             </Button>
           </div>
         ) : (
-          <div key={p.id} class="session-chat-ask">
-            <span class="session-chat-askname">{p.questions.map((q) => q.question).join(' / ')}</span>
-          </div>
+          <QuestionForm key={p.id} id={p.id} questions={p.questions} disabled={no !== undefined} reason={no} onSubmit={(answers) => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'question', answers }))} />
         ),
       )}
     </div>
