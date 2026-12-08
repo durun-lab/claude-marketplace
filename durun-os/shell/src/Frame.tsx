@@ -1,7 +1,8 @@
 // 自由配置の枠（XP のウィンドウ）。見出しで動かし、8 方向の縁で大きさを変える。
 // 見出しを掴んで別の葉の上へ持っていくと、その葉の隣やタブに入る。画面の端へ寄せるとスナップする。
 import { type Rect, TitleBar, TitleButton } from '@durun-os/sdk';
-import type { ContainerNode, Edge, FreeProps, LayoutDoc } from '@durun-os/system';
+import { type ContainerNode, type Edge, type FreeProps, type LayoutDoc, markUnder } from '@durun-os/system';
+import { MarkIcon, useMarks } from './attention.tsx';
 import { dispatch, iconOf, markSwitch, outerWin, rootOf, titleOf } from './ctx.ts';
 import { dragLive, dragOuter, dragResize, keepGrabbable, type Size } from './drag.ts';
 import { onContext } from './Menu.tsx';
@@ -16,6 +17,7 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
   const props = parent.props as FreeProps;
   const r = keepGrabbable(props.rects[id] as Rect, areaSize);
   const max = props.maximized === id;
+  const mark = markUnder(doc, id, useMarks());
   const set = (a: Parameters<typeof dispatch>[0]): void => dispatch(a);
   // 外へ出した窓のただ 1 つの枠は、見出しが OS の窓の見出しを兼ねる。動かす・最大化・最小化は OS の窓に当てる。
   const win = outerWin() && parent.id === rootOf(doc) ? outerWin() : undefined;
@@ -51,7 +53,7 @@ export const Frame = ({ doc, parent, id, z, top, area: areaSize }: Props) => {
       }}
     >
       <TitleBar
-        icon={iconOf(doc, id)}
+        icon={<MarkIcon icon={iconOf(doc, id)} mark={mark} />}
         title={titleOf(doc, id)}
         onPointerDown={moveTitle}
         onContextMenu={onContext(() => frameMenu(doc, parent, id))}
