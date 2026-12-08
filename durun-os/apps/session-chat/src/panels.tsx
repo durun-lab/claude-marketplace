@@ -1,6 +1,7 @@
 // 会話の見出し、操作、答えの場所、送信欄、新しい会話。操作の可否は can だけで決める。
 import { type Account, Button, type Conversation, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
 import { useState } from 'preact/hooks';
+import { QuestionForm } from './ask.tsx';
 import type { Sessions } from './hooks.ts';
 import { accountLabel, hookDetail, hookLabel, ownerLabel, stateLabel, whyNot } from './model.ts';
 
@@ -73,9 +74,7 @@ export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: 
             </Button>
           </div>
         ) : (
-          <div key={p.id} class="session-chat-ask">
-            <span class="session-chat-askname">{p.questions.map((q) => q.question).join(' / ')}</span>
-          </div>
+          <QuestionForm key={p.id} id={p.id} questions={p.questions} disabled={no !== undefined} reason={no} onSubmit={(answers) => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'question', answers }))} />
         ),
       )}
     </div>

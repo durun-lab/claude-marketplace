@@ -1,5 +1,5 @@
 // 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
-import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op } from '@durun-os/sdk';
+import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op, Question } from '@durun-os/sdk';
 
 const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
 
@@ -78,4 +78,24 @@ export const inputSummary = (input: unknown): string => {
   const s = typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
   const one = s.replace(/\s+/g, ' ');
   return one.length > SUMMARY_MAX ? `${one.slice(0, SUMMARY_MAX)}…` : one;
+};
+
+/** 1 つの質問への入力。選んだ選択肢のラベルと、「その他」の自由記述。 */
+export type Choice = { picked: string[]; other: string };
+
+export const emptyChoice: Choice = { picked: [], other: '' };
+
+/** 単一選択は選び直しで置き換え（「その他」は消す）、複数選択は入れ替える。 */
+export const togglePick = (c: Choice, label: string, multi: boolean): Choice => {
+  if (!multi) return { picked: [label], other: '' };
+  return { ...c, picked: c.picked.includes(label) ? c.picked.filter((l) => l !== label) : [...c.picked, label] };
+};
+
+/** 答えの文字列。選んだラベルと「その他」の記述を ", " でつなぐ（Claude Code の端末と同じ形）。 */
+export const answerOf = (c: Choice): string => [...c.picked, c.other.trim()].filter(Boolean).join(', ');
+
+/** 質問の文をキーにした答えの表。1 問でも空なら undefined。 */
+export const collectAnswers = (questions: Question[], choices: Choice[]): Record<string, string> | undefined => {
+  const entries = questions.map((q, i) => [q.question, answerOf(choices[i] ?? emptyChoice)] as const);
+  return entries.length > 0 && entries.every(([, a]) => a !== '') ? Object.fromEntries(entries) : undefined;
 };
