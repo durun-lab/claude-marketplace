@@ -11,7 +11,7 @@ durun-os の中でセッションに指示して、durun-os を開発する一�
 | 3. 答える | 権限の確認には答えられる | AskUserQuestion の選択肢を選んで答える部品（sdk の `answer` は質問の答えも受ける。画面は `apps/session-chat/src/panels.tsx` の `PendingList`） |
 | 4. 知らせを受ける | 無い | 終わった・答え待ちを OS の通知とタスクバーで知らせる。通知から該当の会話へ飛ぶ |
 | 5. 結果を見る | 資料はコンテキストに開ける（`durun-os context open`） | 差分のレビュー（変更したファイルと差分を見て、指摘を会話へ返す） |
-| 6. 動かして確かめる | sandbox の起動と撮影はセッションができる | 決まりを設計書に書く: 会話を動かす durun-os は main のまま触らず、開発は worktree と別のポートの sandbox で試す。サーバーを起こし直しても、持つセッションは次の送信で resume して続く（作りはあるが、この流れでは確かめていない） |
+| 6. 動かして確かめる | 決まりは設計書の「durun-os の中で durun-os を開発する」、一通り試す手順は README。起こし直した後に resume して続くかは `pnpm session-check` の「続き」の項目（本物ではまだ走らせていない） | 人間に session-check と README の手順を走らせてもらう |
 | 7. PR にする | セッションが `gh` を Bash で打てる | 足りている。PR の画面は後回し |
 
 進め方（案A）: 3 → 4（2 の印も）→ 1 → 5 の 4 本を並べて別々の worktree・PR で作り、6 は決まりを書いて、本物で一通り試す手順を `pnpm session-check` か README に足す。最後に人間に一通り試してもらう。
