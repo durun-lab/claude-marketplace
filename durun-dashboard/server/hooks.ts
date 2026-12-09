@@ -308,7 +308,7 @@ const PR_TEXT_EDIT = /^(?:\S*\/)?gh\s+pr\s+edit\b.*?\s(?:--body(?:-file)?|--titl
 
 /** PR のタイトルと本文を、読まずに上書きさせない。read_pr と write_pr は、読んだ後に人間が GitHub 上で足した変更を見つけて断る。 */
 const prTextEdit = (command: unknown): HookOutput | undefined =>
-  typeof command === 'string' && ghCalls(command).some((c) => PR_TEXT_EDIT.test(c)) ? decide('deny', 'PR のタイトルと本文は、durun-dashboard の write_pr で書き換えてください。読んでいない PR は、先に read_pr で読んでください。') : undefined;
+  typeof command === 'string' && ghCalls(command).some((c) => PR_TEXT_EDIT.test(c)) ? decide('deny', 'PR のタイトルと本文は、durun-dashboard の write_pr で書き換えてください。画像や動画は write_pr の attach で貼れます。読んでいない PR は、先に read_pr で読んでください。') : undefined;
 
 /** PR を作る gh。gh pr create と、gh api で pulls へ POST するもの（値を送るものは POST になる）。 */
 const createsPr = (command: string): boolean =>

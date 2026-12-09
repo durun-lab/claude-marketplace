@@ -245,19 +245,21 @@ const TOOLS = [
         base: { type: 'string', description: 'マージ先のブランチ。省くとリポジトリの既定のブランチ。' },
         head: { type: 'string', description: 'PR にするブランチ。省くと、このセッションの作業ディレクトリの今のブランチ。先に push しておく。' },
         draft: { type: 'boolean', description: 'true ならドラフトで作る。' },
+        attach: { type: 'array', items: { type: 'string' }, description: '貼る画像や動画のパス（作業ディレクトリからの相対パスか絶対パス）。本文に `![説明](./a.png)` と書いた参照は、上げた先の URL に直る。参照の無いものは本文の末尾に足す。説明は `./a.png#説明` の形でも渡せる。' },
       },
       required: ['title', 'body'],
     },
   },
   {
     name: 'write_pr',
-    description: 'GitHub の PR のタイトルと本文を書き換える。title と body は、省いたほうを変えない。このセッションが read_pr で読んでいない PR と、読んだ後に GitHub 上で変わった PR は書き換えず、エラーを返す。',
+    description: 'GitHub の PR のタイトルと本文を書き換え、画像や動画を貼る。title と body は、省いたほうを変えない。このセッションが read_pr で読んでいない PR と、読んだ後に GitHub 上で変わった PR は書き換えず、エラーを返す。',
     inputSchema: {
       type: 'object',
       properties: {
         pr: { type: 'string', description: 'PR の URL か番号。番号は、このセッションの作業ディレクトリのリポジトリで探す。' },
         title: { type: 'string', description: '書き換えた後のタイトル。' },
         body: { type: 'string', description: '書き換えた後の本文の全体。' },
+        attach: { type: 'array', items: { type: 'string' }, description: '貼る画像や動画のパス（作業ディレクトリからの相対パスか絶対パス）。本文に `![説明](./a.png)` と書いた参照は、上げた先の URL に直る。参照の無いものは本文の末尾に足す。説明は `./a.png#説明` の形でも渡せる。' },
       },
       required: ['pr'],
     },
@@ -489,6 +491,7 @@ const send = (res: ServerResponse, body: object): void => {
 const textResult = (text: string, isError = false): object => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((x) => str(x) ?? []) : []);
 const strList = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
 // モデルが書いた入力なので、文の無い質問は外す。
 const askQuestions = (v: unknown): StoredAttention['questions'] =>
@@ -878,9 +881,9 @@ const reviewRange = async (sessionId: string, args: ToolArgs): Promise<DiffRange
 
 const prText = async (sessionId: string, write: boolean, args: ToolArgs): Promise<object> => {
   const pr = str(args.pr);
-  const next = { title: str(args.title), body: str(args.body) };
+  const next = { title: str(args.title), body: str(args.body), attach: strs(args.attach) };
   if (!pr) return textResult('pr に、PR の URL か番号を渡してください。', true);
-  if (write && !next.title && !next.body) return textResult('title か body を渡してください。', true);
+  if (write && !next.title && !next.body && !next.attach.length) return textResult('title か body か attach を渡してください。', true);
   const cwd = state.sessions[sessionId]?.cwd;
   try {
     const { text, isError } = write ? await writePr(sessionId, pr, next, cwd) : await readPr(sessionId, pr, cwd);
@@ -897,7 +900,7 @@ const createPrTool = async (sessionId: string, args: ToolArgs): Promise<object> 
   if (!title || body === undefined) return textResult('title と body を渡してください。', true);
   const meta = state.sessions[sessionId];
   try {
-    const { text, url } = await createPr(sessionId, { title, body, base: str(args.base), head: str(args.head), draft: args.draft === true }, meta?.cwd);
+    const { text, url } = await createPr(sessionId, { title, body, base: str(args.base), head: str(args.head), draft: args.draft === true, attach: strs(args.attach) }, meta?.cwd);
     if (meta && url) {
       meta.authoredPrs = [...new Set([...(meta.authoredPrs ?? []), url])];
       meta.badges = [...(meta.badges ?? []).filter((u) => u !== url), url];
