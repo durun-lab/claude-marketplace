@@ -72,3 +72,16 @@ test('作った PR は、作ったタイトルと本文を読んだものとし�
   assert.deepEqual(calls[0], ['pr', 'create', '--title', '題名', '--body-file', '-', '--base', 'main', '--draft']);
   assert.equal((await writePr('s1', pr.url, { body: '直した本文' }, undefined, create)).isError, undefined);
 });
+
+test('attach の画像は、作業ディレクトリから gh の --attach で貼る', async () => {
+  const { pr, gh } = fakeGh(5);
+  const calls: { args: string[]; cwd?: string }[] = [];
+  const spy = async (args: string[], input?: string, cwd?: string): Promise<string> => {
+    calls.push({ args, cwd });
+    return gh(args, input);
+  };
+  await readPr('s1', '5', '/repo', spy);
+  assert.equal((await writePr('s1', '5', { body: '![前](./a.png)', attach: ['./a.png', './b.png#後'] }, '/repo', spy)).isError, undefined);
+  const edit = calls.find((c) => c.args[1] === 'edit');
+  assert.deepEqual(edit, { args: ['pr', 'edit', pr.url, '--body-file', '-', '--attach', './a.png', '--attach', './b.png#後'], cwd: '/repo' });
+});
