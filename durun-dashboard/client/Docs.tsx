@@ -1,4 +1,4 @@
-import type { ComponentChildren, RefObject } from 'preact';
+import { type ComponentChildren, Fragment, type RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { COMPLETION_ID, CompletionMenu, useCompletion } from './Messaging.tsx';
 import { openNotepadFile } from './Notepad.tsx';
@@ -788,9 +788,9 @@ const FileLink = ({ id, file, children }: { id: string; file: string; children: 
 /** インラインのコードに書いたファイルパスを開けるようにする。呼ぶたびに別の部品を返すので、描くたびには呼ばず、セッションごとに 1 度だけ呼ぶ。 */
 export const fileLink = (id: string): CodeLink => ({ text }) => <FileLink id={id} file={text}><code>{text}</code></FileLink>;
 
-/** 地の文に書いたファイルパスを開けるようにする。 */
-export const filePathMarks = (id: string): MarkText => (text) =>
-  splitFilePaths(text).map((p, i) => (p.file ? <FileLink key={i} id={id} file={p.text}>{p.text}</FileLink> : p.text));
+/** 地の文に書いたファイルパスを開けるようにする。パスの外の文は rest に渡す。 */
+export const filePathMarks = (id: string, rest: MarkText = (t) => t): MarkText => (text) =>
+  splitFilePaths(text).map((p, i) => (p.file ? <FileLink key={i} id={id} file={p.text}>{p.text}</FileLink> : <Fragment key={i}>{rest(p.text)}</Fragment>));
 
 const formatOf = (path: string): DocFormat =>
   /\.md$/i.test(path) ? 'markdown' : /\.html?$/i.test(path) ? 'html' : /\.svg$/i.test(path) ? 'svg' : 'text';

@@ -37,3 +37,12 @@ test('大きな差分は、表の行の数が合わせて決めた数に収ま�
   const files = [499, 399, 299, 3999, 9].map((n) => ({ hunks: [{ lines: Array(n).fill({}) }] }) as DiffFile);
   assert.deepEqual([0, 2, 3, 4, 5].map((from) => diffBatchEnd(files, from, 1000)), [2, 3, 4, 5, 5]);
 });
+
+test('地の文の隠しフォルダーを含む絶対パスを切り出し、ファイルでない URL の一部は前後の文とつないだまま返す', () => {
+  assert.deepEqual(splitFilePaths('README: /Users/me/.durun-dashboard/topics/live/web-1207/README.md を見て'), [
+    { text: 'README: ', file: false },
+    { text: '/Users/me/.durun-dashboard/topics/live/web-1207/README.md', file: true },
+    { text: ' を見て', file: false },
+  ]);
+  assert.deepEqual(splitFilePaths('PR は https://github.com/o/r/pull/12 です'), [{ text: 'PR は https://github.com/o/r/pull/12 です', file: false }]);
+});
