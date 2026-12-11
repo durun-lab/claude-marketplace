@@ -10,7 +10,7 @@ import { sessionIdOf } from '../shared/sessionIds.ts';
 import type { Badges } from './completion.ts';
 import { type Float, FloatFrame, dock, floatUp } from './Float.tsx';
 import { WidgetPanel, showWidget } from './Dashboard.tsx';
-import { fileLink, fileLinkOf, openDocFloat, openInNotepad } from './Docs.tsx';
+import { fileLink, fileLinkOf, filePathMarks, openDocFloat, openInNotepad } from './Docs.tsx';
 import { explain } from './Dolphin.tsx';
 import { dateTime, fmtTokens, shortDateTime, truncate } from './format.ts';
 import { NowContext, useCached, useFetch, useWaitCursor } from './hooks.ts';
@@ -787,7 +787,9 @@ export const Chat = ({ s, entries, chatError, unread, asks, jump, sessions }: { 
   // スナップショットは届くたびに作り直されるので、中身が同じ間は同じものを渡し、吹き出しを描き直させない。
   const badgesKey = JSON.stringify([s.prs, s.issues, s.jira]);
   const badges = useMemo<Badges>(() => ({ prs: s.prs, issues: s.issues, jira: s.jira }), [badgesKey]);
-  const markText = useRefMarks(s, list, sessionIds, useTermMarks(s));
+  const refMarks = useRefMarks(s, list, sessionIds, useTermMarks(s));
+  // ファイルパスを先に拾い、用語や課題のキーのリンクでパスが切れないようにする。
+  const markText = useMemo(() => filePathMarks(s.id, refMarks), [s.id, refMarks]);
   const marked = new Set(s.bookmarks?.map(bookmarkKey));
   const [linkMenu, setLinkMenu] = useState<LinkMenu>();
   // 発言の右クリックの「翻訳」より先に受け取り、PR と課題のリンクでは、PR と JIRA のウィジェットに並べるバッジに足すメニューを、ファイルのリンクでは、メモ帳で開くメニューを出す。

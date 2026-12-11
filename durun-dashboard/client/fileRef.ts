@@ -22,10 +22,20 @@ export const isFileRef = (code: string): boolean => {
 // 日本語の文では、パスの後ろに空白を置かずに文を続けるので、パスに使う ASCII の文字が続くところまでをパスとみなす。
 const TEXT_PATH = /((?:\b[a-z]:\\)?[\w./\\~@+-]+\.\w+(?::\d+(?:-\d+)?)?)/i;
 
-/** 地の文を、ファイルを指すパスとそれ以外に分ける。 */
+/**
+ * 地の文を、ファイルを指すパスとそれ以外に分ける。
+ * URL の一部（//github.com）のようにパスの形でもファイルでないものは、前後の文とつなぎ直す。続けて URL や課題のキーを見分けるときに、途中で切れないように。
+ */
 export const splitFilePaths = (text: string): { text: string; file: boolean }[] =>
   // 区切りをキャプチャすると、split の結果は当たらない部分と当たった部分が交互に並ぶ。
-  text.split(TEXT_PATH).flatMap((part, i) => (part ? [{ text: part, file: i % 2 === 1 && isFileRef(part) }] : []));
+  text.split(TEXT_PATH).reduce<{ text: string; file: boolean }[]>((parts, part, i) => {
+    const file = i % 2 === 1 && isFileRef(part);
+    const last = parts.at(-1);
+    if (!part) return parts;
+    if (!file && last && !last.file) last.text += part;
+    else parts.push({ text: part, file });
+    return parts;
+  }, []);
 
 /** 開くファイルと行。index は差分のファイルの並びでの位置。 */
 export type Focus = { index: number; line?: number };
