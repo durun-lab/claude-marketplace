@@ -4,7 +4,7 @@ import { tempDir } from './tmp.ts';
 
 // 覚えた値を書き出すファイルは、実際の状態に触れないよう一時ディレクトリに置いてから読み込む。
 process.env.DURUN_DASHBOARD_DATA_DIR = tempDir('durun-dashboard-cache-');
-const { cacheVersion, cached, forgetCached, peekCached, saveCache } = await import('../server/cache.ts');
+const { cacheVersion, cached, forgetCached, peekCached, saveCache, staleCached } = await import('../server/cache.ts');
 
 /** イベントループを 1 周させる。 */
 const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -79,6 +79,24 @@ test('forgetCached は値を忘れ、忘れる前に始めた読み込みの値�
   const after = cached('forget', {}, load);
   resolvers[1]?.('after');
   assert.equal(await after, 'after');
+});
+
+test('staleCached は前の値をすぐ返して裏で読み直し、古くする前に始めた読み込みの値を覚えない', async () => {
+  const { load, resolvers } = deferred();
+  const first = cached('stale', {}, load);
+  resolvers[0]?.('a');
+  assert.equal(await first, 'a');
+  const before = cached('stale', { fresh: true }, load);
+  staleCached(/^stal/);
+  resolvers[1]?.('before');
+  await before;
+  assert.equal(await cached('stale', {}, load), 'a');
+  await settle();
+  const version = cacheVersion();
+  resolvers[2]?.('after');
+  await settle();
+  assert.equal(await cached('stale', {}, load), 'after');
+  assert.ok(cacheVersion() > version);
 });
 
 test('peekCached は待たずに返し、裏で読めなかったら maxAge が過ぎるまで読み直さない', async (t) => {

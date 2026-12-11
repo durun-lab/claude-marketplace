@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { type BranchView, type CommitInfo, type InboxPr, type InboxSection, type IssueInfo, type DiffFile, type DiffRange, type DiffResult, type GithubItem, type GithubSearch, type JiraDetail, type JiraIssue, JIRA_ISSUE_KEY, type PrDetail, PR_URL, type PrInfo, type PrPost, type PrReviewEvent, type PrThread, REF_NUMBER, type RepoRef, type ReviewComment, WORKTREE } from '../shared/types.ts';
-import { cached, cachedAt, forgetCached, peekCached } from './cache.ts';
+import { cached, cachedAt, forgetCached, peekCached, staleCached } from './cache.ts';
 import { readJson } from './claude.ts';
 import { run } from './run.ts';
 import { changed } from './store.ts';
@@ -907,11 +907,15 @@ const readJiraDetail = async (key: string): Promise<JiraDetail> => {
   };
 };
 
-/** 課題のステータスをトランジションで移す。その課題のバッジと JIRA Issues のウィジェットに、移した後のステータスを読み直させる。 */
+/**
+ * 課題のステータスをトランジションで移す。その課題のバッジと JIRA Issues のウィジェットに、移した後のステータスを読み直させる。
+ * 探した結果の一覧は 1 つ読むのに数秒かかり、まとめて読み直すと JIRA が遅くなるので、前の一覧を見せたまま裏で読み直す。
+ */
 export const transitionJira = async (key: string, id: string): Promise<void> => {
   await jiraFetch(`issue/${key}/transitions`, { method: 'POST', body: JSON.stringify({ transition: { id } }) });
   refreshedAt = Date.now();
-  forgetCached(`jira-issue-v2:${key}`, `jira-v2:${key}`, 'jira-refs', /^jira-search-v2:/);
+  forgetCached(`jira-issue-v2:${key}`, `jira-v2:${key}`);
+  staleCached('jira-refs', /^jira-search-v2:/);
 };
 
 /** 課題にコメントを投稿する。改行で区切った行を、それぞれ段落にする。 */
