@@ -33,6 +33,11 @@ test('地の文のファイルパスを、空白を置かずに続く日本語�
   assert.deepEqual(pieces.filter((p) => p.file).map((p) => p.text), ['~/.claude/jobs/1/report-1521.md', 'client/Home.tsx:32', 'README.md']);
 });
 
+test('/ か ~/ で始まる地の文のパスは、日本語のファイル名も続く文と分けて切り出す', () => {
+  const text = '設計は /tmp/hub/CATS-1_設計.mdに、メモは ~/メモ/a.md:3（下書き）にあります。https://example.com/doc/b.md は除く';
+  assert.deepEqual(splitFilePaths(text).filter((p) => p.file).map((p) => p.text), ['/tmp/hub/CATS-1_設計.md', '~/メモ/a.md:3']);
+});
+
 test('大きな差分は、表の行の数が合わせて決めた数に収まるファイルずつ描き、決めた数より多いファイルも 1 つは描く', () => {
   const files = [499, 399, 299, 3999, 9].map((n) => ({ hunks: [{ lines: Array(n).fill({}) }] }) as DiffFile);
   assert.deepEqual([0, 2, 3, 4, 5].map((from) => diffBatchEnd(files, from, 1000)), [2, 3, 4, 5, 5]);

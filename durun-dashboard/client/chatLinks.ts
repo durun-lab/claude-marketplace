@@ -2,6 +2,7 @@
 import { Marked, type MarkedExtension, Tokenizer, type TokensList } from 'marked';
 import { type ChatEntry, type JiraIssue, REF_NUMBER, type RepoRef, notionPageId } from '../shared/types.ts';
 import { SESSION_ID, sessionIdOf } from '../shared/sessionIds.ts';
+import { splitFilePaths } from './fileRef.ts';
 import { safeDecode } from './router.ts';
 
 // 日本語の文では、URL の後ろに空白を置かずに文を続けることが多い。GFM は空白の手前までを URL とみなすので、閉じていない ) と、日本語の句読点や括弧から先を外す。
@@ -56,7 +57,7 @@ const TEXT_MD_FILE = /(?:~|(?<![\w.~/-]))\/[^\s"'`\\:、。，．「」『』（
 /** 発言に出た Markdown ファイル。ref はパスで、at は最後に出た時刻。 */
 export type ChatFile = { ref: string; at: number };
 
-/** 発言のインラインのコードと、人間への質問の本文に出た Markdown ファイルを、同じパスは 1 件にまとめ、新しく出た順に並べる。 */
+/** 発言のインラインのコード、人間の発言の地の文、人間への質問の本文に出た Markdown ファイルを、同じパスは 1 件にまとめ、新しく出た順に並べる。 */
 export const chatMarkdownFiles = (entries: ChatEntry[]): ChatFile[] => {
   const files = new Map<string, number>();
   for (const e of entries) {
@@ -69,6 +70,11 @@ export const chatMarkdownFiles = (entries: ChatEntry[]): ChatFile[] => {
       const ref = t.type === 'codespan' && MD_FILE.exec(t.text)?.[1];
       if (ref) files.set(ref, e.at ?? 0);
     });
+    // 人間はパスをコードに囲まずに書くので、地の文のパスも拾う。
+    if (e.kind === 'prompt') for (const p of splitFilePaths(e.text)) {
+      const ref = p.file && MD_FILE.exec(p.text)?.[1];
+      if (ref) files.set(ref, e.at ?? 0);
+    }
   }
   return [...files].map(([ref, at]) => ({ ref, at })).sort((a, b) => b.at - a.at);
 };
