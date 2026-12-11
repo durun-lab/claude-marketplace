@@ -32,7 +32,7 @@ import { PR_KEY, PR_WIDGET, PrFloat } from './PrView.tsx';
 import { LEARN_KEY, LearnFloat } from './Learn.tsx';
 import { WORKFLOW_KEY, WorkflowFloat } from './Workflow.tsx';
 import { RECYCLE_BIN_KEY, RecycleBinFloat } from './RecycleBin.tsx';
-import { type Route, currentPage, href, useRoute } from './router.ts';
+import { type Route, currentPage, href, safeDecode, useRoute } from './router.ts';
 import { SearchPage } from './Search.tsx';
 import { useSessionToasts } from './sessionEffects.ts';
 import { SESSION_KEY, SessionFloat, SessionPage, openChatAt } from './SessionPage.tsx';
@@ -92,6 +92,18 @@ const Floats = ({ snapshot }: { snapshot: Snapshot }) =>
     .map((f) => <FloatOf key={floatId(f)} f={f} snapshot={snapshot} />);
 
 /**
+ * ダッシュボードの資料とファイルの画面へのリンクなら、包まずにそのものを返す URL。Cmd か Ctrl を押して開くときに、別のタブでそのものを開く。
+ * 発言の中では、ダッシュボードを localhost とも 127.0.0.1 とも書くので、ポートで見分ける。
+ */
+const rawUrlOf = (u: URL): string | undefined => {
+  if (u.port !== location.port) return undefined;
+  const doc = /^#\/doc\/([^/]+)$/.exec(u.hash)?.[1];
+  if (doc) return `/api/docs/${doc}/files/`;
+  const [, session, file] = /^#\/s\/([^/]+)\/code\/(.+)$/.exec(u.hash) ?? [];
+  return session && file ? `/api/sessions/${session}/raw?${new URLSearchParams({ path: safeDecode(file) })}` : undefined;
+};
+
+/**
  * PR と JIRA の課題へのリンクを押したら、外のサイトではなくダッシュボードで開く。
  * セッションの見出しのバッジと、開いているセッションの PR や課題は、そのセッションの「PR」「JIRA」ウィジェットで開き、ほかのものはウィンドウに浮かべる。
  * ダッシュボードの資料へのリンクは、ページを移らずにウィンドウに浮かべる。Notion のページへのリンクも、トークンを設定してあればウィンドウに浮かべる。
@@ -103,7 +115,13 @@ const useLinks = (route: Route, snapshot: Snapshot | null): void => {
   useEffect(() => {
     const click = (e: MouseEvent) => {
       const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href]') : null;
-      if (!a || e.defaultPrevented || !plainClick(e) || a.hasAttribute('data-external') || !URL.canParse(a.href)) return;
+      if (!a || e.defaultPrevented || !URL.canParse(a.href)) return;
+      const raw = (e.metaKey || e.ctrlKey) && e.button === 0 ? rawUrlOf(new URL(a.href)) : undefined;
+      if (raw) {
+        e.preventDefault();
+        return void open(raw, '_blank', 'noopener');
+      }
+      if (!plainClick(e) || a.hasAttribute('data-external')) return;
       const u = new URL(a.href);
       // 発言の中では、ダッシュボードを localhost とも 127.0.0.1 とも書くので、ポートで見分ける。
       const doc = u.port === location.port ? /^#\/doc\/([^/]+)$/.exec(u.hash)?.[1] : undefined;
