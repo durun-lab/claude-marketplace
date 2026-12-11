@@ -107,7 +107,8 @@ export const bump = (): void => {
 
 const digest = (input: string | undefined): string | undefined => input && createHash('sha1').update(input).digest('base64url');
 
-const isStale = (e: Entry, p: Policy): boolean => !!p.fresh || (!p.keep && (e.input !== digest(p.input) || Date.now() - e.at > ageOf(p)));
+// 読んだ時刻が 0 の値は、staleCached で古くしたもの。
+const isStale = (e: Entry, p: Policy): boolean => !!p.fresh || e.at === 0 || (!p.keep && (e.input !== digest(p.input) || Date.now() - e.at > ageOf(p)));
 
 /**
  * load を呼んで覚える。同じキーと材料の読み込みが進んでいれば、それを待つ。fresh なら、進んでいる読み込みより後に始めたものを覚える。
@@ -204,11 +205,24 @@ export const peekCached = <T,>(key: string, p: Policy, load: () => Promise<T>): 
 export const cachedAt = (key: string): number | undefined => entries.get(key)?.at;
 
 /** 外部に書き込んだ後に、その値を忘れる。文字列は同じキー、正規表現は合うキーを忘れ、次に読むときは読み終えるのを待たせる。 */
-export const forgetCached = (...keys: (string | RegExp)[]): void => {
+export const forgetCached = (...keys: (string | RegExp)[]): void => changeMatched(keys, (key) => entries.delete(key));
+
+/**
+ * 外部に書き込んだ後に、その値を古くする。次に読むときは古い値をすぐ返して裏で読み直し、読み終えたら版を上げて画面に取り直させる。
+ * 探した結果の一覧のように、読み直しに数秒かかり、届くまでは前の値を見せておけばよいものに使う。
+ */
+export const staleCached = (...keys: (string | RegExp)[]): void =>
+  changeMatched(keys, (key) => {
+    const e = entries.get(key)!;
+    entries.set(key, { ...e, at: 0 });
+  });
+
+/** keys に合う値を change で変え、変える前に始めた読み込みの値と、前に読めなかったことを忘れる。 */
+const changeMatched = (keys: (string | RegExp)[], change: (key: string) => void): void => {
   const match = (key: string): boolean => keys.some((k) => (typeof k === 'string' ? k === key : k.test(key)));
   for (const key of entries.keys()) {
     if (!match(key)) continue;
-    entries.delete(key);
+    change(key);
     scheduleSave(key);
   }
   for (const id of running.keys()) if (match(id.slice(0, id.indexOf('\0')))) running.delete(id);
