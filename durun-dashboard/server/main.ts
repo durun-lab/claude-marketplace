@@ -445,7 +445,7 @@ const resolveFile = async (id: string, url: URL): Promise<FileTarget> => {
 /** メディアのファイルをそのまま返す。動画や音声の再生位置を動かせるよう、Range で求められた範囲だけを返す。 */
 const sendRange = (req: IncomingMessage, res: ServerResponse, full: string, stat: fs.Stats, type: string): void => {
   const [, from = '', to = ''] = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '') ?? [];
-  const head = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' };
+  const head = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', ...sandboxOf(type) };
   if (!from && !to) {
     res.writeHead(200, { ...head, 'content-length': stat.size });
     return void fs.createReadStream(full).pipe(res);
@@ -458,11 +458,34 @@ const sendRange = (req: IncomingMessage, res: ServerResponse, full: string, stat
   fs.createReadStream(full, { start, end }).pipe(res);
 };
 
-/** ウィンドウに浮かべる画像と動画を返す。 */
-const sendMedia = (req: IncomingMessage, res: ServerResponse, id: string, url: URL): void => {
-  // ほかのサイトの img や video から、手元のファイルを読み込ませない。
+// 資料やファイルを、ダッシュボードで包まずにそのまま返すときの MIME タイプ。ほかは文字として見せる。
+const RAW_TYPES: Record<string, string> = { ...MEDIA_TYPES, '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.pdf': 'application/pdf' };
+const rawType = (file: string): string => RAW_TYPES[path.extname(file).toLowerCase()] ?? 'text/plain; charset=utf-8';
+
+/**
+ * Claude が書いた HTML と SVG は、ダッシュボードと同じオリジンで動かさない。sandbox のページはオリジンを持たないので、ダッシュボードの API を呼べない。
+ * PDF は sandbox にすると Chrome が表示しないので付けない。
+ */
+const sandboxOf = (type: string): Record<string, string> =>
+  /^(?:text\/html|image\/svg)/.test(type) ? { 'content-security-policy': 'sandbox allow-scripts allow-popups allow-forms allow-modals allow-downloads' } : {};
+
+/** ほかのサイトの img や video、リンクから、手元のファイルを読み込ませない。 */
+const sameOriginOnly = (req: IncomingMessage): void => {
   const fetchSite = req.headers['sec-fetch-site'];
   if (fetchSite && fetchSite !== 'same-origin') throw new HttpError(403, 'forbidden');
+};
+
+/** チャットや資料のファイルのリンクを修飾キーつきで押したときに、ファイルをそのまま返す。 */
+const sendRaw = (req: IncomingMessage, res: ServerResponse, id: string, url: URL): void => {
+  sameOriginOnly(req);
+  const { ref, full, stat } = localPath(id, url);
+  if (!stat) throw new HttpError(404, `「${ref}」を開けません`);
+  sendRange(req, res, full, stat, rawType(full));
+};
+
+/** ウィンドウに浮かべる画像と動画を返す。 */
+const sendMedia = (req: IncomingMessage, res: ServerResponse, id: string, url: URL): void => {
+  sameOriginOnly(req);
   const { ref, full, stat } = localPath(id, url);
   const type = mediaType(full);
   if (!stat || !type) throw new HttpError(404, `「${ref}」は画像や動画ではありません`);
@@ -476,10 +499,28 @@ const sendMedia = (req: IncomingMessage, res: ServerResponse, id: string, url: U
  */
 const sendDocAsset = (req: IncomingMessage, res: ServerResponse, id: string, rel: string): void => {
   const doc = state.docs.find((d) => d.id === id);
+  if (!rel) return sendRawDoc(req, res, id);
   const asset = doc?.path && doc.format === 'html' ? docAsset(doc.path, rel) : undefined;
   const stat = asset && fs.statSync(asset.full, { throwIfNoEntry: false });
   if (!asset || !stat?.isFile()) throw new HttpError(404, `「${rel}」は資料に埋め込めるファイルではありません`);
   sendRange(req, res, asset.full, stat, asset.type);
+};
+
+// ファイルの無い資料を、そのまま返すときの MIME タイプ。
+const RAW_DOC_TYPES: Partial<Record<string, string>> = { html: 'text/html; charset=utf-8', svg: 'image/svg+xml' };
+
+/**
+ * 資料のリンクを修飾キーつきで押したときに、資料をダッシュボードで包まずにそのまま返す。
+ * URL は /api/docs/<id>/files/ で終わるので、HTML の資料が相対パスで埋め込んだファイルは sendDocAsset が返す。
+ */
+const sendRawDoc = (req: IncomingMessage, res: ServerResponse, id: string): void => {
+  sameOriginOnly(req);
+  const doc = readDoc(id);
+  const stat = doc.path ? fs.statSync(doc.path, { throwIfNoEntry: false }) : undefined;
+  if (doc.path && stat?.isFile()) return sendRange(req, res, doc.path, stat, rawType(doc.path));
+  const type = RAW_DOC_TYPES[doc.format] ?? 'text/plain; charset=utf-8';
+  const body = Buffer.from(doc.content);
+  res.writeHead(200, { 'content-type': type, 'content-length': body.length, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', ...sandboxOf(type) }).end(body);
 };
 
 /**
@@ -1709,7 +1750,10 @@ const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> =
   if (media) return sendMedia(req, res, decodeURIComponent(media[1] ?? ''), url);
   const fileEvents = req.method === 'GET' && /^\/api(?:\/sessions\/([^/]+))?\/local-file\/events$/.exec(url.pathname);
   if (fileEvents) return watchLocalFile(req, res, decodeURIComponent(fileEvents[1] ?? ''), url);
-  const asset = req.method === 'GET' && /^\/api\/docs\/([^/]+)\/files\/(.+)$/.exec(url.pathname);
+  const raw = req.method === 'GET' && /^\/api(?:\/sessions\/([^/]+))?\/raw$/.exec(url.pathname);
+  if (raw) return sendRaw(req, res, decodeURIComponent(raw[1] ?? ''), url);
+  // files/ だけで終わるものは、資料そのもの。
+  const asset = req.method === 'GET' && /^\/api\/docs\/([^/]+)\/files\/(.*)$/.exec(url.pathname);
   if (asset) return sendDocAsset(req, res, decodeURIComponent(asset[1] ?? ''), decodeURIComponent(asset[2] ?? ''));
   // Chrome を起動するので、他のサイトから GET で起こされないよう POST で受ける。
   const exported = req.method === 'POST' && /^\/api\/docs\/([^/]+)\/export\/(pdf|png|html)$/.exec(url.pathname);
