@@ -64,8 +64,10 @@ test('発言のインラインのコードに出た Markdown ファイルを、�
     { kind: 'message', at: 1, text: '`docs/a.md` と `~/b.md:3-5` を書きました。`main.ts` と `x y.md` は除く\n```\ncat c.md\n```' },
     { kind: 'tool', at: 2, text: '`docs/c.md`' },
     { kind: 'prompt', at: 3, text: '`docs/a.md:10` を直して' },
+    { kind: 'prompt', at: 4, text: '/tmp/hub/CATS-1_設計.mdと notes/c.md:2 を読んで。main.ts は除く' },
+    { kind: 'message', at: 5, text: 'Claude の地の文の d.md は拾わない' },
   ]);
-  assert.deepEqual(files, [{ ref: 'docs/a.md', at: 3 }, { ref: '~/b.md', at: 1 }]);
+  assert.deepEqual(files, [{ ref: '/tmp/hub/CATS-1_設計.md', at: 4 }, { ref: 'notes/c.md', at: 4 }, { ref: 'docs/a.md', at: 3 }, { ref: '~/b.md', at: 1 }]);
 });
 
 test('人間への質問の本文に出た、/ か ~/ で始まる Markdown ファイルを拾い、ほかのツールの入力は拾わない', () => {
