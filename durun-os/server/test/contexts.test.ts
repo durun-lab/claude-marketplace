@@ -201,3 +201,27 @@ test('閉じると状態だけが変わって差分が流れ、会話は動い�
   assert.equal(((await second.call('POST', `/api/host/contexts/${id}/reopen`)).body as ContextSummary).state, 'open');
   second.service.close();
 });
+
+test('人間は HTTP で名前と目的を変えられ、差分と知らせが流れて起こし直しても残る。同じ値なら流さない', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const first = open(dir);
+  const id = (await first.start()).context as string;
+  const path = `/api/host/contexts/${id}/update`;
+  const r = await first.call('POST', path, { name: ' 認可の見直し ', goal: '穴を塞ぐ' });
+  assert.equal((r.body as ContextSummary).name, '認可の見直し');
+  assert.deepEqual(deltas<ContextsPatch>(first.got, 'contexts').at(-1)?.upsert.map((c) => c.name), ['認可の見直し']);
+  assert.equal(deltas<ContextPatch>(first.got, `context/${id}`).at(-1)?.goal, '穴を塞ぐ');
+  assert.ok(first.got.some((m) => m.kind === 'event' && m.name === 'context.changed'));
+
+  const count = first.got.length;
+  await first.call('POST', path, { name: '認可の見直し' });
+  assert.equal(first.got.length, count);
+  assert.equal((await first.call('POST', path, { name: ' ' })).status, 400);
+  assert.equal((await first.call('POST', '/api/host/contexts/none/update', { name: 'n' })).status, 404);
+  first.service.close();
+
+  const second = open(dir);
+  const read = (await second.call('GET', `/api/host/contexts/${id}`)).body as Context;
+  assert.deepEqual([read.name, read.goal], ['認可の見直し', '穴を塞ぐ']);
+  second.service.close();
+});

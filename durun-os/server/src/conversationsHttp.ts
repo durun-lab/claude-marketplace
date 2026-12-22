@@ -198,7 +198,7 @@ export const createConversations = (opts: Options) => {
     }
     const acc = await handleAccounts(accounts, method, path, body);
     if (acc) return acc;
-    const ctx = handleContexts(contexts, method, path);
+    const ctx = handleContexts(contexts, method, path, body);
     if (ctx) return ctx;
     const ch = await handleChanges(changes, method, url);
     if (ch) return ch;
