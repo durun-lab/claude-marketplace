@@ -75,7 +75,12 @@ export const oscValue = (m: OscMessage): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
-type Options = { onInput: (address: string, value: number) => void; onError: (e: Error) => void };
+type Options = {
+  onInput: (address: string, value: number) => void;
+  onError: (e: Error) => void;
+  /** 受けられる状態になったら呼ぶ。 */
+  onListening?: () => void;
+};
 
 /** 待ち受ける範囲。既定はこの PC だけで、LAN の機器（スマホの TouchOSC など）から受けるのは設定で選んだときだけ。 */
 export type OscScope = 'local' | 'lan';
@@ -113,6 +118,7 @@ export const createOscReceiver = (opts: Options) => {
         if (socket === s) socket = undefined;
         port = 0;
       });
+      s.on('listening', () => opts.onListening?.());
       // OSC には認証が無いので、LAN へ開くのは人間が設定で選んだときだけにする。
       s.bind(next, HOSTS[scope]);
       socket = s;
