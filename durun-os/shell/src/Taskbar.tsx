@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { StartButton, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
 import { activeWorkspace, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus, taskOrder, windowContext } from '@durun-os/system';
-import { MarkIcon, markTitle, useMarks } from './attention.tsx';
+import { AttentionCount, MarkIcon, markTitle, useMarks } from './attention.tsx';
 import { useContextNames } from './contextNames.ts';
 import { dispatch, iconOf, markSwitch, titleOf, useSetting } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
@@ -138,6 +138,7 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
         <Pager doc={doc} />
         <Tasks doc={doc} />
         <Tray className="tray">
+          <AttentionCount />
           <button type="button" class="tray-btn" title="元に戻す（Ctrl+Z）" disabled={!history.canUndo} onClick={() => dispatch({ type: 'undo' })}>
             ↶
           </button>

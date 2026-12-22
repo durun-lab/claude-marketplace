@@ -254,7 +254,9 @@ const registerIpc = (): void => {
     return ok;
   });
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
-  ipcMain.handle('attention', () => attention.marks());
+  ipcMain.handle('attention', () => attention.current());
+  ipcMain.on('attention:reveal', (_e, id: string) => void attention.reveal(id));
+  ipcMain.on('attention:inbox', () => attention.openInbox());
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
     if (e.sender === win?.webContents) link.setCommands(apps);
   });

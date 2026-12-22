@@ -79,7 +79,7 @@ const api: ShellApi = {
   reportLeaves: (counts) => ipcRenderer.send('leaves', counts),
   onMetrics: (fn) => on('metrics', fn),
   onServer: (fn) => on('server', fn),
-  attention: { get: () => invoke('attention'), on: (fn) => on('attention', fn) },
+  attention: { get: () => invoke('attention'), on: (fn) => on('attention', fn), reveal: (id) => ipcRenderer.send('attention:reveal', id), openInbox: () => ipcRenderer.send('attention:inbox') },
   onState: (fn) => {
     ipcRenderer.on('state', (_e, leafId: string, version: number, value: unknown) => fn(leafId, version, value));
   },

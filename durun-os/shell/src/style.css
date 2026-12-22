@@ -110,6 +110,8 @@ svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; tex
 .tray-btn:hover:not(:disabled) { border-color: currentColor; }
 .tray-btn:disabled { opacity: 0.45; }
 .tray-btn.on { background: rgba(0, 0, 0, 0.2); }
+.tray-attention { width: auto; padding: 0 4px; font: inherit; white-space: nowrap; }
+.tray-attention.has-needs { font-weight: 700; }
 .server.connected::before { content: "● "; color: #2c2; }
 .server.unsupported::before, .server.no-token::before, .server.offline::before { content: "● "; color: #e90; }
 

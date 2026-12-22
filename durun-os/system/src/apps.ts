@@ -1,5 +1,6 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
 import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import { attentionHost } from './attentionClient.ts';
 import { authHost, authManage } from './authClient.ts';
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
@@ -212,6 +213,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     contexts: caps.has('contexts') ? { ...contextsHost(window.shell.contexts, bus.resources), ...(caps.has('contexts.control') ? contextsControl(window.shell.contexts) : {}) } : undefined,
     changes: caps.has('changes') ? window.shell.changes : undefined,
     files: caps.has('files') ? window.shell.files : undefined,
+    attention: caps.has('attention') ? attentionHost(register) : undefined,
     open: caps.has('open') ? (next: Intent) => dispatch({ type: 'openIntent', intent: next, near: leafId }) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {

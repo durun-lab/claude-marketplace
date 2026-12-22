@@ -2,9 +2,8 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startAttention, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
 import { startContextNames } from './contextNames.ts';
-import { startAttention } from './attention.tsx';
 import { ConfirmLayer, startAgentConfirm } from './Confirm.tsx';
 import { handleKey, startAgentCommands, startMouseNav } from './commands.ts';
 import { startDevices } from './devices.ts';

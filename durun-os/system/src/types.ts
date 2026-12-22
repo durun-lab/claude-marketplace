@@ -1,6 +1,6 @@
 // システム層とホストの間の約束。アプリには見せない。
 import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
-import type { Marks } from './attention.ts';
+import type { AttentionView } from './attention.ts';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
@@ -246,8 +246,15 @@ export type ShellApi = {
   reportLeaves: (counts: LeafCounts) => void;
   onMetrics: (fn: (m: Metrics) => void) => void;
   onServer: (fn: (s: ServerStatus) => void) => void;
-  /** 葉の印（作業中・答え待ち・見ていない知らせ）。決めるのはメインで、画面は描くだけ。 */
-  attention: { get: () => Promise<Marks>; on: (fn: (m: Marks) => void) => void };
+  /** 葉の印（作業中・答え待ち・見ていない知らせ）と要対応の会話。決めるのはメインで、画面は描くだけ。 */
+  attention: {
+    get: () => Promise<AttentionView>;
+    on: (fn: (v: AttentionView) => void) => void;
+    /** 会話の葉を前に出す。無ければ開く。 */
+    reveal: (conversation: string) => void;
+    /** 要対応の葉を前に出す。無ければ開く。 */
+    openInbox: () => void;
+  };
   /** ほかの窓の画面が保存した葉の値。葉が窓を移っても、前の中身で開くため。 */
   onState: (fn: (leafId: string, version: number, value: unknown) => void) => void;
   /** 設定。値の権威はメインが持ち、変わったら全部の窓の画面へ配る。 */

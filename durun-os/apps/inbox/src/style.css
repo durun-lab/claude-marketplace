@@ -1,0 +1,13 @@
+.inbox-main { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; padding: 6px; background: var(--face); color: var(--text); container-type: inline-size; }
+.inbox-main .ui-select { flex: none; }
+.inbox-list { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--sep-dark); background: var(--window); }
+.inbox-empty { padding: 4px; color: var(--text-disabled); }
+.inbox-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.inbox-table th, .inbox-table td { overflow: hidden; padding: 3px 4px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-table th { position: sticky; top: 0; border-bottom: 1px solid var(--sep-dark); background: var(--face); font-weight: normal; }
+.inbox-table .ui-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+.inbox-table tbody tr:hover { background: var(--face); }
+.inbox-kind { width: 7em; }
+.inbox-at { width: 7em; }
+/* 狭い葉では、会話と内容を読める幅を残すため、絞り込みの欄でも分かるコンテキストの列を畳む。 */
+@container (max-width: 440px) { .inbox-context { display: none; } }
