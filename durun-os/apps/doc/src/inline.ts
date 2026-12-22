@@ -8,7 +8,8 @@ export type Inline =
   | { type: 'br' };
 
 type Delim = { type: 'delim'; mark: string; size: number; count: number; opens: boolean; closes: boolean };
-type Frame = { delim?: Delim; children: Inline[] };
+/** depth は、中でいちばん深い強調の段の数。 */
+type Frame = { delim?: Delim; children: Inline[]; depth: number };
 type Read = { node: Inline | Delim; end: number };
 
 
@@ -179,37 +180,43 @@ const collapse = (stack: Frame[], to: number): void => {
   while (stack.length > to + 1) {
     const f = stack.pop() as Frame;
     const d = f.delim as Delim;
-    const under = (stack.at(-1) as Frame).children;
-    pushText(under, d.mark.repeat(d.count));
-    append(under, f.children);
+    const under = stack.at(-1) as Frame;
+    pushText(under.children, d.mark.repeat(d.count));
+    append(under.children, f.children);
+    under.depth = Math.max(under.depth, f.depth);
   }
 };
 
 /** 開くとも閉じるとも読める印は、長さの和が 3 の倍数なら組にしない（CommonMark の決まり）。「**太字の*斜体*も**」の * を ** と組にしないため。 */
 const pairs = (o: Delim, c: Delim): boolean => o.mark === c.mark && !((o.closes || c.opens) && (o.size + c.size) % 3 === 0 && o.size % 3 !== 0);
 
-/** 閉じる印を、いちばん近い開く印と組にする。組にできた分だけ count を減らす。 */
+/** 閉じる印を、いちばん近い開く印と組にする。組にできた分だけ count を減らす。1 組の長い印からも何段もできるので、段の数で止める。 */
 const closeDelim = (stack: Frame[], d: Delim): void => {
   while (d.closes && d.count > 0) {
     const at = stack.findLastIndex((f) => f.delim && pairs(f.delim, d));
     if (at < 0) return;
     collapse(stack, at);
     const frame = stack.at(-1) as Frame;
+    if (frame.depth >= MAX_NEST) return;
     const opener = frame.delim as Delim;
     const use = Math.min(2, d.count, opener.count);
     const node: Inline = { type: d.mark === '~' ? 'del' : use === 2 ? 'strong' : 'em', children: frame.children };
     d.count -= use;
     opener.count -= use;
-    if (opener.count > 0) frame.children = [node];
-    else {
+    if (opener.count > 0) {
+      frame.children = [node];
+      frame.depth++;
+    } else {
       stack.pop();
-      (stack.at(-1) as Frame).children.push(node);
+      const under = stack.at(-1) as Frame;
+      under.children.push(node);
+      under.depth = Math.max(under.depth, frame.depth + 1);
     }
   }
 };
 
 const parse = (text: string, inLink: boolean): Inline[] => {
-  const stack: Frame[] = [{ children: [] }];
+  const stack: Frame[] = [{ children: [], depth: 0 }];
   const dead = new Set<number>();
   let plain = 0;
   const flush = (to: number): void => pushText((stack.at(-1) as Frame).children, text.slice(plain, to));
@@ -227,7 +234,7 @@ const parse = (text: string, inLink: boolean): Inline[] => {
       continue;
     }
     closeDelim(stack, node);
-    if (node.count > 0 && node.opens && stack.length <= MAX_NEST) stack.push({ delim: node, children: [] });
+    if (node.count > 0 && node.opens && stack.length <= MAX_NEST) stack.push({ delim: node, children: [], depth: 0 });
     else pushText((stack.at(-1) as Frame).children, node.mark.repeat(node.count));
   }
   flush(text.length);
