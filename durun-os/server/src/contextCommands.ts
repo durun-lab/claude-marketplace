@@ -1,6 +1,5 @@
 // 範囲 context の命令。アプリ「コンテキスト」と同じ名前の範囲で、答えるのはサーバー。葉が起きていなくても呼べる。
 // 読む命令はほかのコンテキストにも効き、書く命令は呼び手の会話のコンテキストにだけ効く（docs/context.md の「共有するもの」）。
-import type { Intent } from '@durun-os/sdk';
 import type { Conversation, HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { type Caller, type Command, text, type ToolResult } from './commands.ts';
 import { parseLink } from './contextLinks.ts';
@@ -8,7 +7,7 @@ import type { Contexts } from './contexts.ts';
 import { parseNote } from './contextNotes.ts';
 import { summarize } from './contextSummary.ts';
 import { parseTasks } from './contextTasks.ts';
-import type { HostReply } from './protocol.ts';
+import type { HostReply, OpenCall } from './protocol.ts';
 
 export const CONTEXT_SCOPE = 'context';
 
@@ -22,8 +21,8 @@ const DOC_MAX = 20_000;
 
 type Deps = {
   contexts: Contexts;
-  /** 葉を開く。by は Intent を出した会話で、その会話を出す葉の隣を先に探させる。ホストがいなければ error を返す。 */
-  open: (intent: Intent, by: string) => Promise<HostReply>;
+  /** 葉を開く。引数の意味は OpenCall と同じ。ホストがいなければ error を返す。 */
+  open: (call: Pick<OpenCall, 'intent' | 'by' | 'behind'>) => Promise<HostReply>;
   /** 会話の題名。show で会話を並べるのと、history に使う。 */
   titleOf: (conversation: string) => string | undefined;
   /** 会話の今の値。show で状態と作業フォルダを出す。 */
@@ -126,8 +125,9 @@ const open =
     const ref = contexts.addDoc(id, { title: title.trim(), body, addedBy: { kind: 'agent', id: caller.conversation } });
     // 人間が窓を片付けたコンテキストなので、葉は開かない。開き直したときに、アプリ「コンテキスト」の「資料」で見せる。
     if (contexts.read(id)?.state === 'closed') return text(`資料「${ref.title}」（${ref.id}）をコンテキストに足しました。コンテキストは閉じているので、葉は開いていません。人間が開き直すと「資料」に出ます。`);
-    const reply = await openLeaf(ref.intent, caller.conversation);
-    const opened = reply.error ? `葉は開けませんでした（${reply.error}）。アプリ「コンテキスト」の「資料」から開けます。` : '葉を開きました。';
+    // 会話の葉が今のデスクトップに無いときに、人間の手前の窓とキーの送り先を奪わない（durun-os os open と同じ）。
+    const reply = await openLeaf({ intent: ref.intent, by: caller.conversation, behind: true });
+    const opened = reply.error ? `葉は開けませんでした（${reply.error}）。アプリ「コンテキスト」の「資料」から開けます。` : (reply.text ?? '葉を開きました。');
     return text(`資料「${ref.title}」（${ref.id}）をコンテキストに足しました。${opened}`);
   };
 
@@ -201,7 +201,7 @@ export const contextCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'open',
-    summary: '本文を資料としてコンテキストに足し、人間に見せる葉を会話の隣に開く。葉を閉じても資料は残る。閉じているコンテキストでは、足すだけで葉は開かない',
+    summary: '本文を資料としてコンテキストに足し、人間に見せる葉を会話の隣に開く。会話の窓が今のデスクトップに無ければ、人間の手前の窓の奥に置く。葉を閉じても資料は残る。閉じているコンテキストでは、足すだけで葉は開かない',
     args: { title: '資料の題名', body: '本文（Markdown のまま表示する）' },
     run: open(deps),
   },

@@ -1,5 +1,5 @@
 // 要対応の一覧に出す値。何を数えるかはホストの知らせと印が決めているので、ここでは並べ方と絞り込みだけを決める。
-import type { AttentionItem, AttentionKind, AttentionList, ContextId, ContextsPatch, ContextSummary } from '@durun-os/sdk';
+import type { AttentionItem, AttentionKind, AttentionList, ContextId, ContextSummary } from '@durun-os/sdk';
 
 /** 並び順でもある。会話が止まって待っているものを先にする。 */
 export const KINDS: readonly { kind: AttentionKind; label: string; icon: string }[] = [
@@ -14,9 +14,10 @@ export type Option = { value: string; label: string };
 /** 絞り込みの「すべて」の値。コンテキストの id は空にならない。 */
 export const ALL = '';
 
-export const applyContexts = (list: ContextSummary[], p: ContextsPatch): ContextSummary[] => {
-  const gone = new Set([...p.remove, ...p.upsert.map((c) => c.id)]);
-  return [...list.filter((c) => !gone.has(c.id)), ...p.upsert];
+/** コンテキストと会話の一覧の差分を、id ごとに当てる。 */
+export const applyPatch = <T extends { id: string }>(list: T[], p: { upsert: T[]; remove: string[] }): T[] => {
+  const gone = new Set([...p.remove, ...p.upsert.map((x) => x.id)]);
+  return [...list.filter((x) => !gone.has(x.id)), ...p.upsert];
 };
 
 const nameOf = (contexts: ContextSummary[], id: ContextId | undefined): string => {

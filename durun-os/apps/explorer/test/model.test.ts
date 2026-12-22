@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FileEntry } from '@durun-os/sdk';
-import { createNav, DEFAULT_SORT, DEFAULT_SIDE, DEFAULT_WIDTHS, clampColumn, clampSide, displayName, folderTitle, initialState, migrateState, NO_SELECTION, pickSelection, pruneSelection, selectAll, statusFields, formatTotal, visibleEntries, formatSize, goBack, goForward, joinPath, kindLabel, navigate, normalizePath, parentOf, sortEntries, toggleSort } from '../src/model.ts';
+import { addFavorite, clampPreview, DEFAULT_PREVIEW, favoriteLabels, FAVORITES_MAX, isFavorite, parseFavorites, previewTarget, removeFavorite, createNav, DEFAULT_SORT, DEFAULT_SIDE, DEFAULT_WIDTHS, clampColumn, clampSide, displayName, folderTitle, initialState, migrateState, NO_SELECTION, pickSelection, pruneSelection, selectAll, statusFields, formatTotal, visibleEntries, formatSize, goBack, goForward, joinPath, kindLabel, navigate, normalizePath, parentOf, sortEntries, toggleSort } from '../src/model.ts';
 
 const start = initialState('C:\\a');
 const e = (name: string, kind: FileEntry['kind'], size = 0, mtime = 0): FileEntry => ({ name, kind, size, mtime });
@@ -75,9 +75,11 @@ test('幅は範囲に収め、窓ごとの createNav に別々に持つ', () => 
   assert.deepEqual(a.get().sort, { key: 'size', desc: false });
 });
 
-test('版 1 の保存値は幅を足して版 2 に読み替え、壊れた値は捨てる', () => {
+test('版 1 と版 2 の保存値は足りない幅を足して読み替え、壊れた値は捨てる', () => {
   const v1 = { path: 'C:\\x', back: ['C:\\'], forward: [], sort: { key: 'mtime', desc: true } };
-  assert.deepEqual(migrateState(v1, 1), { ...v1, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS });
+  assert.deepEqual(migrateState(v1, 1), { ...v1, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS, preview: DEFAULT_PREVIEW });
+  const v2 = { ...v1, side: 200, widths: DEFAULT_WIDTHS };
+  assert.deepEqual(migrateState(v2, 2), { ...v2, preview: DEFAULT_PREVIEW });
   assert.equal(migrateState({ path: 1 }, 1), undefined);
   assert.equal(migrateState(v1, 9), undefined);
 });
@@ -137,4 +139,34 @@ test('種類とサイズの文字は XP に倣う', () => {
   assert.equal(formatSize(e('f', 'file', 0)), '1 KB');
   assert.equal(formatSize(e('f', 'file', 1500)), '2 KB');
   assert.equal(formatSize(e('f', 'file', 5 * 1024 * 1024)), '5 MB');
+});
+
+test('プレビューは 1 つだけ選んでいるときの項目を出す', () => {
+  const list = [e('a', 'file'), e('b', 'file')];
+  assert.equal(previewTarget(list, pickSelection(NO_SELECTION, ['a', 'b'], 'b'))?.name, 'b');
+  assert.equal(previewTarget(list, NO_SELECTION), undefined);
+  assert.equal(previewTarget(list, selectAll(['a', 'b'])), undefined);
+  assert.equal(createNav(start).get().preview, DEFAULT_PREVIEW);
+  assert.equal(clampPreview(1), 120);
+});
+
+test('お気に入りは設定の文字列から読み、壊れた値は空にする', () => {
+  assert.deepEqual(parseFavorites('["C:\\\\a",1,""]'), ['C:\\a']);
+  assert.deepEqual(parseFavorites('{'), []);
+  assert.deepEqual(parseFavorites(undefined), []);
+});
+
+test('お気に入りは同じフォルダを重ねず、外せて、上限で止まる', () => {
+  const list = addFavorite([], 'C:\\Work\\');
+  assert.deepEqual(list, ['C:\\Work']);
+  assert.deepEqual(addFavorite(list, 'c:/work'), list);
+  assert.ok(isFavorite(list, 'c:\\WORK'));
+  assert.equal(isFavorite(['/home/A'], '/home/a'), false);
+  assert.deepEqual(removeFavorite(list, 'c:\\work'), []);
+  const full = Array.from({ length: FAVORITES_MAX }, (_, i) => `/d/${i}`);
+  assert.equal(addFavorite(full, '/d/new').length, FAVORITES_MAX);
+});
+
+test('お気に入りの名前は、重なるときだけパスで出す', () => {
+  assert.deepEqual(favoriteLabels(['/a/src', '/b/src', '/c']).map((f) => f.label), ['/a/src', '/b/src', 'c']);
 });
