@@ -50,11 +50,13 @@
 | 書き手 | `sdk`・`terminal`・`none` | 会話ログに書くプロセス。会話ごとに 1 つだけにして、2 つが同時に書かないようにする |
 | 送信 | `Delivery`、`Sender` | 発言を会話へ届ける操作と、その列。送り手は `human`・`app`・`agent`・`workflow` |
 | 確認待ち | `Pending` | 権限や質問への答えを待っている状態。答えるまで残す |
-| 要対応 | `AttentionList`、capability `attention`、アプリ `inbox` | 答え待ち、レビューの依頼、見ていないエラー・返答のある会話。一覧のアプリの名前も「要対応」 |
+| 要対応 | `AttentionList`、capability `attention`、アプリ `inbox` | 答え待ち、レビューの依頼、届かなかった送信、見ていないエラー・返答のある会話。一覧のアプリの名前も「要対応」 |
 | レビューの依頼 | `ReviewRequest`、capability `reviews`、`durun-os review request` | 会話が人間に差分を見てほしいと頼み、答えを待っているもの。会話ごとに 1 つ |
 | 指摘、指摘なし | `ReviewComment`、`approveMessage` | レビューの答え。指摘は差分の行に付けて 1 通で送り、指摘なしは指摘を付けずに返す |
+| 比較 | `DiffCompare`（`A...B`） | アプリ「差分」で、比較元と比較先を選び、2 つの分岐点から比較先までを見ること。読むたびに解き直す |
 | 会話のトークン | `ConversationTokens`、`CONVERSATION_TOKEN_HEADER` | MCP の呼び手が URL の会話の本人かを確かめる乱数。起動のたびに替え、メモリにだけ持つ |
-| 身元違い | `mismatched_identity`、`mismatch` | アカウントの身元が覚えているものと違い、人間がまだ確かめていない状態。送信を止める |
+| 身元違い | `mismatched_identity`、`unverifiedIdentity` | アカウントの身元が覚えているものと違い、人間がまだ確かめていない状態。送信を止める。会話の葉の「アカウントの確認」で、このまま続けるか、アカウントを替える |
+| 届かなかった送信 | `undelivered`、`FailedDelivery` | `failed` になり、人間がまだ片付けていない送信。要対応の種類の名前は「送信失敗」 |
 | アーカイブ | `archive`、`ConversationPlace` | 会話を一覧から外すだけの操作と、その置き場所 |
 | ゴミ箱 | `trash`、`ConversationPlace` | 破棄を待つ置き場所。戻すと、入れる前の場所に戻る |
 | 破棄 | `discard` | ゴミ箱の会話を durun-os の表から消す、戻せない操作。Claude Code の会話ログは消さない |
@@ -72,6 +74,7 @@
 |---|---|---|
 | コンテキスト | `Context`、`ContextId` | 1 つの仕事に属する会話・資料・外の参照・タスク・メモの束。サーバーが持ち、葉は Intent の `context` で指す。Claude の「コンテキストウィンドウ」とは別で、そちらは省かずに書く |
 | 資料 | `ContextRef`（`kind: 'doc'`）、`DocIntent` | コンテキストに属する、Intent で開けるもの。葉を閉じても残る。本文はデータディレクトリのファイルに置き、アプリ「資料」（`doc`）が出す |
+| 整理 | `ContextDocChange` | 資料の欄で、名前の変更・並べ替え・隠すを行うこと。隠した資料は消えず、戻せる |
 | 外の参照 | `ContextRef`（`kind: 'link'`）、`LinkIntent` | コンテキストに属する PR・JIRA・URL。担当の会話（`owner`）を 1 つ持てる。画面の欄の名前は「リンク」 |
 | 引き継ぎ | `handover`、`Handover` | 会話を止め、同じコンテキストに新しい会話を立てて、同じ仕事を続けさせること。担当も移る。端末などの会話を持つセッションにする「引き取り」（`adopt`）とは別 |
 | 上限 | `ContextLimits`、`conversations.addDepth`・`conversations.maxRunning` | 会話が `context start` で会話を足すときの、深さと、同時に動く数の限り。画面の項目名は「追加の深さ」「同時に動く数」で、分野は「会話」。使用量の上限とは別 |
