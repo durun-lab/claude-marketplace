@@ -84,6 +84,10 @@ const api: ShellApi = {
     setImageUrl: (key, url) => ipcRenderer.invoke('settings:imageUrl', key, url),
     onChange: (fn) => on('settings', fn),
   },
+  bindings: {
+    set: (list) => ipcRenderer.send('bindings:set', list),
+    onChange: (fn) => on('bindings', fn),
+  },
   win: {
     drag: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drag', id, x, y, ox, oy, plain),
     drop: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drop', id, x, y, ox, oy, plain),

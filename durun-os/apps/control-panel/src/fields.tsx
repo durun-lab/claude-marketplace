@@ -60,19 +60,22 @@ const ImageField = ({ schema, settings }: { schema: SettingSchema; settings: Set
 
 type Props = { schema: SettingSchema; settings: SettingsHost; onActive: (key: string | undefined) => void };
 
-/** 項目 1 つ。真偽はチェックボックスの文字が名前を兼ね、ほかは名前の後ろに部品を置く。フォーカスが入るか押すと、その項目を操作中として知らせる。 */
+/** 項目の行。フォーカスが入るか押すと、その項目を操作中として知らせる。 */
+export const rowProps = (key: string, onActive: (key: string | undefined) => void) => ({
+  class: 'control-panel-row',
+  'data-key': key,
+  onFocusIn: () => onActive(key),
+  onPointerDown: () => onActive(key),
+  onFocusOut: (e: FocusEvent) => {
+    if (!e.currentTarget || !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) onActive(undefined);
+  },
+});
+
+/** 項目 1 つ。真偽はチェックボックスの文字が名前を兼ね、ほかは名前の後ろに部品を置く。 */
 export const Field = ({ schema, settings, onActive }: Props) => {
   const value = settings.get(schema.key);
   const set = (v: SettingValue): void => settings.set(schema.key, v);
-  const row = {
-    class: 'control-panel-row',
-    'data-key': schema.key,
-    onFocusIn: () => onActive(schema.key),
-    onPointerDown: () => onActive(schema.key),
-    onFocusOut: (e: FocusEvent) => {
-      if (!e.currentTarget || !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) onActive(undefined);
-    },
-  };
+  const row = rowProps(schema.key, onActive);
   if (schema.type === 'boolean') {
     return (
       <div {...row}>

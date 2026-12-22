@@ -12,3 +12,17 @@
 .control-panel-number output { min-width: 4.5em; }
 .control-panel-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .control-panel-url { flex-basis: 100%; display: flex; align-items: center; gap: 8px; }
+.control-panel-label.is-short { width: 5em; }
+.control-panel-parts { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.control-panel-parts .ui-select { max-width: 100%; }
+.control-panel-buttons { display: flex; gap: 8px; }
+.control-panel-conflict { overflow-wrap: anywhere; }
+.control-panel-table.ui-list { display: flex; height: 180px; overflow: hidden; }
+.control-panel-scroll { flex: 1; min-width: 0; overflow: auto; }
+.control-panel-table table { width: 100%; table-layout: fixed; border-collapse: collapse; white-space: nowrap; }
+.control-panel-table th { position: sticky; top: 0; padding: 2px 6px; border: 1px solid var(--sep-dark); border-top: 0; background: var(--face); font-weight: normal; text-align: left; }
+.control-panel-table th:nth-child(1), .control-panel-table th:nth-child(2) { width: 36%; }
+.control-panel-table th:nth-child(4) { width: 5em; }
+.control-panel-table td { padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.control-panel-table tr.is-removed { color: var(--text-disabled); }
+.control-panel-table tr.is-selected { background: var(--hilite); color: var(--hilite-text); }

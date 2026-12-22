@@ -1,15 +1,13 @@
 // MIDI と OSC の入力を割り当て表へ通し、コマンドの状態を MIDI の LED へ返す。ホストの窓の画面だけが持つ（外へ出した窓は持たない）。
-import { bindingTable, type Caller, type ContextKeys, createMidi, DEFAULT_BINDINGS, DEFAULT_DEVICE_BINDINGS, dispatchDeviceInput, type InputEvent, ledWants, type MidiAccessLike, onSettings, setting } from '@durun-os/system';
+import { type Caller, type ContextKeys, createMidi, currentBindings, dispatchDeviceInput, type InputEvent, ledWants, type MidiAccessLike, onBindings, onSettings, setting } from '@durun-os/system';
 import { askConfirm } from './Confirm.tsx';
 import { contextKeysFor, systemCtx } from './commands.ts';
 import { outerWin } from './ctx.ts';
 
-const table = () => bindingTable([...DEFAULT_BINDINGS, ...DEFAULT_DEVICE_BINDINGS]);
-
 const keys = (): ContextKeys => contextKeysFor(document.activeElement);
 
 const dispatchInput = (ev: InputEvent, caller: Caller): void => {
-  void dispatchDeviceInput(table(), ev, keys(), systemCtx, caller, askConfirm).catch((e: unknown) => console.error('機器の入力を処理できません', e));
+  void dispatchDeviceInput(currentBindings(), ev, keys(), systemCtx, caller, askConfirm).catch((e: unknown) => console.error('機器の入力を処理できません', e));
 };
 
 type Midi = ReturnType<typeof createMidi>;
@@ -25,7 +23,7 @@ const startMidi = (): void => {
     // 木の写しはほかの購読が先に差し替えるので、そのあとで読む。
     setTimeout(() => {
       pending = false;
-      midi?.setWants(ledWants(table(), keys(), systemCtx));
+      midi?.setWants(ledWants(currentBindings(), keys(), systemCtx));
     });
   };
   const apply = async (): Promise<void> => {
@@ -48,6 +46,7 @@ const startMidi = (): void => {
     }
   };
   onSettings(() => void apply());
+  onBindings(refresh);
   window.shell.onLayout(refresh);
   window.shell.bus.onMessage(refresh);
   void apply();

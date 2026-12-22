@@ -1,5 +1,7 @@
 // コマンドと「入力 → コマンドと引数」の割り当て表。VS Code のコマンドと keybindings、when 句に倣う。素の TS で書く。
-import type { CommandArg, CommandDecl } from '@durun-os/sdk';
+import type { Binding, CommandArg, CommandDecl, InputSpec, MouseButton } from '@durun-os/sdk';
+
+export type { Binding, InputSpec, MouseButton } from '@durun-os/sdk';
 
 /** 呼び手の種別。人間以外から confirm のコマンドを呼ぶときは、呼ぶ側が人間の確認を通す。 */
 export type Caller = {
@@ -25,12 +27,13 @@ export type Command<C = unknown> = CommandDecl & {
 export const checkArgs = (decl: readonly CommandArg[], args: Record<string, unknown>): string | undefined => {
   for (const a of decl) {
     const v = args[a.name];
+    const name = a.title ?? a.name;
     if (v === undefined) {
-      if (!a.optional) return `${a.name} が要ります`;
+      if (!a.optional) return `${name} が要ります`;
       continue;
     }
-    if (typeof v !== a.type || (a.type === 'number' && !Number.isFinite(v))) return `${a.name} は ${a.type} です`;
-    if (a.enum && !a.enum.includes(v as string)) return `${a.name} は ${a.enum.join('・')} のどれかです`;
+    if (typeof v !== a.type || (a.type === 'number' && !Number.isFinite(v))) return `${name} は ${a.type} です`;
+    if (a.enum && !a.enum.includes(v as string)) return `${name} は ${a.enum.join('・')} のどれかです`;
   }
   return undefined;
 };
@@ -44,16 +47,6 @@ export const scaleToRange = (value: number, from: readonly [number, number], to:
 
 // ─── 入力 ───────────────────────────────────────────────────────────────
 
-/** マウスの進む・戻るボタン（ボタン 4・5）。VS Code と同じく、キーと同じ割り当て表で扱う。 */
-export type MouseButton = 'back' | 'forward';
-
-/** 割り当て表の左辺。key はキーボード、global は OS 全体のショートカット（同じ書き方でホストが受ける）。 */
-export type InputSpec =
-  | { kind: 'key' | 'global'; key: string }
-  | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel?: number; device?: string }
-  | { kind: 'osc'; address: string }
-  | { kind: 'mouse'; button: MouseButton };
-
 /** 実際に届いた入力。value はつまみやフェーダーの値で、ボタンやキーには無い。 */
 export type InputEvent =
   | { kind: 'key' | 'global'; key: string }
@@ -63,16 +56,6 @@ export type InputEvent =
 
 /** 入力の値の範囲。MIDI は 0〜127、OSC は 0〜1（TouchOSC の既定）。 */
 const INPUT_RANGE = { midi: [0, 127], osc: [0, 1] } as const;
-
-export type Binding = {
-  input: InputSpec;
-  /** `-` を前に付けると、同じ入力の同じコマンドの前の割り当てを外す（VS Code の keybindings と同じ）。 */
-  command: string;
-  args?: Record<string, unknown>;
-  when?: string;
-  /** 入力の値を受ける引数の名前。コマンドの range に写して渡す。 */
-  valueArg?: string;
-};
 
 const KEY_ALIAS: Record<string, string> = { arrowleft: 'left', arrowright: 'right', arrowup: 'up', arrowdown: 'down', esc: 'escape', ' ': 'space' };
 const MODIFIERS = ['ctrl', 'alt', 'shift', 'meta'] as const;
@@ -199,6 +182,17 @@ const parse = (src: string): Expr => {
 };
 
 const compiled = new Map<string, Expr | undefined>();
+
+/** when を読めない理由。読めれば undefined。 */
+export const whenError = (when: string): string | undefined => {
+  if (!when.trim()) return undefined;
+  try {
+    parse(when);
+    return undefined;
+  } catch (e) {
+    return (e as Error).message;
+  }
+};
 
 /** when を評価する。無ければ真、読めなければ偽（壊れた上書きが、効かせたくない場面で効かないように）。 */
 export const evalWhen = (when: string | undefined, keys: ContextKeys): boolean => {
@@ -355,10 +349,14 @@ export const ledWants = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C
 
 let overrides: readonly Binding[] = [];
 
-/** 上書きの表を受け取る口。既定の表の後ろに足し、後ろが勝つ。保存や編集は呼ぶ側が持つ。 */
+/** 上書きの表を受け取る口。既定の表の後ろに足し、後ろが勝つ。保存と編集は bindings.ts とメインが持つ。 */
 export const setBindingOverrides = (list: readonly Binding[]): void => {
   overrides = list;
 };
+export const bindingOverrides = (): readonly Binding[] => overrides;
+
+/** 既定の表と、アプリが宣言した既定のキー。 */
+export const withAppKeys = (defaults: readonly Binding[]): Binding[] => [...defaults, ...appKeys.values()];
 
 /** 既定の表、アプリが宣言した既定のキー、人の上書きの順に並べる。後ろが勝つ。 */
-export const bindingTable = (defaults: readonly Binding[]): Binding[] => [...defaults, ...appKeys.values(), ...overrides];
+export const bindingTable = (defaults: readonly Binding[]): Binding[] => [...withAppKeys(defaults), ...overrides];

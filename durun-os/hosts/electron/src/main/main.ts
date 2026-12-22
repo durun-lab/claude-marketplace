@@ -10,6 +10,7 @@ import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { createAttentionHost } from './attention.ts';
 import { type AppRef, createAuth } from './auth.ts';
+import { createBindings } from './bindings.ts';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
 import { createConfirmLink } from './confirmLink.ts';
@@ -50,6 +51,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 const store = createStore(join(app.getPath('userData'), 'workspace'));
 const settings = createSettings(join(app.getPath('userData'), 'workspace'));
+const bindings = createBindings(join(app.getPath('userData'), 'workspace'));
 let doc: LayoutDoc = store.loadDoc();
 let win: BrowserWindow | null = null;
 const metrics: Metrics = { memoryMb: 0, processes: 0 };
@@ -233,7 +235,7 @@ const registerIpc = (): void => {
   });
   ipcMain.handle('bus:emit', (_e, app: string, name: string, resource?: string) => busLink.emit(app, name, resource));
   ipcMain.handle('bus:read', (_e, resource: string) => busLink.read(resource));
-  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender), settings: settings.doc(), suspendAfterMs: SUSPEND_AFTER_MS }));
+  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender), settings: settings.doc(), bindings: bindings.list(), suspendAfterMs: SUSPEND_AFTER_MS }));
   // 値が変わったら、外へ出した窓を含む全部の画面へ配る。書いた画面にも返し、どの画面も同じ値から描く。
   ipcMain.on('settings:declare', (_e, apps: Pick<AppManifest, 'id' | 'settings'>[]) => settings.declare(apps));
   ipcMain.on('settings:set', (_e, key: string, value: SettingValue) => {
@@ -253,6 +255,7 @@ const registerIpc = (): void => {
     if (ok) broadcast('settings', settings.doc());
     return ok;
   });
+  ipcMain.on('bindings:set', (_e, rows: unknown) => (bindings.set(rows), broadcast('bindings', bindings.list())));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.handle('attention', () => attention.marks());
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {

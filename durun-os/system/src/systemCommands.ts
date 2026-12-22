@@ -60,7 +60,7 @@ const COMMANDS: Command<SystemCtx>[] = [
   {
     id: 'desktop.goto',
     title: 'デスクトップへ切り替える',
-    args: [{ ...num('n'), range: [1, 9] }],
+    args: [{ ...num('n'), title: '番号', range: [1, 9] }],
     // つまみ（range の変換）から小数で届くので、近い番号へ丸める。
     run: (a, c) => switchTo(c, Math.round(a.n as number) - 1),
     // 在るデスクトップだけ点け、いまのデスクトップは緑、ほかは青にする。

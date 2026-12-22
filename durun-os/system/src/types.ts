@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { Marks } from './attention.ts';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
@@ -132,6 +132,8 @@ export type Boot = {
   /** 裏に回った葉を suspended に落とすまでの時間。試すときだけ短くする。 */
   suspendAfterMs?: number;
   settings: SettingsDoc;
+  /** 人が書いた割り当ての上書き。 */
+  bindings: Binding[];
 };
 
 /** 画面の葉を休み方ごとに数えたもの。メモリの増減と並べて読む。 */
@@ -261,6 +263,11 @@ export type ShellApi = {
     /** URL の画像をメインに取らせて保存させる。取れなければ偽。 */
     setImageUrl: (key: string, url: string) => Promise<boolean>;
     onChange: (fn: (doc: SettingsDoc) => void) => void;
+  };
+  /** 割り当ての上書き。値の権威はメインが持ち、書いたら全部の窓の画面へ配る。 */
+  bindings: {
+    set: (list: Binding[]) => void;
+    onChange: (fn: (list: Binding[]) => void) => void;
   };
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
   win: {
