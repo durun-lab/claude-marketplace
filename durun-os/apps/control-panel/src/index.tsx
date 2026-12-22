@@ -197,13 +197,14 @@ export const controlPanelApp: AppModule<typeof manifest, PanelState> = {
   mount: (el, ctx) => {
     const model = createModel(ctx.state ?? { view: 'category' }, ctx.host.storage.save);
     render(<View host={ctx.host} model={model} />, el);
+    model.subscribe(ctx.statesChanged);
+    const canBack = (): boolean => model.get().view === 'category' && !!model.get().category;
     // 戻るは分野の画面からコントロール パネルのトップへ。トップでは効かせない。
     const back = (): boolean => {
-      const s = model.get();
-      if (s.view !== 'category' || !s.category) return false;
+      if (!canBack()) return false;
       model.home();
       return true;
     };
-    return { suspend: () => model.get(), dispose: () => render(null, el), commands: { back } };
+    return { suspend: () => model.get(), dispose: () => render(null, el), commands: { back }, states: { back: () => ({ on: canBack() }) } };
   },
 };

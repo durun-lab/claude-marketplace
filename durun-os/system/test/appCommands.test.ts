@@ -260,3 +260,36 @@ test('既定の割り当ては mouse の back・forward で、割り当て表の
   assert.equal(find('forward'), 'nav.forward');
   assert.equal(find('back', [...DEFAULT_BINDINGS, { input: { kind: 'mouse', button: 'back' }, command: '-nav.back' }]), undefined);
 });
+
+test('コマンドの状態は、コマンドが届く葉が返す。葉が替わるか、アプリが知らせると引き直せる', () => {
+  const on = new Map([['a', true], ['b', false]]);
+  let ping: (() => void) | undefined;
+  sys.registerApp({
+    manifest: { ...manifest, id: 'lamp', commands: [{ id: 'toggle', title: '切り替え', args: [] }, { id: 'plain', title: '状態なし', args: [] }] },
+    mount: (_el: unknown, ctx: { leafId: string; statesChanged: () => void }) => {
+      ping = ctx.statesChanged;
+      return { suspend: () => undefined, commands: { toggle: () => true, plain: () => true }, states: { toggle: () => ({ on: on.get(ctx.leafId) ?? false, color: 'red' }) } };
+    },
+  } as unknown as AppModule);
+  let changed = 0;
+  sys.onCommandStates(() => changed++);
+  const show = (leafId: string): HTMLElement => {
+    const s = slot();
+    sys.showLeaf(s, leafId, 'lamp', intent, boot(), () => undefined);
+    return s;
+  };
+  const stateOf = (id: string, order: string[]) => findCommand(id)?.state?.({}, { frontLeaves: () => order });
+  assert.equal(stateOf('lamp.toggle', []), undefined);
+  show('a');
+  const b = show('b');
+  assert.ok(changed > 0, '葉が起きると知らせが来る');
+  assert.deepEqual(stateOf('lamp.toggle', ['b', 'a']), { on: false, color: 'red' });
+  assert.equal(stateOf('lamp.plain', ['b', 'a']), undefined);
+  const before = changed;
+  sys.hideLeaf(b, 'b');
+  assert.ok(changed > before);
+  assert.deepEqual(stateOf('lamp.toggle', ['b', 'a']), { on: true, color: 'red' });
+  const quiet = changed;
+  ping?.();
+  assert.equal(changed, quiet + 1);
+});

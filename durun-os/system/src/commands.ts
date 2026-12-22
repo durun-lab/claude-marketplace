@@ -1,7 +1,7 @@
 // コマンドと「入力 → コマンドと引数」の割り当て表。VS Code のコマンドと keybindings、when 句に倣う。素の TS で書く。
-import type { Binding, CommandArg, CommandDecl, InputSpec, MouseButton } from '@durun-os/sdk';
+import type { Binding, CommandArg, CommandDecl, CommandState, InputSpec, MouseButton } from '@durun-os/sdk';
 
-export type { Binding, InputSpec, MouseButton } from '@durun-os/sdk';
+export type { Binding, CommandState, InputSpec, MouseButton } from '@durun-os/sdk';
 
 /** 呼び手の種別。人間以外から confirm のコマンドを呼ぶときは、呼ぶ側が人間の確認を通す。 */
 export type Caller = {
@@ -10,9 +10,6 @@ export type Caller = {
   /** 人間が確認の画面で許した呼び出し。confirm のコマンドを人間以外が呼べるのは、この印があるときだけ。 */
   confirmed?: true;
 };
-
-/** 機器やボタンへ返すコマンドの状態（Stream Deck の setState に倣う）。color は名前（red・green・blue・yellow・orange・white）か #rrggbb。 */
-export type CommandState = { on: boolean; color?: string; effect?: 'blink' | 'pulse' };
 
 /** run が false を返したら、効かなかったものとして扱う（キーを OS やページに返すため）。 */
 export type Command<C = unknown> = CommandDecl & {
@@ -252,14 +249,16 @@ export const registerCommand = (c: Command): void => {
 
 const appKeys = new Map<string, Binding>();
 
+type AppCall<R> = (localId: string, args: Record<string, unknown>, ctx: never) => R;
+
 /**
- * アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。run は、起きている葉へ届ける配送（apps.ts）を渡す。
+ * アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。run は起きている葉へ届ける配送、state はその葉が返す状態（どちらも apps.ts）。
  * 宣言に key があれば、入力欄にいない間だけ効く既定の割り当てとして持つ。
  */
-export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: (localId: string, args: Record<string, unknown>, ctx: never) => boolean | string | null): void => {
+export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: AppCall<boolean | string | null>, state?: AppCall<CommandState | undefined>): void => {
   for (const d of decls ?? []) {
     const id = `${appId}.${d.id}`;
-    commands.set(id, { ...d, id, run: run && ((args, ctx) => run(d.id, args, ctx as never)) });
+    commands.set(id, { ...d, id, run: run && ((args, ctx) => run(d.id, args, ctx as never)), state: state && ((args, ctx) => state(d.id, args, ctx as never)) });
     if (d.key) appKeys.set(id, { input: { kind: 'key', key: d.key }, command: id, when: '!inputFocus' });
     else appKeys.delete(id);
   }

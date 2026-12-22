@@ -4,6 +4,9 @@ import type { CommandArg } from './index.ts';
 /** マウスの進む・戻るボタン（ボタン 4・5）。VS Code と同じく、キーと同じ割り当て表で扱う。 */
 export type MouseButton = 'back' | 'forward';
 
+/** 機器やボタンへ返すコマンドの状態（Stream Deck の setState に倣う）。color は名前（red・green・blue・yellow・orange・white）か #rrggbb。 */
+export type CommandState = { on: boolean; color?: string; effect?: 'blink' | 'pulse' };
+
 /** 割り当て表の左辺。key はキーボード、global は OS 全体のショートカット（同じ書き方でホストが受ける）。 */
 export type InputSpec =
   | { kind: 'key' | 'global'; key: string }

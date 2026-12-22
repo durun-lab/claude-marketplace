@@ -1,7 +1,7 @@
 // アプリが使ってよいものの全部。アプリはこのパッケージだけに依存する（VS Code の vscode.d.ts と同じ考え）。
 import type { ChangesHost } from './changes.ts';
 import type { FilesHost } from './files.ts';
-import type { BindingsHost } from './bindings.ts';
+import type { BindingsHost, CommandState } from './bindings.ts';
 import type { ContextId, ContextsControl, ContextsHost } from './contexts.ts';
 import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
@@ -229,6 +229,8 @@ export type AppContext<M extends AppManifest, S> = {
   events: EventsFor<M>;
   /** この葉を開き直すための Intent を書き換える。 */
   setIntent: (intent: Intent) => void;
+  /** Mounted の states が返す値が変わったことを知らせる。機器の点灯を引き直すため。 */
+  statesChanged: () => void;
   /** この葉を閉じる。 */
   close: () => void;
   /** 解除は dispose のときにシステムがまとめてする（Obsidian のプラグインと同じ）。 */
@@ -245,7 +247,10 @@ export type AppContext<M extends AppManifest, S> = {
  */
 export type CommandHandlers = Record<string, (args: Record<string, unknown>) => boolean | string | void>;
 
-export type Mounted<S> = { suspend: () => S | undefined; dispose?: () => void; commands?: CommandHandlers };
+/** コマンドのいまの状態。キーは宣言の id で、args は割り当てに書いた引数。割り当てた機器のボタンの点灯になる。無いコマンドは消灯のまま。 */
+export type CommandStates = Record<string, (args: Record<string, unknown>) => CommandState | undefined>;
+
+export type Mounted<S> = { suspend: () => S | undefined; dispose?: () => void; commands?: CommandHandlers; states?: CommandStates };
 
 export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
   manifest: M;

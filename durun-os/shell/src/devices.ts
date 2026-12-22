@@ -1,5 +1,5 @@
 // MIDI と OSC の入力を割り当て表へ通し、コマンドの状態を MIDI の LED へ返す。ホストの窓の画面だけが持つ（外へ出した窓は持たない）。
-import { type Caller, type ContextKeys, createMidi, currentBindings, dispatchDeviceInput, type InputEvent, learnedInput, ledWants, type MidiAccessLike, onBindings, onSettings, setting } from '@durun-os/system';
+import { type Caller, type ContextKeys, createMidi, currentBindings, dispatchDeviceInput, type InputEvent, learnedInput, ledWants, type MidiAccessLike, onBindings, onCommandStates, onSettings, setting } from '@durun-os/system';
 import { askConfirm } from './Confirm.tsx';
 import { contextKeysFor, systemCtx } from './commands.ts';
 import { outerWin } from './ctx.ts';
@@ -56,6 +56,7 @@ const startMidi = (): void => {
   };
   onSettings(() => void apply());
   onBindings(refresh);
+  onCommandStates(refresh);
   window.shell.onLayout(refresh);
   window.shell.bus.onMessage(refresh);
   void apply();

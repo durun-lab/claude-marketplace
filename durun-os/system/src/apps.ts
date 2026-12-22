@@ -1,5 +1,5 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
-import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import type { AppManifest, AppModule, CommandState, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
 import { authHost, authManage } from './authClient.ts';
 import { bindingsHost } from './bindingsClient.ts';
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
@@ -21,7 +21,12 @@ declare global {
 const registry = new Map<string, AppModule>();
 export const registerApp = <M extends AppManifest, S>(m: AppModule<M, S>): void => {
   registry.set(m.manifest.id, m as unknown as AppModule);
-  registerAppCommands(m.manifest.id, m.manifest.commands, (localId, args, ctx: SystemCtx) => runAppCommand(ctx.frontLeaves(), m.manifest.id, localId, args));
+  registerAppCommands(
+    m.manifest.id,
+    m.manifest.commands,
+    (localId, args, ctx: SystemCtx) => runAppCommand(ctx.frontLeaves(), m.manifest.id, localId, args),
+    (localId, args, ctx: SystemCtx) => appCommandState(ctx.frontLeaves(), m.manifest.id, localId, args),
+  );
 };
 export const appOf = (id: string): AppModule | undefined => registry.get(id);
 export const apps = (): AppModule[] => [...registry.values()];
@@ -176,12 +181,21 @@ const attempt = (fn: () => void): void => {
   }
 };
 
+const stateListeners = new Set<() => void>();
+/** アプリのコマンドの状態が変わったかもしれないときに呼ぶ。葉が起きたり休んだりしたときも、受ける葉が替わるので呼ぶ。 */
+const notifyStates = (): void => {
+  for (const fn of stateListeners) fn();
+};
+export const onCommandStates = (fn: () => void): void => void stateListeners.add(fn);
+
 export type LeafHandle = {
   /** save が偽なら、アプリの suspend() を呼ばず保存値を書き換えない。落ちたアプリの壊れた値を残さないため。 */
   dispose: (save?: boolean) => void;
   setVisible: (visible: boolean) => void;
   /** アプリのコマンドを実行する。このアプリが持っていないコマンドは undefined。 */
   command: (id: string, args: Record<string, unknown>) => boolean | string | undefined;
+  /** コマンドのいまの状態。このアプリが持っていないコマンドは null。 */
+  state: (id: string, args: Record<string, unknown>) => CommandState | undefined | null;
 };
 
 export type MountHooks = { fail: (error: unknown) => void; discardState?: boolean };
@@ -190,7 +204,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
   const mod = appOf(appId);
   if (!mod) {
     el.textContent = `アプリ ${appId} は登録されていません。`;
-    return { dispose: () => undefined, setVisible: () => undefined, command: () => undefined };
+    return { dispose: () => undefined, setVisible: () => undefined, command: () => undefined, state: () => null };
   }
   const disposers: (() => void)[] = [];
   const register = (d: () => void): void => void disposers.push(d);
@@ -223,6 +237,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     host,
     events: bus.events as EventsFor<AppManifest>,
     setIntent: (next) => dispatch({ type: 'intent', leaf: leafId, intent: next }),
+    statesChanged: notifyStates,
     close: () => dispatch({ type: 'close', node: leafId }),
     register,
     onVisible: (fn) => {
@@ -253,6 +268,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
         return false;
       }
     },
+    state: (id, args) => (mounted.commands?.[id] ? mounted.states?.[id]?.(args) : null),
     setVisible: (visible) => {
       for (const fn of [...visibleFns]) {
         try {
@@ -327,6 +343,17 @@ export const runAppCommand = (front: readonly string[], appId: string, localId: 
   return null;
 };
 
+/** runAppCommand と同じ順で探し、コマンドが届く葉の状態を返す。受ける葉が無ければ undefined（消灯）。 */
+export const appCommandState = (front: readonly string[], appId: string, localId: string, args: Record<string, unknown>): CommandState | undefined => {
+  for (const leafId of new Set([...front, ...pool.keys()])) {
+    const p = pool.get(leafId);
+    if (p?.app !== appId || !life.isAwake(leafId)) continue;
+    const s = p.handle?.state(localId, args);
+    if (s !== null) return s;
+  }
+  return undefined;
+};
+
 /**
  * 指した葉のうち先に当たる、起きていてコマンドを持つ葉へ届ける。マウスの進む・戻るのように、アプリを問わず同じ名前の操作を受けるときに使う。
  * 受ける葉が無ければ null。
@@ -347,6 +374,7 @@ const awakeApps = (): string[] => [...new Set([...pool].filter(([id]) => life.is
 let reported = '';
 let reportedAwake: string | undefined;
 const reportCounts = (): void => {
+  notifyStates();
   const c = JSON.stringify(life.counts());
   if (c !== reported) {
     reported = c;
