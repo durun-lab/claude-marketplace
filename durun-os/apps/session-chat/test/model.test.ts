@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Account, Can, Conversation, Item } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, draftAfterRewind, emptyChoice, followHandover, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
+import type { Account, Can, Conversation, Delivery, Item, Sender } from '@durun-os/sdk';
+import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, joinDraft, lostEdit, MODEL_OTHER, modelChoice, prependOlder, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -101,6 +101,32 @@ test('rewind の行き先は、会話の可否、クリアより前、最初の�
 test('戻した発言の本文は送信欄に入り、書きかけは後ろに残る', () => {
   const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'unknown', label: 'image' }, { type: 'text', text: 'い' }] });
   assert.equal(textOfItem(said), 'あ\nい');
-  assert.equal(draftAfterRewind('あ', ' '), 'あ');
-  assert.equal(draftAfterRewind('あ', '書きかけ'), 'あ\n書きかけ');
+  assert.equal(joinDraft('あ', ' '), 'あ');
+  assert.equal(joinDraft('あ', '書きかけ'), 'あ\n書きかけ');
+});
+
+const held = (clientId: string, sender: Sender, cancel: true | { no: string } = true): Delivery => ({ clientId, state: 'held', reason: '待ち', unsent: { text: clientId, sender, can: { edit: true, cancel } } });
+
+test('待たせている送信は届く順（引き継ぎの最初の発言、人間、ほか）に並べ、流れたものは外す', () => {
+  const agent = held('a', { kind: 'agent', id: 'c1' });
+  let all = [agent, held('h1', { kind: 'human' }), held('h2', { kind: 'human' }), held('first', { kind: 'app' }, { no: '取り消せません' })];
+  assert.deepEqual(heldOf(all).map((d) => d.clientId), ['first', 'h1', 'h2', 'a']);
+  assert.equal(holdReasons(heldOf(all)), '待ち');
+  all = applyDelivery(all, { clientId: 'h1', state: 'writing' });
+  assert.deepEqual(heldOf(all).map((d) => d.clientId), ['first', 'h2', 'a']);
+  assert.deepEqual(applyDelivery(all, { clientId: 'new', state: 'queued' }).map((d) => d.clientId), ['a', 'h1', 'h2', 'first', 'new']);
+});
+
+test('直している送信が先に届いたか取り消されたら、訳を出す', () => {
+  const all: Delivery[] = [held('h', { kind: 'human' }), { clientId: 'sent', state: 'writing' }, { clientId: 'gone', state: 'cancelled' }];
+  assert.equal(lostEdit(all, 'h'), undefined);
+  assert.equal(lostEdit(all, 'sent'), '待ちが済み、直す前の本文を送りました');
+  assert.equal(lostEdit(all, 'gone'), 'この送信は取り消されました');
+});
+
+test('送り手がエージェントなら、一覧にある会話の題名を添える', () => {
+  const list = [{ id: 'c1', title: '設計' }] as Conversation[];
+  assert.equal(senderLabel({ kind: 'agent', id: 'c1' }, list), 'エージェント（設計）');
+  assert.equal(senderLabel({ kind: 'agent', id: 'x' }, list), 'エージェント');
+  assert.equal(senderLabel({ kind: 'human' }, list), 'あなた');
 });

@@ -256,6 +256,13 @@ export const createConversations = (opts: Options) => {
       const name = str('name');
       return name ? { status: 200, body: control.command(id, name, str('args')) } : { status: 400, body: { error: 'name が要ります' } };
     }
+    if (op === 'edit-delivery' || op === 'cancel-delivery') {
+      const clientId = str('clientId');
+      if (!clientId) return { status: 400, body: { error: 'clientId が要ります' } };
+      if (op === 'cancel-delivery') return { status: 200, body: control.cancelDelivery(id, clientId) };
+      const text = str('text');
+      return text?.trim() ? { status: 200, body: control.editDelivery(id, clientId, text) } : { status: 400, body: { error: 'text が要ります' } };
+    }
     if (op === 'handover') {
       const note = str('note')?.trim();
       return { status: 200, body: await contextHandover.begin(id, note ? { note } : {}) };

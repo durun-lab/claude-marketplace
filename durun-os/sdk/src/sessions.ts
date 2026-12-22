@@ -113,7 +113,10 @@ export type Item = {
 export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
 export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
 export type ConversationsPatch = { upsert: Conversation[]; remove: ConversationId[] };
-export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed'; reason?: string; item?: ItemId };
+/** まだ流していない送信の中身と、人間ができること。できないときは理由を持つ。 */
+export type UnsentDelivery = { text: string; sender: Sender; can: Record<'edit' | 'cancel', true | { no: string }> };
+/** unsent は queued と held の間だけ付く。cancelled は、流す前に人間が取り消したもの。 */
+export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery };
 /** 送信の状態の変わったものだけを、clientId ごとに置き換える差分。 */
 export type DeliveriesPatch = { upsert: Delivery[] };
 
@@ -171,6 +174,9 @@ export type SessionsControl = {
   /** ユーザーの発言として送る。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
   send: (id: ConversationId, msg: SendMessage) => Promise<Delivery>;
   onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
+  /** まだ流していない送信の本文を直す・取り消す。もう流していれば、理由を message に入れて reject する。 */
+  editDelivery: (id: ConversationId, clientId: string, text: string) => Promise<Delivery>;
+  cancelDelivery: (id: ConversationId, clientId: string) => Promise<Delivery>;
   /** 一覧は覚えた値を返し、起動しない。 */
   commands: (id: ConversationId) => Promise<Command[]>;
   command: (id: ConversationId, name: string, args?: string) => Promise<Delivery>;

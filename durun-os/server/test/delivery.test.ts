@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
 import { type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
-import type { Conversation, Delivery } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, HistoryPage } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import type { BusMessage } from '../src/protocol.ts';
@@ -179,5 +179,85 @@ test('答え待ちの会話への送信は held にして流さず、済んだ�
   s.service.releaseHeld(c.id);
   assert.deepEqual(s.launches[0].sent.map((m) => m.uuid), [d.item]);
   assert.deepEqual(await s.stored(c.id), ['writing']);
+  s.service.close();
+});
+
+/** 確認待ちで 2 つ目からの送信が待つ会話。 */
+const waiting = async (s: ReturnType<typeof setup>) => {
+  const c = await s.start();
+  await s.service.prepareResource(`conversation/${c.id}`);
+  await s.send(c.id, 'k1');
+  s.launches[0].emit({ kind: 'ask', pending: { id: 't1', kind: 'permission', tool: 'Bash', input: {} } });
+  const op = (name: string, body: unknown) => s.call('POST', `/api/host/conversations/${c.id}/${name}`, body);
+  const items = () => (s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage).items.map((i) => i.parts.map((p) => (p.type === 'text' ? p.text : '')).join(''));
+  const last = () => (s.bus.snapshot(`deliveries/${c.id}`)?.value as Delivery[]).at(-1);
+  return { c, op, items, last, answer: () => s.launches[0].emit({ kind: 'askEnd', id: 't1' }) };
+};
+
+test('待たせている送信は、本文を直すと同じ uuid と順番のまま、直した本文で届く', async () => {
+  const s = setup();
+  const w = await waiting(s);
+  const d = await s.send(w.c.id, 'k2', 'まちがい');
+  await s.send(w.c.id, 'k3', 'あと');
+  const r = await w.op('edit-delivery', { clientId: 'k2', text: '直した' });
+  assert.equal(r.status, 200);
+  assert.deepEqual((r.body as Delivery).unsent, { text: '直した', sender: { kind: 'human' }, can: { edit: true, cancel: true } });
+  assert.deepEqual(w.items(), ['やあ', '直した', 'あと']);
+  w.answer();
+  assert.deepEqual(s.launches[0].sent.slice(1).map((m) => m.text), ['直した', 'あと']);
+  assert.equal(s.launches[0].sent[1]?.uuid, d.item);
+  assert.equal(w.last()?.unsent, undefined, '流した後は直せないので、中身も可否も配らない');
+  s.service.close();
+});
+
+test('取り消した送信は履歴からも消えて届かず、同じ clientId の送り直しでも、起こし直しても届かない', async () => {
+  const s = setup();
+  const w = await waiting(s);
+  await s.send(w.c.id, 'k2', '取り消す');
+  assert.equal((await w.op('cancel-delivery', { clientId: 'k2' })).status, 200);
+  assert.equal(w.last()?.state, 'cancelled');
+  assert.deepEqual(w.items(), ['やあ']);
+  await s.send(w.c.id, 'k2', '取り消す');
+  w.answer();
+  assert.deepEqual(s.launches[0].sent.map((m) => m.text), ['やあ']);
+  s.service.close();
+  const again = setup(s.dir);
+  await again.service.reconciled;
+  assert.ok(!again.launches.flatMap((l) => l.sent).some((m) => m.text === '取り消す'));
+  again.service.close();
+});
+
+test('直すのも取り消すのも、流す前のその会話の送信だけ。断るときは理由を返す', async () => {
+  const s = setup();
+  const w = await waiting(s);
+  const error = async (name: string, body: unknown) => {
+    const r = await w.op(name, body);
+    return [r.status, (r.body as { error: string }).error];
+  };
+  const sent = 'もう送り始めたので、直すことも取り消すこともできません';
+  assert.deepEqual(await error('edit-delivery', { clientId: 'k1', text: 'x' }), [409, sent]);
+  assert.deepEqual(await error('cancel-delivery', { clientId: 'k1' }), [409, sent]);
+  assert.deepEqual(await error('cancel-delivery', { clientId: 'nope' }), [409, 'この会話で待っている送信ではありません']);
+  const other = await s.start();
+  assert.equal((await s.call('POST', `/api/host/conversations/${other.id}/cancel-delivery`, { clientId: 'k1' })).status, 409);
+  await s.send(w.c.id, 'k2', 'x');
+  assert.equal((await w.op('edit-delivery', { clientId: 'k2', text: ' ' })).status, 400);
+  assert.equal((await w.op('cancel-delivery', {})).status, 400);
+  assert.equal((await s.call('POST', '/api/host/conversations/none/cancel-delivery', { clientId: 'k2' })).status, 404);
+  await w.op('cancel-delivery', { clientId: 'k2' });
+  assert.deepEqual(await error('edit-delivery', { clientId: 'k2', text: 'x' }), [409, 'もう取り消した送信です']);
+  s.service.close();
+});
+
+test('エージェントの送信は、送り手が分かり、人間は直せないが取り消せる', async () => {
+  const s = setup();
+  const w = await waiting(s);
+  s.service.control.send(w.c.id, { clientId: 'a1', text: '別の会話から' }, { kind: 'agent', id: 'other' });
+  const edit = { no: 'ほかの送り手の送信は直せません。取り消すことはできます' };
+  assert.deepEqual(w.last()?.unsent, { text: '別の会話から', sender: { kind: 'agent', id: 'other' }, can: { edit, cancel: true } });
+  assert.deepEqual(await w.op('edit-delivery', { clientId: 'a1', text: 'x' }), { status: 409, body: { error: edit.no } });
+  assert.equal((await w.op('cancel-delivery', { clientId: 'a1' })).status, 200);
+  w.answer();
+  assert.equal(s.launches[0].sent.length, 1);
   s.service.close();
 });
