@@ -295,6 +295,10 @@ export const createConversationStore = (target: string | DatabaseSync) => {
     moveDelivery: (clientId: string, to: string): void => {
       db.prepare("UPDATE deliveries SET conversation = ?, state = 'queued', reason = NULL WHERE client_id = ?").run(to, clientId);
     },
+    /** 送信を、状態と理由を変えずに別の会話へ付け替える。 */
+    reassignDelivery: (clientId: string, to: string): void => {
+      db.prepare('UPDATE deliveries SET conversation = ? WHERE client_id = ?').run(to, clientId);
+    },
     /** 古い順。conversation を省くと全会話。settled が偽なら、終わっていないものだけ。 */
     deliveries: (opts: { conversation?: string; settled: boolean }): DeliveryRow[] => {
       const rows = (opts.conversation === undefined

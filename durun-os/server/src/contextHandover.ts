@@ -12,7 +12,7 @@ import { type Look, nameOf, READ_MORE, summarize, summaryText } from './contextS
 import { BadAccount, type ConversationsControl, type HandoverFlow, NotFound, Refused } from './conversationsControl.ts';
 import { handedOver, type History, unverified } from './conversationsRead.ts';
 import type { ConversationRow, ConversationStore, DeliveryRow } from './conversationStore.ts';
-import { HANDOVER_MESSAGE } from './deliveryQueue.ts';
+import { HANDOVER_MESSAGE, isLost } from './deliveryQueue.ts';
 
 /** 引き継ぎ書を待つ上限。書き終えればその時点で切り替えるので、応答が返らないときだけ使う。 */
 const NOTE_WAIT_MS = 180_000;
@@ -86,6 +86,10 @@ export const createContextHandover = (deps: Deps) => {
 
   /** 前の会話に届いていない発言を、次の会話の列へ移す。流したまま会話ログに載らなかったものも、読まれていないので移す。 */
   const moveDeliveries = (from: string, to: string): void => {
+    // 引き継いだ前の会話は要対応に数えないので、人間が片付けるはずの失敗も次の会話へ付け替える。引き継ぎ書を頼んだ発言など durun-os の発言は、前の会話だけに宛てたもの。
+    for (const d of store.deliveries({ conversation: from, settled: true })) {
+      if (isLost(d) && d.sender.kind !== 'app' && !FOR_OLD_WINDOW.test(d.text)) store.reassignDelivery(d.clientId, to);
+    }
     for (const d of store.deliveries({ conversation: from, settled: false })) {
       if (d.state === 'accepted') continue;
       if (FOR_OLD_WINDOW.test(d.text)) store.setDelivery(d.clientId, 'failed', STOPPED);

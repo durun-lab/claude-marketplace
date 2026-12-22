@@ -36,7 +36,7 @@ export const toDelivery = (r: DeliveryRow): Delivery => ({
 });
 
 /** 届かず、人間も送り手もまだ片付けていない送信。 */
-const isLost = (r: DeliveryRow): boolean => r.state === 'failed' && !r.dismissed;
+export const isLost = (r: DeliveryRow): boolean => r.state === 'failed' && !r.dismissed;
 
 /** onDelivered は、流した送信が届いたか失敗したかに決まったときと、届かなかった送信の片付けが変わったとき。会話の値が変わる。 */
 type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number; onDelivered?: (conversation: string) => void; onFailed?: (row: DeliveryRow) => void };
