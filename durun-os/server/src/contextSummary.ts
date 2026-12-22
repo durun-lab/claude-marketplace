@@ -22,7 +22,7 @@ export type Summary = Pick<Context, 'id' | 'name' | 'goal' | 'state' | 'progress
   links: LinkSummary[];
 } & ReturnType<typeof notesSummary>;
 
-const NOT_RUNNING: readonly (ConversationState | undefined)[] = ['stopped', 'failed', undefined];
+export const NOT_RUNNING: readonly (ConversationState | undefined)[] = ['stopped', 'failed', undefined];
 
 /** 止まっている会話はファイルを書かないので数えない。you は今から動くか、今呼んでいる会話なので、いつも数える。 */
 const sharedCwdOf = (members: MemberSummary[], dirKey: Look['dirKey']): SharedCwd[] => {
