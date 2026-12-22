@@ -15,7 +15,8 @@
 .session-chat-rename > :first-child { flex: 1; min-width: 0; }
 .session-chat-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .session-chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 4px 6px; border-bottom: 1px solid var(--sep-dark); }
-.session-chat-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: bold; }
+/* 長い題名は 1 行で省略する。折り返しの基準を短くして、「題名の変更」と印を同じ行に残す。 */
+.session-chat-title { flex: 1 1 8em; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: bold; }
 .session-chat-chip { flex: none; padding: 0 5px; border: 1px solid var(--sep-dark); border-radius: 4px; font-size: 11px; }
 .session-chat-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-disabled); }
 .session-chat-banner { padding: 3px 6px; border-bottom: 1px solid var(--sep-dark); }
