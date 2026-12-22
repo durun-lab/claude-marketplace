@@ -32,19 +32,26 @@ export const toDelivery = (r: DeliveryRow): Delivery => ({
   item: r.uuid,
   ...(r.reason ? { reason: r.reason } : {}),
   ...(isUnsent(r) ? { unsent: { text: r.text, sender: r.sender, ...(r.files ? { files: r.files } : {}), can: unsentCan(r) } } : {}),
+  ...(isLost(r) ? { failed: { text: r.text, sender: r.sender, ...(r.files ? { files: r.files.map((f) => f.name) } : {}) } } : {}),
 });
 
-/** onDelivered は、流した送信が届いたか失敗したかに決まったとき。会話の can が変わる。 */
-type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number; onDelivered?: (conversation: string) => void };
+/** 届かず、人間も送り手もまだ片付けていない送信。 */
+const isLost = (r: DeliveryRow): boolean => r.state === 'failed' && !r.dismissed;
 
-export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered }: Deps) => {
+/** onDelivered は、流した送信が届いたか失敗したかに決まったときと、届かなかった送信の片付けが変わったとき。会話の値が変わる。 */
+type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number; onDelivered?: (conversation: string) => void; onFailed?: (row: DeliveryRow) => void };
+
+/** 画面に配る送信。終わったものは新しい順に一定の数までで、届かなかったものは片付くまで残す。 */
+const snapshotOf = (rows: DeliveryRow[]): DeliveryRow[] => rows.filter((r, i) => i >= rows.length - SNAPSHOT_LIMIT || isLost(r));
+
+export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered, onFailed }: Deps) => {
   const defined = new Set<string>();
 
   /** 資源は会話ごと。画面が読む前でも、状態が変わる前でも、1 度だけ登録する。 */
   const ensureResource = (id: string): void => {
     if (defined.has(id)) return;
     defined.add(id);
-    bus.defineResource(deliveriesResource(id), () => store.deliveries({ conversation: id, settled: true }).slice(-SNAPSHOT_LIMIT).map(toDelivery));
+    bus.defineResource(deliveriesResource(id), () => snapshotOf(store.deliveries({ conversation: id, settled: true })).map(toDelivery));
   };
 
   const publish = (row: DeliveryRow): void => {
@@ -61,6 +68,16 @@ export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered }: 
     else delete row.reason;
     publish(row);
     if (wasWriting) onDelivered?.(row.conversation);
+    if (state === 'failed') onFailed?.(row);
+  };
+
+  /** 届かなかった送信を片付ける。off で、まだ片付いていないものに戻す。 */
+  const dismiss = (row: DeliveryRow, on = true): void => {
+    store.setDismissed(row.clientId, on);
+    if (on) row.dismissed = true;
+    else delete row.dismissed;
+    publish(row);
+    onDelivered?.(row.conversation);
   };
 
   /** 直すか取り消す送信を引く。できなければ理由を返す。 */
@@ -101,6 +118,7 @@ export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered }: 
     verify,
     inTranscript,
     set,
+    dismiss,
     /** 同じ clientId が既にあればその行を返し、無ければ queued で保存する。 */
     enqueue: (id: string, clientId: string, uuid: string, text: string, sender: Sender, attachments: Attachment[] = []): { row: DeliveryRow; fresh: boolean } => {
       const known = store.delivery(clientId);

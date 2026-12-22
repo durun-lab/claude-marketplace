@@ -2,7 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Attachment, Command, ConversationPlace, SeenIdentity, Sender, StartOptions } from '@durun-os/sdk/sessions';
+import type { Attachment, Command, ConversationPlace, SeenIdentity, Sender, StartOptions, Undelivered } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
 /** 覚えているものと違った、アカウントの身元。 */
@@ -32,7 +32,7 @@ export const TITLE_LABEL = 'session-chat.title';
 export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled';
 export type AttachedFile = Pick<Attachment, 'name' | 'mediaType'>;
 /** files は添付の名前と種類。中身は大きいので、流すときだけ attachments で読む。 */
-export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: Sender; state: DeliveryState; reason?: string; createdAt: number; files?: AttachedFile[] };
+export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: Sender; state: DeliveryState; reason?: string; createdAt: number; files?: AttachedFile[]; dismissed?: boolean };
 /** 終わった状態。これ以外は起こし直しの突き合わせの対象。 */
 export const SETTLED: readonly DeliveryState[] = ['recorded', 'failed', 'cancelled'];
 
@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 CREATE INDEX IF NOT EXISTS deliveries_by_conversation ON deliveries (conversation, state);
 CREATE TABLE IF NOT EXISTS delivery_attachments (client_id TEXT PRIMARY KEY, files TEXT NOT NULL, attachments TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS delivery_dismissed (client_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS delivery_lost_files (client_id TEXT PRIMARY KEY, files TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slash_commands (conversation TEXT PRIMARY KEY, dir TEXT NOT NULL, commands TEXT NOT NULL, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS places (id TEXT PRIMARY KEY, archived_at INTEGER, trashed_at INTEGER, discarded_at INTEGER);
 CREATE TABLE IF NOT EXISTS writers (
@@ -118,9 +120,11 @@ const deliveryOf = (r: Raw): DeliveryRow => ({
   ...(r.reason === null ? {} : { reason: String(r.reason) }),
   createdAt: Number(r.created_at),
   ...(r.files === null ? {} : { files: JSON.parse(String(r.files)) as AttachedFile[] }),
+  ...(r.dismissed === null ? {} : { dismissed: true }),
 });
 
-const DELIVERIES = 'SELECT d.*, a.files FROM deliveries d LEFT JOIN delivery_attachments a ON a.client_id = d.client_id';
+const DELIVERIES =
+  'SELECT d.*, COALESCE(a.files, l.files) AS files, x.client_id AS dismissed FROM deliveries d LEFT JOIN delivery_attachments a ON a.client_id = d.client_id LEFT JOIN delivery_lost_files l ON l.client_id = d.client_id LEFT JOIN delivery_dismissed x ON x.client_id = d.client_id';
 
 /** 会話の表とコンテキストの表が使う 1 つの SQLite。path に ':memory:' を渡すと、ファイルを作らない（テスト用）。 */
 export const openDatabase = (path: string): DatabaseSync => {
@@ -234,7 +238,7 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       ).run(id, id);
       db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
       db.prepare('DELETE FROM places WHERE id = ?').run(id);
-      db.prepare('DELETE FROM delivery_attachments WHERE client_id IN (SELECT client_id FROM deliveries WHERE conversation = ?)').run(id);
+      for (const table of ['delivery_attachments', 'delivery_dismissed', 'delivery_lost_files']) db.prepare(`DELETE FROM ${table} WHERE client_id IN (SELECT client_id FROM deliveries WHERE conversation = ?)`).run(id);
       for (const table of ['segments', 'origins', 'rewinds', 'deliveries', 'writers', 'slash_commands']) db.prepare(`DELETE FROM ${table} WHERE conversation = ?`).run(id);
       for (const s of sessions) db.prepare('INSERT OR REPLACE INTO places (id, discarded_at) VALUES (?, ?)').run(s, at);
     },
@@ -270,9 +274,20 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       new Map((db.prepare('SELECT uuid, sender FROM deliveries WHERE conversation = ? AND uuid IN (SELECT value FROM json_each(?))').all(conversation, JSON.stringify(uuids)) as Raw[]).map((r) => [String(r.uuid), JSON.parse(String(r.sender)) as DeliveryRow['sender']])),
     /** 終わった送信は二度と流さず、添付を読む口も無いので、大きい添付の中身をここで捨てる。 */
     setDelivery: (clientId: string, state: DeliveryState, reason?: string): void => {
+      if (state === 'failed') db.prepare('INSERT OR REPLACE INTO delivery_lost_files SELECT client_id, files FROM delivery_attachments WHERE client_id = ?').run(clientId);
       if (SETTLED.includes(state)) db.prepare('DELETE FROM delivery_attachments WHERE client_id = ?').run(clientId);
       db.prepare('UPDATE deliveries SET state = ?, reason = ? WHERE client_id = ?').run(state, reason ?? null, clientId);
     },
+    /** 届かなかった送信を、片付けたものにする（off で戻す）。片付けたものは人間の数えに入れない。 */
+    setDismissed: (clientId: string, on: boolean): void => {
+      db.prepare(on ? 'INSERT OR IGNORE INTO delivery_dismissed VALUES (?)' : 'DELETE FROM delivery_dismissed WHERE client_id = ?').run(clientId);
+    },
+    /** 届かず、まだ片付けていない送信。一覧を作るたびに会話ごとに読む。 */
+    undelivered: (conversation: string): Undelivered[] =>
+      (db.prepare("SELECT client_id, reason FROM deliveries WHERE conversation = ? AND state = 'failed' AND client_id NOT IN (SELECT client_id FROM delivery_dismissed) ORDER BY created_at, rowid").all(conversation) as Raw[]).map((r) => ({
+        clientId: String(r.client_id),
+        reason: String(r.reason ?? ''),
+      })),
     setDeliveryText: (clientId: string, text: string): void => {
       db.prepare('UPDATE deliveries SET text = ? WHERE client_id = ?').run(text, clientId);
     },

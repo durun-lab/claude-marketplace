@@ -1,5 +1,5 @@
 // 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
-import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, Delivery, HistoryPatch, HookHealth, Item, Op, Question, Sender, StartOptions, UnsentDelivery } from '@durun-os/sdk';
+import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, Delivery, HistoryPatch, HookHealth, Item, Op, Question, Sender, StartOptions, UnsentDelivery, FailedDelivery } from '@durun-os/sdk';
 
 const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
 
@@ -192,6 +192,19 @@ const heldRank = (d: HeldDelivery): number => (d.unsent.can.cancel !== true ? 0 
 export const heldOf = (all: Delivery[]): HeldDelivery[] => all.filter((d): d is HeldDelivery => d.state === 'held' && d.unsent !== undefined).sort((a, b) => heldRank(a) - heldRank(b));
 
 export const holdReasons = (held: HeldDelivery[]): string => [...new Set(held.flatMap((d) => d.reason ?? []))].join(' / ');
+
+export type FailedSend = Delivery & { failed: FailedDelivery };
+
+export const failedOf = (all: Delivery[]): FailedSend[] => all.filter((d): d is FailedSend => d.failed !== undefined);
+
+/** 届かなかった送信のやり直し方。人間の本文だけをやり直せる。添付は残らないので、あったものは送信欄で付け直す。 */
+export const retryOf = ({ sender, text, files }: FailedDelivery): 'send' | 'draft' | 'none' => {
+  if (sender.kind !== 'human' || !text.trim()) return 'none';
+  return files?.length ? 'draft' : 'send';
+};
+
+/** 履歴に出さない項目。待たせている送信は送信欄の上に、届かなかった送信は専用の欄に出す。 */
+export const unseenItems = (all: Delivery[]): Set<string | undefined> => new Set([...heldOf(all), ...all.filter((d) => d.state === 'failed')].map((d) => d.item));
 
 /** 直している送信が待ちから外れていれば、その訳。まだ待っていれば undefined。 */
 export const lostEdit = (all: Delivery[], clientId: string): string | undefined => {
