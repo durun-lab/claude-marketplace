@@ -1,5 +1,5 @@
 // コンテキスト（1 つの仕事に属する会話・資料・タスクを束ねる単位）の契約。設計は docs/context.md。
-// サーバーもこの型を読む（型だけ）。メモ・外の参照・引き継ぎの記録は、それぞれの単位で足す。
+// サーバーもこの型を読む（型だけ）。外の参照・引き継ぎの記録は、それぞれの単位で足す。
 import type { Intent } from './index.ts';
 import type { ConversationId, ResourceWatcher, Sender } from './sessions.ts';
 
@@ -40,20 +40,25 @@ export type ContextTask = {
   assignee?: ConversationId;
 };
 
+export type ContextNoteKind = 'note' | 'decision';
+/** メモと決めたこと。追記だけで、変えたり消したりしない。by は書いた送り手。 */
+export type ContextNote = { id: string; kind: ContextNoteKind; text: string; by: Sender; at: number };
+
 /** 資源 context/<id> の中身。 */
 export type Context = ContextSummary & {
   goal: string;
   members: ContextMember[];
   refs: ContextRef[];
   tasks: ContextTask[];
+  notes: ContextNote[];
 };
 
 /** id ごとに置き換える列の差分。 */
 export type ListPatch<T, K> = { upsert: T[]; remove: K[] };
 
 export type ContextsPatch = ListPatch<ContextSummary, ContextId>;
-/** 資源 context/<id> の差分。summary は名前・状態・会話の列を丸ごと置き換え、列は id ごとに置き換える。 */
-export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: ListPatch<ContextMember, ConversationId>; refs?: ListPatch<ContextRef, ContextRefId>; tasks?: ListPatch<ContextTask, ContextTaskId> };
+/** 資源 context/<id> の差分。summary は名前・状態・会話の列を丸ごと置き換え、列は id ごとに置き換える。notes は追記だけなので、足した行を後ろに付ける。 */
+export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: ListPatch<ContextMember, ConversationId>; refs?: ListPatch<ContextRef, ContextRefId>; tasks?: ListPatch<ContextTask, ContextTaskId>; notes?: { append: ContextNote[] } };
 
 /** 資料の本文。 */
 export type ContextDoc = { ref: ContextRef; body: string };

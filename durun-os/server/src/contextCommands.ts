@@ -4,6 +4,7 @@ import type { Intent } from '@durun-os/sdk';
 import type { HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { type Caller, type Command, text, type ToolResult } from './commands.ts';
 import type { Contexts } from './contexts.ts';
+import { notesSummary, parseNote } from './contextNotes.ts';
 import { parseTasks } from './contextTasks.ts';
 import type { HostReply } from './protocol.ts';
 
@@ -83,6 +84,7 @@ const show =
       docs: c.refs.map((r) => ({ id: r.id, title: r.title })),
       progress: c.progress,
       tasks: c.tasks,
+      ...notesSummary(c.notes),
     };
     return text(JSON.stringify(summary, null, 2));
   };
@@ -125,6 +127,8 @@ const claimTask = ({ contexts }: Deps) =>
     return contexts.claimTask(own.context, task, own.conversation);
   });
 
+const note = ({ contexts }: Deps) => write(contexts, (own, args) => contexts.addNote(own.context, { ...parseNote(args), by: { kind: 'agent', id: own.conversation } }));
+
 export const contextCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
@@ -135,7 +139,7 @@ export const contextCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'show',
-    summary: 'コンテキストの要約（名前、目的、会話、資料の題名、タスク）を JSON で返す。ほかのコンテキストも読める',
+    summary: 'コンテキストの要約（名前、目的、会話、資料の題名、タスク、決めたこと、メモ）を JSON で返す。ほかのコンテキストも読める',
     args: { context: 'コンテキストの id。省くと自分の会話のコンテキスト' },
     run: show(deps),
   },
@@ -173,5 +177,12 @@ export const contextCommands = (deps: Deps): Command[] => [
     summary: '担当が空のタスクを自分の担当にする。ほかに担当がいれば断る',
     args: { task: 'タスクの id' },
     run: claimTask(deps),
+  },
+  {
+    scope: CONTEXT_SCOPE,
+    verb: 'note',
+    summary: '自分のコンテキストにメモか決めたことを書き足す。書いた後は変えたり消したりできない',
+    args: { text: '本文', kind: 'note（メモ）か decision（決めたこと）。省くと note' },
+    run: note(deps),
   },
 ];

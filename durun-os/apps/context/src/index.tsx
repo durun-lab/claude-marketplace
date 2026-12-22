@@ -4,6 +4,7 @@ import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, ListBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
 import { applyContext, applyContexts, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
+import { Notes } from './notes.tsx';
 import { Conversations } from './conversations.tsx';
 import './style.css';
 
@@ -106,6 +107,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
           <Conversations sessions={ctx.host.sessions} members={context.members} />
           <Tasks context={context} titles={titles} />
           <Docs ctx={ctx} context={context} />
+          <Notes context={context} titles={titles} />
         </>
       ) : (
         <div class="context-empty">{selected ? '読み込み中' : 'コンテキストを選んでください'}</div>
