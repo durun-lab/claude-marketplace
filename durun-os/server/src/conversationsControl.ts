@@ -134,15 +134,16 @@ export const createConversationsControl = (deps: Deps) => {
   const newId = deps.newId ?? randomUUID;
   const titleOf = deps.titleOf ?? defaultTitle;
   const running = new Map<string, Running>();
-  /** 今 send の中にいるエージェントの送信。失敗は呼び手への答えで伝わるので、発言として返さない。 */
-  const sending = new Set<string>();
+  /** 今 send の中にいて、呼び手が答えを読む送信。その場の失敗は答えで伝わるので、届かなかった送信に数えない。 */
+  const answering = new Set<string>();
   const queue = createDeliveryQueue({
     store: deps.store,
     bus: deps.bus,
     platform: deps.platform,
     now,
     onDelivered: (id) => list?.publish(id),
-    onFailed: (row) => (sending.has(row.clientId) ? undefined : report(row)),
+    onFailed: (row) => report(row),
+    isAnswered: (clientId) => answering.has(clientId),
   });
   const report = createUndeliveredReport({ delivery: deps.store.delivery, dismiss: queue.dismiss, send: (id, msg, sender) => send(id, msg, sender), latestOf: deps.contexts.latestOf, titleOf: (id) => deps.store.get(id)?.title });
   const writers = createWriters(deps.store);
@@ -433,7 +434,11 @@ export const createConversationsControl = (deps: Deps) => {
     }
   };
 
-  const send = (id: string, msg: SendMessage, sender: Sender = { kind: 'human' }): Delivery => {
+  /**
+   * 列に入れて流す。その場で失敗したら failed と理由を返し、ほかは列に入れた時点の値を返す。
+   * answers は、呼び手が答えを読むか。読まないなら、失敗は届かなかった送信に残す。
+   */
+  const send = (id: string, msg: SendMessage, sender: Sender = { kind: 'human' }, answers = true): Delivery => {
     const conv = deps.store.get(id);
     if (!conv && deps.observed?.get(id)) throw new Refused('見るだけのセッションです。引き取ると送れます');
     if (!conv) throw new NotFound(id);
@@ -447,16 +452,18 @@ export const createConversationsControl = (deps: Deps) => {
     const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender, msg.attachments);
     if (!fresh) return toDelivery(row);
     deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: sentParts(msg.text, msg.attachments) });
-    if (sender.kind === 'agent') sending.add(row.clientId);
+    // durun-os 自身の発言は答えを返す相手がいないので、失敗を人間に見せる。
+    if (answers && (sender.kind === 'human' || sender.kind === 'agent')) answering.add(row.clientId);
     try {
       flush(id);
     } finally {
-      sending.delete(row.clientId);
+      answering.delete(row.clientId);
     }
-    // エージェントの呼び手には送れなかったと返すので、人間の要対応には残さない。
     const after = deps.store.delivery(row.clientId);
-    if (after?.state === 'failed' && sender.kind === 'agent') queue.dismiss(after);
-    return { ...toDelivery(row), ...(row.state === 'failed' ? {} : { state: 'queued' as const }) };
+    if (after?.state !== 'failed') return toDelivery(row);
+    // 呼び手が送れなかったと知る発言は、送ったものとして履歴に残さない。
+    if (after.dismissed) deps.history.reviseUnsent(id, row.uuid);
+    return toDelivery(after);
   };
 
   /** 待たせている送信の本文を直す。text を省くと取り消し、届かなかった送信なら消す。行は残し、同じ clientId の送り直しで届かないようにする。 */
@@ -516,7 +523,7 @@ export const createConversationsControl = (deps: Deps) => {
     const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start', ...(opts.account ? { account: { id: opts.account, by: 'start' as const } } : {}), ...(join ? { context: join.context, sender: join.sender, ...(join.role ? { role: join.role } : {}) } : {}) });
     deps.store.setLaunch(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
-    if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt });
+    if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt }, { kind: 'human' }, false);
     return conversation(id);
   };
 
