@@ -15,7 +15,9 @@ const Row = ({ d, from, busy, canSend, resend, toDraft, dismiss }: RowProps) => 
         <div class="session-chat-who session-chat-heldfrom" title={from}>
           {from}
         </div>
-        <div class="session-chat-error">{d.reason}</div>
+        <div class="session-chat-error session-chat-failreason" title={d.reason}>
+          {d.reason}
+        </div>
         {files.length > 0 && <div class="session-chat-who">添付 {files.join('、')}（残っていないので、送り直すには付け直す）</div>}
         <div class="session-chat-text">{text}</div>
       </div>
