@@ -19,6 +19,8 @@ type Deps = {
   windows: () => BrowserWindow[];
   setting: (key: string) => unknown;
   broadcast: (channel: string, ...args: unknown[]) => void;
+  /** 閉じているコンテキストなら開き直す。 */
+  openContext: (id: string) => Promise<void>;
 };
 
 type Patch = { upsert: Conversation[]; remove: string[] };
@@ -78,10 +80,12 @@ export const createAttentionHost = (d: Deps) => {
     }, badgePlan(summary));
   };
 
-  const reveal = (id: string): void => {
+  const reveal = async (id: string): Promise<void> => {
+    const c = list.get(id);
+    // 片付けた窓の中に会話の葉があるので、先に配置を戻してから探す。
+    if (c?.context) await d.openContext(c.context);
     const doc = d.doc();
     const leaf = targetLeaf(doc, id);
-    const c = list.get(id);
     if (leaf) for (const a of revealLeaf(doc, leaf).actions) d.apply(a);
     else if (c) d.apply({ type: 'openIntent', intent: conversationIntent(c) });
     const w = leaf ? windowOf(leaf) : d.host();
@@ -98,7 +102,7 @@ export const createAttentionHost = (d: Deps) => {
     shown.add(note);
     note.on('click', () => {
       shown.delete(note);
-      reveal(n.conversation);
+      void reveal(n.conversation);
     });
     note.on('close', () => shown.delete(note));
     note.show();
@@ -160,6 +164,7 @@ export const createAttentionHost = (d: Deps) => {
     },
     view,
     marks: (): Marks => marks,
+    conversation: (id: string): Conversation | undefined => list.get(id),
     reveal,
   };
 };

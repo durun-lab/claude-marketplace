@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Context, ContextRef, ContextSummary } from '@durun-os/sdk';
-import { applyContext, applyContexts } from '../src/model.ts';
+import { applyContext, applyContexts, contextOptions } from '../src/model.ts';
 
 const summary = (id: string, updatedAt: number, name = id): ContextSummary => ({ id, name, state: 'open', conversations: [], updatedAt });
 const ref = (id: string, title = id): ContextRef => ({ id, kind: 'doc', intent: { action: 'view', type: 'doc', target: id, context: 'k' }, title, addedBy: { kind: 'human' }, addedAt: 0 });
@@ -19,4 +19,10 @@ test('中身は summary を置き換え、資料は今ある行をその場で�
   assert.deepEqual(next.refs.map((r) => r.title), ['直した', 'r3']);
   assert.equal(next.goal, '');
   assert.equal(applyContext(c, {}).refs, c.refs, '列の差分が無ければ同じ列のまま');
+});
+
+test('選ぶ欄は、閉じたコンテキストを後ろにまとめて印を添える', () => {
+  const list = [{ ...summary('a', 3), state: 'closed' as const }, summary('b', 2)];
+  assert.deepEqual(contextOptions(list, 'b').map((o) => o.label), ['b', 'a（閉じています）']);
+  assert.deepEqual(contextOptions(list, '').map((o) => o.value), ['', 'b', 'a']);
 });

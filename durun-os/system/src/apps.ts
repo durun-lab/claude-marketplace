@@ -3,7 +3,7 @@ import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, Pane
 import { authHost, authManage } from './authClient.ts';
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
-import { contextsHost } from './contexts.ts';
+import { contextsControl, contextsHost } from './contexts.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
 import { PTY_APP, ptyHost } from './pty.ts';
 import { sessionsControl, sessionsHost } from './sessions.ts';
@@ -207,7 +207,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     settings: caps.has('settings') ? settingsHost(register) : undefined,
     pty: caps.has('pty') && appId === PTY_APP ? ptyHost(window.shell.pty, bus.resources) : undefined,
     auth: caps.has('auth') ? { ...authHost(window.shell.auth, { id: appId, title: mod.manifest.title }), ...(caps.has('auth.manage') ? authManage(window.shell.auth, register) : {}) } : undefined,
-    contexts: caps.has('contexts') ? contextsHost(window.shell.contexts, bus.resources) : undefined,
+    contexts: caps.has('contexts') ? { ...contextsHost(window.shell.contexts, bus.resources), ...(caps.has('contexts.control') ? contextsControl(window.shell.contexts) : {}) } : undefined,
     changes: caps.has('changes') ? window.shell.changes : undefined,
     files: caps.has('files') ? window.shell.files : undefined,
     open: caps.has('open') ? (next: Intent) => dispatch({ type: 'openIntent', intent: next, near: leafId }) : undefined,

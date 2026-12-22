@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextSummary, Conversation, Delivery, FilesHost, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { Marks } from './attention.ts';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
@@ -39,6 +39,12 @@ export type OuterWindow = { id: string; rootId: string; bounds: Rect };
 /** ホストの窓の上を動く外の窓。x と y はホストの画面の座標、w・h・ox・oy は窓の大きさと掴んだ位置。drop で離した。 */
 export type OuterDrag = { id: string; node: string; x: number; y: number; w: number; h: number; ox: number; oy: number; drop?: boolean };
 
+/**
+ * しまった部分木 1 つ。parent は外す直前の親で、並び・比率・矩形・最大化を戻すのに使う。
+ * home は元のデスクトップか外の窓、frame は親も隣も無くなっていたときに浮かせる矩形。
+ */
+export type ShelvedPart = { root: string; nodes: Record<string, LayoutNode>; parent: ContainerNode; home: { workspace?: string; outer?: OuterWindow }; frame: Rect };
+
 export type LayoutDoc = {
   version: 2;
   /** OS のウィンドウ。どのデスクトップを出しているかを持つ。 */
@@ -46,6 +52,8 @@ export type LayoutDoc = {
   workspaces: Workspace[];
   nodes: Record<string, LayoutNode>;
   outer?: OuterWindow[];
+  /** 閉じたコンテキストの窓の配置。外した順に並べる。 */
+  shelf?: Record<ContextId, ShelvedPart[]>;
 };
 
 /** アプリを選んでいない葉。シェルがアプリの選び手を出す（Blender の、枠と中身の種類を分ける考え）。 */
@@ -89,6 +97,10 @@ export type LayoutAction =
   | { type: 'outer/bounds'; id: string; bounds: Rect }
   /** 外の窓の中身をまとめて、ホストの窓の今のデスクトップへ戻す。rect を省くと、外の窓が今ある位置に置く。 */
   | { type: 'outer/rejoin'; id: string; rect?: Rect }
+  /** コンテキストの葉を木から外して、配置をしまう。 */
+  | { type: 'context/close'; id: ContextId }
+  /** しまった配置を戻す。しまった配置もそのコンテキストの葉も無ければ、intents を左から並べて開く。 */
+  | { type: 'context/reopen'; id: ContextId; intents: Intent[] }
   | { type: 'ws/add'; name: string }
   | { type: 'ws/switch'; id: string }
   | { type: 'ws/rename'; id: string; name: string }
@@ -161,11 +173,13 @@ export type ConversationsLink = {
   release: (id: string, to: 'terminal' | 'external') => Promise<void>;
 };
 
-/** コンテキストの HTTP の口。読むだけ。失敗は reject で、理由を Error の message に入れる。 */
+/** コンテキストの口。close と reopen は、ホストがサーバーの状態を変えてから木の葉を片付けるか戻す。失敗は reject で、理由を Error の message に入れる。 */
 export type ContextsLink = {
   list: () => Promise<ContextSummary[]>;
   read: (id: string) => Promise<Context>;
   doc: (id: string, ref: string) => Promise<ContextDoc>;
+  close: (id: string) => Promise<void>;
+  reopen: (id: string) => Promise<void>;
 };
 
 /** 会話の作業フォルダの差分の HTTP の口。読むだけで、アプリの ChangesHost と同じ形。 */
