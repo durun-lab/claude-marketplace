@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Item } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, emptyChoice, followHandover, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, togglePick, whyNot } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, draftAfterRewind, emptyChoice, followHandover, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -80,4 +80,27 @@ test('引き継ぐ前から出していた葉は今の会話まで替わり、�
   assert.deepEqual(followHandover(list, 'a', 'a'), { live: 'c', show: c('c', 'b') });
   assert.deepEqual(followHandover(list, 'a', undefined), { live: undefined });
   assert.deepEqual(followHandover(list, 'a', 'c'), { live: 'c' });
+});
+
+test('rewind の行き先は、会話の可否、クリアより前、最初の発言の順に断る', () => {
+  const user = (seq: number): Item => item(seq, { kind: 'user' });
+  const can = (rewind: Can['rewind']) => ({ can: { rewind } as Can }) as Conversation;
+  const items = [user(0), item(1), user(2), item(3, { kind: 'clear' }), user(4), item(5), user(6)];
+  const why = (at: number, hasMore = false, c = can(true)) => whyNotRewind(c, { items, hasMore, item: items[at] as Item });
+  assert.equal(why(6), undefined);
+  assert.equal(why(4), '最初の発言より前には戻せません', 'クリアの直後は、その会話ログの最初の発言');
+  assert.equal(why(2), 'クリアより前の発言には戻せません');
+  assert.equal(why(6, false, can({ no: '動いています' })), '動いています');
+  assert.equal(whyNotRewind(can({ no: '動いています' })), '動いています');
+  // 前の項目がまだ読まれていなければ、最初の発言とは言い切らない。
+  const one = { items: [user(9)], item: user(9) };
+  assert.equal(whyNotRewind(can(true), { ...one, hasMore: true }), undefined);
+  assert.equal(whyNotRewind(can(true), { ...one, hasMore: false }), '最初の発言より前には戻せません');
+});
+
+test('戻した発言の本文は送信欄に入り、書きかけは後ろに残る', () => {
+  const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'unknown', label: 'image' }, { type: 'text', text: 'い' }] });
+  assert.equal(textOfItem(said), 'あ\nい');
+  assert.equal(draftAfterRewind('あ', ' '), 'あ');
+  assert.equal(draftAfterRewind('あ', '書きかけ'), 'あ\n書きかけ');
 });

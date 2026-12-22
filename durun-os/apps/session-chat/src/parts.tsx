@@ -1,5 +1,6 @@
 // 履歴の 1 項目。本文は常に出し、思考とツールは畳み、compact と clear は区切りにする。
 import type { Item, Part } from '@durun-os/sdk';
+import type { ComponentChildren } from 'preact';
 import { inputSummary } from './model.ts';
 
 const WHO: Record<Item['kind'], string> = { user: 'あなた', assistant: 'Claude', tool: 'ツール', compact: '要約', clear: '区切り', notice: '知らせ', account: 'アカウント', unknown: '読めない行' };
@@ -47,7 +48,8 @@ const Divider = ({ item }: { item: Item }) => (
   </details>
 );
 
-export const ItemView = ({ item }: { item: Item }) => {
+/** action は見出しの右に、children は本文の下に出す。 */
+export const ItemView = ({ item, action, children }: { item: Item; action?: ComponentChildren; children?: ComponentChildren }) => {
   if (item.kind === 'compact' || item.kind === 'clear') return <Divider item={item} />;
   const sender = item.kind === 'user' && item.sender ? SENDER[item.sender.kind] : undefined;
   return (
@@ -58,12 +60,14 @@ export const ItemView = ({ item }: { item: Item }) => {
         {item.subagent && ` · ${item.subagent}`}
         {item.draft && ' · 書き途中'}
         {item.branches ? ` · 枝 ${item.branches}` : ''}
+        {action}
       </div>
       <div class="session-chat-body">
         {item.parts.map((p, i) => (
           <PartView key={i} part={p} />
         ))}
       </div>
+      {children}
     </div>
   );
 };

@@ -145,3 +145,24 @@ export const collectAnswers = (questions: Question[], choices: Choice[]): Record
   const entries = questions.map((q, i) => [q.question, answerOf(choices[i] ?? emptyChoice)] as const);
   return entries.length > 0 && entries.every(([, a]) => a !== '') ? Object.fromEntries(entries) : undefined;
 };
+
+export type RewindAs = 'inPlace' | 'fork';
+
+/** 発言の本文。文でない中身（画像など）は除く。 */
+export const textOfItem = (item: Item): string => item.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
+
+/**
+ * 発言の直前まで戻せない理由。会話の可否を先に見て、point を渡すと行き先としての可否も見る。
+ * 「最初の発言」は、前の項目がまだ読まれていないだけなら言い切れないので、サーバーに任せる。
+ */
+export const whyNotRewind = (c: Conversation, point?: { items: Item[]; hasMore: boolean; item: Item }): string | undefined => {
+  const no = whyNot(c, 'rewind');
+  if (no !== undefined || !point) return no;
+  const at = point.items.findIndex((i) => i.id === point.item.id);
+  if (point.items.slice(at + 1).some((i) => i.kind === 'clear')) return 'クリアより前の発言には戻せません';
+  const first = at === 0 ? !point.hasMore : point.items[at - 1]?.kind === 'clear';
+  return first ? '最初の発言より前には戻せません' : undefined;
+};
+
+/** 戻した後の送信欄の中身。書きかけがあれば消さず、戻した発言を前に置く（Claude Code の端末が、待たせた発言を入力欄へ戻すときと同じ並び）。 */
+export const draftAfterRewind = (text: string, draft: string): string => (draft.trim() ? `${text}\n${draft}` : text);
