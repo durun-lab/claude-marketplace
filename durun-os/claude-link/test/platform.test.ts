@@ -19,6 +19,7 @@ import {
   projectDirName,
   readSessionRecords,
   readSessionRecordsDetailed,
+  dirKey,
   resolveClaudeExecutable,
   resumersCommand,
   resumingPids,
@@ -121,6 +122,12 @@ test('木ごとの停止: Windows は taskkill /T /F、Mac はプロセスグル
 test('起動の環境: 親のセッションの値を外す', () => {
   const base = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' };
   assert.deepEqual(stripParentSessionEnv(base), { PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't', CLAUDE_SECURESTORAGE_CONFIG_DIR: '/old' });
+});
+
+test('作業フォルダのキーは末尾の区切りを無視し、Windows だけ大文字と小文字を同じとみなす', () => {
+  assert.equal(dirKey(win, 'E:\\Repo\\'), dirKey(win, 'e:/repo'));
+  assert.equal(dirKey(mac, '/w/repo/'), dirKey(mac, '/w/repo'));
+  assert.notEqual(dirKey(mac, '/w/Repo'), dirKey(mac, '/w/repo'));
 });
 
 test('テストの隔離: 2 つの変数が一時ディレクトリを指していれば通し、本物を指していれば止める', () => {

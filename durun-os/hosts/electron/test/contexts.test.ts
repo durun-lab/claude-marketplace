@@ -23,7 +23,7 @@ const setup = async (o: { withLeaf?: boolean; state?: ContextSummary['state']; d
   let n = 0;
   let rev = 1;
   let doc = o.doc ?? makeDoc(o.withLeaf ?? true);
-  let server: ContextSummary = { id: 'k', name: '仕事', state: o.state ?? 'open', conversations: ['c1', 'c2'], updatedAt: 1 };
+  let server: ContextSummary = { id: 'k', name: '仕事', state: o.state ?? 'open', conversations: ['c1', 'c2'], progress: { completed: 0, total: 0 }, updatedAt: 1 };
   const posts: ContextOp[] = [];
   const net = { down: false };
   const change = (state: ContextSummary['state']): void => void (server = { ...server, state, updatedAt: server.updatedAt + 1 });

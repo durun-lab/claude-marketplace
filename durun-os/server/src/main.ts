@@ -3,7 +3,7 @@ import { watch } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { createDriver } from '@durun-os/claude-link/driver';
-import { currentPlatform, sessionRecordsDir } from '@durun-os/claude-link/platform';
+import { currentPlatform, dirKey, sessionRecordsDir } from '@durun-os/claude-link/platform';
 import { configureTranscriptIndex } from '@durun-os/claude-link/transcript';
 import { BrokerError, createBroker, parseAuthState } from './authBroker.ts';
 import { createBus } from './bus.ts';
@@ -14,6 +14,7 @@ import { conversationInPath, createMcp, mcpUrl } from './mcp.ts';
 import { appCommands, OS_COMMANDS, setAppCommands } from './appCommands.ts';
 import { type Caller, DURUN_OS_TOOL } from './commands.ts';
 import { contextCommands } from './contextCommands.ts';
+import { contextConversationCommands } from './contextConversations.ts';
 import { answerCall, callHost, onHostClosed, streamHost } from './hostLink.ts';
 import { createOscReceiver, parseOscListen } from './osc.ts';
 import { BROWSER_COMMANDS, setLeases } from './panes.ts';
@@ -64,7 +65,8 @@ const terminals = createTerminals({ bus, spawn: spawnPty });
 // 持つセッションには、会話の id を入れた URL で durun-os の MCP を渡す。durun-os のツールは OS 自身のものなので、確認なしで使わせる。
 const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'http' as const, url: mcpUrl(PORT, conversation) } }, allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`] });
 const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
-const contextCmds = contextCommands({ contexts: conversations.contexts, open: (intent, by) => callHost({ type: 'open', intent, by }), titleOf: conversations.titleOf });
+const contextLook = { contexts: conversations.contexts, titleOf: conversations.titleOf, conversationOf: conversations.conversationOf, dirKey: (dir: string) => dirKey(currentPlatform(), dir) };
+const contextCmds = [...contextCommands({ ...contextLook, open: (intent, by) => callHost({ type: 'open', intent, by }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control })];
 const mcp = createMcp(() => [...OS_COMMANDS, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => (terminals.closeAll(), conversations.close()));

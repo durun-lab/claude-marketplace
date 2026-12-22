@@ -1,5 +1,5 @@
 // 資源 contexts と context/<id> の差分の当て方。素の TS で書き、画面から分けて試す。
-import type { Context, ContextPatch, ContextsPatch, ContextSummary, ListPatch } from '@durun-os/sdk';
+import type { Context, ContextNote, ContextNoteKind, ContextPatch, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
 
 /** 今ある行はその場で置き換え、新しい行は後ろに足す。並びは足された順のまま。 */
 const applyRows = <T, K>(rows: T[], p: ListPatch<T, K> | undefined, key: (t: T) => K): T[] => {
@@ -19,6 +19,8 @@ export const applyContext = (c: Context, p: ContextPatch): Context => ({
   ...(p.goal === undefined ? {} : { goal: p.goal }),
   members: applyRows(c.members, p.members, (m) => m.conversation),
   refs: applyRows(c.refs, p.refs, (r) => r.id),
+  tasks: applyRows(c.tasks, p.tasks, (t) => t.id),
+  notes: p.notes ? [...c.notes, ...p.notes.append] : c.notes,
 });
 
 /** 選ぶ欄の並び。閉じたコンテキストは後ろにまとめ、名前に印を添える。 */
@@ -27,3 +29,26 @@ export const contextOptions = (list: ContextSummary[], selected: string): { valu
   ...list.filter((c) => c.state === 'open').map((c) => ({ value: c.id, label: c.name })),
   ...list.filter((c) => c.state === 'closed').map((c) => ({ value: c.id, label: `${c.name}（閉じています）` })),
 ];
+export const NOTE_KINDS: Record<ContextNoteKind, { label: string; icon: string }> = {
+  decision: { label: '決めたこと', icon: '📌' },
+  note: { label: 'メモ', icon: '📝' },
+};
+
+/** 決めたことを先に、メモを後にする。それぞれの中は書いた順のまま。 */
+export const orderNotes = (notes: ContextNote[]): ContextNote[] => [...notes.filter((n) => n.kind === 'decision'), ...notes.filter((n) => n.kind === 'note')];
+
+export const TASK_STATES: Record<ContextTaskState, { label: string; icon: string }> = {
+  pending: { label: '未着手', icon: '⬜' },
+  in_progress: { label: '進行中', icon: '▶' },
+  completed: { label: '完了', icon: '✅' },
+};
+
+export type TaskBranch = { task: ContextTask; children: TaskBranch[] };
+
+/** 親ごとに束ねて木にする。並びは足した順。親が列に無いタスクは根に置く。 */
+export const taskTree = (tasks: ContextTask[]): TaskBranch[] => {
+  const branches = new Map(tasks.map((task) => [task.id, { task, children: [] as TaskBranch[] }]));
+  const roots: TaskBranch[] = [];
+  for (const b of branches.values()) (branches.get(b.task.parent ?? '')?.children ?? roots).push(b);
+  return roots;
+};

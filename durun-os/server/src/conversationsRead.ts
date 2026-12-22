@@ -2,7 +2,7 @@
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
 import { findTranscript, type PlatformEnv, type SessionRecord } from '@durun-os/claude-link/platform';
 import { type HistoryRead, type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
-import type { Can, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, Writer } from '@durun-os/sdk/sessions';
+import type { Can, ContextWindow, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, Writer } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import type { ConversationRow, ConversationStore, OriginRow, SegmentRow } from './conversationStore.ts';
 import type { Observed, ObservedChanges } from './conversationsObserved.ts';
@@ -21,7 +21,7 @@ const CACHE_ITEMS = 200;
 const DEFAULT_PAGE = 100;
 
 /** 動いているプロセスから分かる状態。無ければ止まっている。 */
-export type Live = { state: ConversationState; reason?: string; pending?: Pending[]; hooks?: HookHealth; writer?: Writer };
+export type Live = { state: ConversationState; reason?: string; pending?: Pending[]; hooks?: HookHealth; writer?: Writer; contextWindow?: ContextWindow };
 
 const notYet = (unit: string) => ({ no: `まだ作っていません（単位 ${unit}）` });
 const NO_LOG = { no: 'まだ会話がありません' };
@@ -112,6 +112,7 @@ export const toConversation = (row: ConversationRow, live: Live | undefined, fac
   can: canOf(live, facts),
   hooks: live?.hooks ?? { state: 'off', byEvent: {} },
   ...(live?.reason ? { reason: live.reason } : {}),
+  ...(live?.contextWindow ? { contextWindow: live.contextWindow } : {}),
   updatedAt: row.updatedAt,
 });
 
@@ -138,11 +139,25 @@ export const pendingLeaf = (store: ConversationStore, row: ConversationRow): str
 /** clear の区切りの項目。id は clear の後に始まった Claude Code の session id から作る。 */
 export const clearItem = (seg: SegmentRow): ItemBody => ({ id: `clear:${seg.claudeSessionId}`, kind: 'clear', at: seg.startedAt, parts: [] });
 
+/** 会話ログの発言は送り手がすべて human になるので、送信の表に残る送り手で置き換える。 */
+const withSenders = <T extends ItemBody>(store: ConversationStore, id: string, items: T[]): T[] => {
+  const users = items.filter((i) => i.kind === 'user').map((i) => i.id);
+  if (!users.length) return items;
+  const senders = store.senders(id, users);
+  return items.map((i) => (senders.has(i.id) ? { ...i, sender: senders.get(i.id) } : i));
+};
+
+/** 会話の履歴を、発言の送り手つきで読む。 */
+export const readConversation = async (store: ConversationStore, platform: PlatformEnv, row: ConversationRow, opts: PageOptions): Promise<HistoryRead> => {
+  const read = await readSegments(store, platform, row, opts);
+  return { ...read, items: withSenders(store, row.id, read.items) };
+};
+
 /**
  * 会話の履歴を読む。clear で id が替わった会話は、id の列の会話ログを古い順につなぎ、間に区切りの項目を挟む。
  * seq は列全体の通し番号にし、ページ送りの before もそれで数える。leaf は今の id の会話ログにだけ当てる。
  */
-export const readConversation = async (store: ConversationStore, platform: PlatformEnv, row: ConversationRow, opts: PageOptions): Promise<HistoryRead> => {
+const readSegments = async (store: ConversationStore, platform: PlatformEnv, row: ConversationRow, opts: PageOptions): Promise<HistoryRead> => {
   const leaf = opts.leaf ?? pendingLeaf(store, row);
   const segs = store.segments(row.id);
   const own = { ...opts, ...(leaf ? { leaf } : {}) };
@@ -256,7 +271,9 @@ export const createHistory = ({ store, bus, platform, rowOf = store.get, observe
       cache.items[at] = item;
       return publish(id, cache, { update: [item] });
     }
-    const item: Item = { ...body, seq: (cache.items.at(-1)?.seq ?? -1) + 1 };
+    // 送った後に開いた履歴には、ストリームが返した発言が印の無いまま初めて届く。
+    const [sent = body] = withSenders(store, id, [body]);
+    const item: Item = { ...sent, seq: (cache.items.at(-1)?.seq ?? -1) + 1 };
     cache.items.push(item);
     if (cache.items.length > CACHE_ITEMS) {
       cache.items.splice(0, cache.items.length - CACHE_ITEMS);

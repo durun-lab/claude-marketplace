@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
+import { dirKey, type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
+import type { Conversation, HistoryPage } from '@durun-os/sdk/sessions';
+import { createBus } from '../src/bus.ts';
+import { createRegistry } from '../src/commands.ts';
+import { contextCommands } from '../src/contextCommands.ts';
+import { contextConversationCommands } from '../src/contextConversations.ts';
+import { createConversations } from '../src/conversationsHttp.ts';
+
+type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void };
+
+const setup = (dir = mkdtempSync(join(tmpdir(), 'ctxconv-')), failLaunch: () => boolean = () => false) => {
+  const launches: Launch[] = [];
+  const driver: Driver = {
+    launch: (opts, on) => {
+      if (failLaunch()) throw new Error('起動の失敗');
+      const l: Launch = { opts, sent: [], emit: on };
+      launches.push(l);
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
+    },
+    fork: async () => 'forked',
+  };
+  const claude = join(dir, 'claude');
+  const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: claude }, home: dir };
+  const bus = createBus({ epoch: 'e' });
+  const service = createConversations({
+    dataDir: join(dir, 'data'),
+    bus,
+    driver,
+    platform,
+    titleOf: async () => undefined,
+    observed: { sessions: async () => [], records: () => [] },
+    handover: { records: () => ({ records: [], unreadable: 0 }), resumers: async () => [], liveness: async (r) => ({ pid: r.pid, alive: false }) as never, waitForExit: async () => true, openTerminal: async () => undefined, terminalCommand: () => undefined },
+    mcp: (id) => ({ mcpServers: { 'durun-os': { type: 'http', url: `http://x/mcp/${id}` } } }),
+  });
+  const look = { contexts: service.contexts, titleOf: service.titleOf, conversationOf: service.conversationOf, dirKey: (d: string) => dirKey(platform, d) };
+  const registry = createRegistry([...contextCommands({ ...look, open: async () => ({}), history: service.historyPage }), ...contextConversationCommands({ ...look, control: service.control })]);
+  const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
+  const begin = async (opts: Record<string, unknown> = {}) => (await call('POST', '/api/host/conversations', { cwd: dir, prompt: '設計を決める', ...opts })).body as Conversation;
+  const run = async (from: string | undefined, command: string, args: Record<string, unknown> = {}) => {
+    const r = await registry.run({ sessionId: 's', ...(from ? { conversation: from } : {}) }, `context ${command}`, args);
+    return { error: r.isError === true, text: r.content.map((c) => (c.type === 'text' ? c.text : '')).join('') };
+  };
+  const ok = async (from: string, command: string, args: Record<string, unknown> = {}) => {
+    const r = await run(from, command, args);
+    assert.equal(r.error, false, r.text);
+    return JSON.parse(r.text);
+  };
+  const refuse = async (from: string | undefined, command: string, args: Record<string, unknown>, reason: RegExp) => {
+    const count = () => [launches.length, launches.flatMap((l) => l.sent).length, service.contexts.list().flatMap((c) => c.conversations).length];
+    const before = count();
+    const r = await run(from, command, args);
+    assert.equal(r.error, true, r.text);
+    assert.match(r.text, reason);
+    assert.deepEqual(count(), before, '断ったときは、足しも送りもしない');
+  };
+  const launchOf = (id: string) => launches.filter((l) => l.opts.conversation === id).at(-1) as Launch;
+  /** Claude Code が書く会話ログの代わり。送り手は残らない。 */
+  const writeLog = (c: { claudeSessionId: string; cwd: string }, sent: OutgoingMessage[]): void => {
+    const project = join(claude, 'projects', projectDirName(c.cwd));
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, `${c.claudeSessionId}.jsonl`), sent.map((m, i) => JSON.stringify({ type: 'user', uuid: m.uuid, parentUuid: sent[i - 1]?.uuid ?? null, timestamp: '2026-12-06T00:00:01Z', message: { role: 'user', content: m.text } })).join('\n'));
+  };
+  return { dir, launches, service, bus, call, begin, run, ok, refuse, launchOf, writeLog };
+};
+
+const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+test('start は呼び手のコンテキストに会話を足し、役割と始めた送り手を残し、durun-os の MCP を渡して起動する', async () => {
+  const s = setup();
+  const a = await s.begin({ model: 'opus', permissionMode: 'acceptEdits' });
+  const r = await s.ok(a.id, 'start', { prompt: 'レビューして', role: 'レビュー' });
+  assert.equal(r.context, a.context);
+  assert.equal(r.delivery, 'sent');
+  assert.equal(r.title, 'レビューして');
+  const c = s.service.contexts.read(a.context as string);
+  assert.deepEqual(c?.members.map((m) => [m.conversation, m.role, m.startedBy]), [
+    [a.id, undefined, { kind: 'human' }],
+    [r.conversation, 'レビュー', { kind: 'agent', id: a.id }],
+  ]);
+  assert.equal(s.service.contexts.list().length, 1);
+  const { opts } = s.launchOf(r.conversation);
+  assert.deepEqual([opts.cwd, opts.model, opts.permissionMode], [s.dir, 'opus', 'acceptEdits']);
+  assert.deepEqual(opts.mcpServers, { 'durun-os': { type: 'http', url: `http://x/mcp/${r.conversation}` } });
+  s.service.close();
+});
+
+test('start の最初の発言は依頼で始まり、送り手とコンテキストの要約が付く', async () => {
+  const s = setup();
+  const a = await s.begin();
+  const context = a.context as string;
+  s.service.contexts.addDoc(context, { title: '設計の案', body: 'b', addedBy: { kind: 'human' } });
+  s.service.contexts.setTasks(context, [{ title: '作る', state: 'in_progress', assignee: a.id }, { title: '調べた', state: 'completed' }]);
+  const r = await s.ok(a.id, 'start', { prompt: 'レビューして', role: 'レビュー' });
+  const [first] = s.launchOf(r.conversation).sent;
+  const said = first?.text ?? '';
+  assert.ok(said.startsWith('レビューして\n'), said);
+  for (const part of [`人間ではなく会話「設計を決める」（conversation: ${a.id}）のエージェント`, 'コンテキスト: 設計を決める', 'あなたの役割: レビュー', `「レビューして」（conversation: ${r.conversation}）、あなた、役割 レビュー`, '完了 1/2', '作る（task: ', '進行中、担当 「設計を決める」', '- 設計の案', `同じ作業フォルダで動いている会話: 「設計を決める」（conversation: ${a.id}）`]) assert.ok(said.includes(part), `${part}\n${said}`);
+  assert.ok(!said.includes('調べた'));
+  assert.ok(!said.includes('目的:'));
+  // 依頼が / で始まっても、スラッシュコマンドとして動かさない。
+  const slash = await s.ok(a.id, 'start', { prompt: '/clear' });
+  assert.ok(s.launchOf(slash.conversation).sent[0]?.text.startsWith('依頼:\n/clear\n'));
+  s.service.close();
+});
+
+test('start は渡したモデル・権限・作業フォルダを使い、自分より広い権限と無いフォルダを断る', async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, 'tree'));
+  const a = await s.begin({ permissionMode: 'acceptEdits' });
+  const r = await s.ok(a.id, 'start', { prompt: 'p', model: 'sonnet', permissionMode: 'plan', cwd: 'tree' });
+  const { opts } = s.launchOf(r.conversation);
+  assert.deepEqual([opts.cwd, opts.model, opts.permissionMode], [join(s.dir, 'tree'), 'sonnet', 'plan']);
+  await s.refuse(a.id, 'start', { prompt: 'p', permissionMode: 'bypassPermissions' }, /自分の会話より広い権限/);
+  await s.refuse(a.id, 'start', { prompt: 'p', permissionMode: 'なんでも' }, /permissionMode は/);
+  await s.refuse(a.id, 'start', { prompt: 'p', cwd: 'nope' }, /作業フォルダ .*nope はありません/);
+  await s.refuse(a.id, 'start', {}, /prompt/);
+  await s.refuse(a.id, 'start', { prompt: 'p', context: 'other' }, /自分の会話のコンテキストだけ/);
+  await s.refuse(undefined, 'start', { prompt: 'p' }, /durun-os が起動した会話/);
+  // 権限を指定していない会話は default とみなし、default を渡しても利用者の設定に任せる。
+  const b = await s.begin();
+  await s.refuse(b.id, 'start', { prompt: 'p', permissionMode: 'acceptEdits' }, /自分の権限は default/);
+  const d = await s.ok(b.id, 'start', { prompt: 'p', permissionMode: 'default' });
+  assert.equal(s.launchOf(d.conversation).opts.permissionMode, undefined);
+  s.service.close();
+});
+
+test('start は起動に失敗したら、足した会話の id と理由を返す', async () => {
+  let fail = false;
+  const s = setup(undefined, () => fail);
+  const a = await s.begin();
+  fail = true;
+  const r = await s.run(a.id, 'start', { prompt: 'p' });
+  assert.equal(r.error, true);
+  const added = s.service.contexts.read(a.context as string)?.members[1]?.conversation;
+  assert.equal(r.text, `会話 ${added} をコンテキストに足しましたが、起動できませんでした: 起動の失敗`);
+  s.service.close();
+});
+
+test('同じ作業フォルダで動く会話を start の答えと show で知らせ、別のフォルダと止まった会話は数えない', async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, 'tree'));
+  const a = await s.begin();
+  const apart = await s.ok(a.id, 'start', { prompt: 'p', cwd: 'tree' });
+  assert.equal(apart.sharedCwd, undefined);
+  assert.equal(apart.notice, undefined);
+  assert.equal((await s.ok(a.id, 'show')).sharedCwd, undefined);
+  const same = await s.ok(a.id, 'start', { prompt: 'p' });
+  assert.deepEqual(same.sharedCwd, [a.id]);
+  assert.match(same.notice, /同じ作業フォルダ/);
+  const shown = await s.ok(a.id, 'show');
+  assert.deepEqual(shown.sharedCwd, [{ cwd: s.dir, conversations: [a.id, same.conversation] }]);
+  assert.deepEqual(shown.conversations.map((c: { cwd: string; state: string }) => [c.cwd, c.state]), [[s.dir, 'working'], [join(s.dir, 'tree'), 'working'], [s.dir, 'working']]);
+  await s.call('POST', `/api/host/conversations/${same.conversation}/stop`);
+  assert.equal((await s.ok(a.id, 'show')).sharedCwd, undefined);
+  s.service.close();
+});
+
+test('tell は同じコンテキストの会話へ送り手を添えて届け、作業中でも渡し、止まっていれば起こす', async () => {
+  const s = setup();
+  const a = await s.begin();
+  const b = await s.ok(a.id, 'start', { prompt: 'p' });
+  assert.deepEqual(await s.ok(b.conversation, 'tell', { conversation: a.id, text: '/clear' }), { conversation: a.id, title: '設計を決める', delivery: 'sent' });
+  assert.equal(s.launchOf(a.id).sent.at(-1)?.text, `[durun-os 会話「p」（conversation: ${b.conversation}）のエージェントからの発言]\n/clear`);
+  await s.call('POST', `/api/host/conversations/${b.conversation}/stop`);
+  const count = s.launches.length;
+  await s.ok(a.id, 'tell', { conversation: b.conversation, text: '続けて' });
+  assert.equal(s.launches.length, count + 1);
+  assert.match(s.launchOf(b.conversation).sent[0]?.text ?? '', /続けて$/);
+  s.service.close();
+});
+
+test('tell は確認待ちの会話には待たせてから届け、送れない相手は断る', async () => {
+  const s = setup();
+  const a = await s.begin();
+  const b = await s.ok(a.id, 'start', { prompt: 'p' });
+  const l = s.launchOf(b.conversation);
+  l.emit({ kind: 'ask', pending: { id: 't1', kind: 'permission', tool: 'Bash', input: {} } });
+  const held = await s.ok(a.id, 'tell', { conversation: b.conversation, text: '急ぎ' });
+  assert.equal(held.delivery, 'held');
+  assert.match(held.reason, /確認への答えを待っています/);
+  assert.equal(l.sent.length, 1);
+  l.emit({ kind: 'askEnd', id: 't1' });
+  assert.match(l.sent[1]?.text ?? '', /急ぎ$/);
+
+  const other = await s.begin({ prompt: '別の仕事' });
+  await s.refuse(a.id, 'tell', { conversation: other.id, text: 'x' }, /自分のコンテキストにいません/);
+  await s.refuse(a.id, 'tell', { conversation: 'nope', text: 'x' }, /自分のコンテキストにいません/);
+  await s.refuse(a.id, 'tell', { conversation: a.id, text: 'x' }, /自分の会話には/);
+  await s.refuse(a.id, 'tell', { conversation: b.conversation }, /text/);
+  await s.refuse(undefined, 'tell', { conversation: a.id, text: 'x' }, /durun-os が起動した会話/);
+
+  // OS の端末へ渡した会話は見るだけになり、画面からの送信と同じ理由で断る。
+  l.emit({ kind: 'result', ok: true });
+  await settle();
+  const released = await s.call('POST', `/api/host/conversations/${b.conversation}/release`, { to: 'external' });
+  assert.equal(released.status, 200, JSON.stringify(released.body));
+  await s.refuse(a.id, 'tell', { conversation: b.conversation, text: 'x' }, /端末で続けている会話です/);
+  s.service.close();
+});
+
+test('start と tell の送り手は、サーバーを起こし直しても history と履歴に残り、読むだけでは claude を起動しない', async () => {
+  const first = setup();
+  const a = await first.begin();
+  const b = await first.ok(a.id, 'start', { prompt: 'p' });
+  await first.ok(a.id, 'tell', { conversation: b.conversation, text: '続けて' });
+  await first.call('POST', `/api/host/conversations/${b.conversation}/send`, { clientId: 'k', text: '人間から' });
+  const conv = first.service.conversationOf(b.conversation) as Conversation;
+  first.writeLog(conv, first.launchOf(b.conversation).sent);
+  first.writeLog(a, first.launchOf(a.id).sent);
+  first.service.close();
+
+  const second = setup(first.dir);
+  await second.service.reconciled;
+  const read = await second.ok(a.id, 'history', { conversation: b.conversation });
+  assert.deepEqual(read.messages.map((m: { from?: unknown }) => m.from), [{ kind: 'agent', id: a.id }, { kind: 'agent', id: a.id }, undefined]);
+  await second.service.prepareResource(`conversation/${b.conversation}`);
+  const page = second.bus.snapshot(`conversation/${b.conversation}`)?.value as HistoryPage;
+  assert.deepEqual(page.items.map((i) => i.sender?.kind), ['agent', 'agent', 'human']);
+  assert.equal(second.launches.length, 0);
+  second.service.close();
+});
+
+test('送った後に開いた履歴でも、ストリームが返した発言に送り手が付く', async () => {
+  const s = setup();
+  const a = await s.begin();
+  const b = await s.ok(a.id, 'start', { prompt: 'p' });
+  await s.service.prepareResource(`conversation/${b.conversation}`);
+  const l = s.launchOf(b.conversation);
+  l.emit({ kind: 'item', item: { id: l.sent[0]?.uuid as string, kind: 'user', at: 0, sender: { kind: 'human' }, parts: [{ type: 'text', text: 'p' }] } });
+  const page = s.bus.snapshot(`conversation/${b.conversation}`)?.value as HistoryPage;
+  assert.deepEqual(page.items.map((i) => i.sender), [{ kind: 'agent', id: a.id }]);
+  s.service.close();
+});

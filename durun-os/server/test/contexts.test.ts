@@ -53,6 +53,9 @@ test('会話を始めると、会話 1 つだけのコンテキストができ�
   const one = s.bus.snapshot(`context/${c.context}`)?.value as Context;
   assert.deepEqual(one.members.map((m) => [m.conversation, m.startedBy.kind]), [[c.id, 'human']]);
   assert.deepEqual(one.refs, []);
+  assert.deepEqual(one.tasks, []);
+  assert.deepEqual(one.notes, []);
+  assert.deepEqual(summary?.progress, { completed: 0, total: 0 });
   s.service.close();
 });
 
@@ -77,6 +80,53 @@ test('資料を足すと、本文をファイルに置いて列に足し、差�
   assert.equal((second.bus.snapshot(`context/${id}`)?.value as Context).refs.length, 1);
   assert.equal((await second.call('GET', `/api/host/contexts/${id}/docs/nope`)).status, 404);
   assert.equal((await second.call('GET', '/api/host/contexts/nope')).status, 404);
+  second.service.close();
+});
+
+test('タスクは差分を流し、起こし直しても項目と並びが残る', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const first = open(dir);
+  const c = await first.start();
+  const id = c.context as string;
+  const doc = first.service.contexts.addDoc(id, { title: '設計', body: 'b', addedBy: { kind: 'human' } });
+  const [a] = first.service.contexts.setTasks(id, [{ title: '親', ref: doc.id }]);
+  const [b] = first.service.contexts.setTasks(id, [{ title: '子', parent: a?.id as string, blockedBy: [a?.id as string] }]);
+  first.service.contexts.claimTask(id, b?.id as string, c.id);
+  first.service.contexts.setTasks(id, [{ id: a?.id as string, state: 'completed' }]);
+  const patch = deltas<ContextPatch>(first.got, `context/${id}`).at(-1);
+  assert.deepEqual(patch?.tasks, { upsert: [{ id: a?.id, title: '親', state: 'completed', ref: doc.id }], remove: [] });
+  assert.deepEqual(patch?.summary?.progress, { completed: 1, total: 2 });
+  assert.deepEqual(deltas<ContextsPatch>(first.got, 'contexts').at(-1)?.upsert[0]?.progress, { completed: 1, total: 2 });
+  const before = (first.bus.snapshot(`context/${id}`)?.value as Context).tasks;
+  first.service.close();
+
+  const second = open(dir);
+  const read = (await second.call('GET', `/api/host/contexts/${id}`)).body as Context;
+  assert.deepEqual(read.tasks, before);
+  assert.deepEqual(read.tasks, [
+    { id: a?.id, title: '親', state: 'completed', ref: doc.id },
+    { id: b?.id, title: '子', state: 'pending', parent: a?.id, blockedBy: [a?.id], assignee: c.id },
+  ]);
+  assert.deepEqual(((await second.call('GET', '/api/host/contexts')).body as ContextSummary[])[0]?.progress, { completed: 1, total: 2 });
+  second.service.close();
+});
+
+test('メモと決めたことは追記の差分を流し、起こし直しても書いた順で残る', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const first = open(dir);
+  const c = await first.start();
+  const id = c.context as string;
+  const a = first.service.contexts.addNote(id, { kind: 'note', text: '気づき\n2 行目', by: { kind: 'agent', id: c.id } });
+  const b = first.service.contexts.addNote(id, { kind: 'decision', text: '決めた', by: { kind: 'human' } });
+  assert.deepEqual(deltas<ContextPatch>(first.got, `context/${id}`).at(-1)?.notes, { append: [b] });
+  assert.ok(first.got.some((m) => m.kind === 'event' && m.name === 'context.changed' && m.resource === `context/${id}`));
+  assert.throws(() => first.service.contexts.addNote('nope', { kind: 'note', text: 't', by: { kind: 'human' } }), /ありません/);
+  first.service.close();
+
+  const second = open(dir);
+  const read = (await second.call('GET', `/api/host/contexts/${id}`)).body as Context;
+  assert.deepEqual(read.notes, [a, b]);
+  assert.deepEqual((second.bus.snapshot(`context/${id}`)?.value as Context).notes, [a, b]);
   second.service.close();
 });
 

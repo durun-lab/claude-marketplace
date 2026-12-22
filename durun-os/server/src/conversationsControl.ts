@@ -57,6 +57,9 @@ export const defaultHandover = (platform: PlatformEnv, liveness: LivenessJudge =
   terminalCommand: (opts) => osTerminalCommand(platform, opts),
 });
 
+/** 会話を既にあるコンテキストに加えて始めるときの値。sender は始めた送り手。 */
+export type JoinOptions = { context: string; sender: Sender; title: string; role?: string };
+
 /** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。 */
 type Running = Live & { proc: OwnedProcess; resumedAt?: string };
 
@@ -175,6 +178,12 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'compact') return void compacted.add(id);
     if (e.kind === 'hook' || e.kind === 'authFailed') return;
     if (e.kind === 'identity' || e.kind === 'rateLimit') return onAccountFact(id, e);
+    if (e.kind === 'contextWindow') {
+      const r = running.get(id);
+      if (r) r.contextWindow = e.value;
+      // 使用量だけの変化では、一覧の並び（updatedAt）を動かさない。
+      return list?.publish(id);
+    }
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
     if (e.kind === 'init') {
@@ -347,12 +356,12 @@ export const createConversationsControl = (deps: Deps) => {
    * 会話の表に 1 行と最初の id を書き、コンテキストに加える。起動はしない。extrasFrom を渡すと、その会話の model と permissionMode を写す。
    * context を省くと、会話 1 つだけのコンテキストを作る。
    */
-  const insert = (c: { claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string; context?: string; sender?: Sender }): string => {
+  const insert = (c: { claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string; context?: string; role?: string; sender?: Sender }): string => {
     const id = newId();
     const at = now();
     deps.store.insert({ id, claudeSessionId: c.claudeSessionId, cwd: c.cwd, title: c.title, createdAt: at, updatedAt: at, labels: c.labels });
     deps.store.addSegment({ conversation: id, claudeSessionId: c.claudeSessionId, startedBy: c.startedBy, startedAt: at });
-    deps.contexts.attach(id, { name: c.title, startedBy: c.sender ?? { kind: 'human' }, ...(c.context ? { into: c.context } : {}) });
+    deps.contexts.attach(id, { name: c.title, startedBy: c.sender ?? { kind: 'human' }, ...(c.context ? { into: c.context } : {}), ...(c.role ? { role: c.role } : {}) });
     const extras = c.extrasFrom && launchExtras.get(c.extrasFrom);
     if (extras) launchExtras.set(id, extras);
     return id;
@@ -364,11 +373,12 @@ export const createConversationsControl = (deps: Deps) => {
     return toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id), deps.contexts.contextOf(id));
   };
 
-  const start = (opts: StartOptions): Conversation => {
+  /** join を渡すと、会話 1 つだけのコンテキストを作らず、そのコンテキストに加える。 */
+  const start = (opts: StartOptions, join?: JoinOptions): Conversation => {
     if (opts.account && !deps.accounts.get(opts.account)) throw new BadAccount('そのアカウントはありません');
-    const title = opts.prompt?.trim().slice(0, TITLE_CHARS) || basename(opts.cwd) || opts.cwd;
+    const title = join?.title || opts.prompt?.trim().slice(0, TITLE_CHARS) || basename(opts.cwd) || opts.cwd;
     // 起動の前に id を決めて表に書く。後から id を追わないため。
-    const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start' });
+    const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start', ...(join ? { context: join.context, sender: join.sender, ...(join.role ? { role: join.role } : {}) } : {}) });
     if (opts.account) deps.accounts.assign(id, opts.account, 'start');
     if (opts.model || opts.permissionMode) launchExtras.set(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
@@ -397,7 +407,7 @@ export const createConversationsControl = (deps: Deps) => {
 
   const stateOf = (id: string): Live | undefined => {
     const r = running.get(id);
-    if (r) return { state: r.state, writer: 'sdk', ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
+    if (r) return { state: r.state, writer: 'sdk', ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}), ...(r.contextWindow ? { contextWindow: r.contextWindow } : {}) };
     const error = lastExit.get(id);
     return error ? { state: 'failed', reason: error } : undefined;
   };
@@ -720,6 +730,13 @@ export const createConversationsControl = (deps: Deps) => {
       return freed;
     },
     start,
+    /** 会話を起動するときの値。足した会話へ同じ値を渡すのに使う。 */
+    launchOf: (id: string): Pick<StartOptions, 'model' | 'permissionMode' | 'account'> => ({ ...launchExtras.get(id), account: deps.accounts.accountOf(id) }),
+    /** 送信の今の状態。send は列に入れた時点の値を返すので、待たせたか失敗したかはこちらで読む。 */
+    deliveryOf: (clientId: string): Delivery | undefined => {
+      const row = deps.store.delivery(clientId);
+      return row && toDelivery(row);
+    },
     switchAccount,
     send,
     answer,

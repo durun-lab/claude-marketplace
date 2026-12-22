@@ -1,11 +1,12 @@
 // MCP（Streamable HTTP）の入口。ツールは durun-os 1 つで、命令は commands.ts の決まりで呼び分ける。応答はどれも 1 回の JSON で返す。
 import type { ServerResponse } from 'node:http';
 import { type Caller, type Command, createRegistry, DURUN_OS_TOOL, text } from './commands.ts';
+import { NOTE_INSTRUCTIONS } from './contextNotes.ts';
 
 const FALLBACK_PROTOCOL = '2025-06-18';
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
-const INSTRUCTIONS = 'durun-os は、人間とエージェントが使うデスクトップ環境です。durun-os ツールの command に「<範囲> <操作>」を書いて呼びます。何ができるかは command: "help" で読んでください。durun-os browser の命令は、人間がブラウザペインをこのセッションに貸している間だけ使えます。アプリの命令は、そのアプリの窓が開いていて起きている間だけ効きます。人間に見せたい資料は durun-os context open で開いてください。';
+const INSTRUCTIONS = 'durun-os は、人間とエージェントが使うデスクトップ環境です。durun-os ツールの command に「<範囲> <操作>」を書いて呼びます。何ができるかは command: "help" で読んでください。durun-os browser の命令は、人間がブラウザペインをこのセッションに貸している間だけ使えます。アプリの命令は、そのアプリの窓が開いていて起きている間だけ効きます。人間に見せたい資料は durun-os context open で開いてください。仕事を別の会話に任せるときは durun-os context start、同じコンテキストの会話へ伝えるときは durun-os context tell を使ってください。';
 
 /** MCP の道。durun-os が起動した会話は、この後ろに会話の id を付けた URL を受け取る。 */
 export const MCP_PATH = '/mcp';
@@ -39,7 +40,7 @@ export const createMcp = (source: () => Command[]) => {
     switch (msg.method) {
       case 'initialize': {
         const protocolVersion = typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : FALLBACK_PROTOCOL;
-        return send(res, { id: msg.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'durun-os', version: '0.0.0' }, instructions: INSTRUCTIONS } });
+        return send(res, { id: msg.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'durun-os', version: '0.0.0' }, instructions: caller?.conversation ? `${INSTRUCTIONS}${NOTE_INSTRUCTIONS}` : INSTRUCTIONS } });
       }
       case 'ping':
         return send(res, { id: msg.id, result: {} });

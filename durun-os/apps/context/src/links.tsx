@@ -1,0 +1,27 @@
+// 欄「リンク」。コンテキストに足した外の参照と担当を出し、押すと Intent で開く。
+import { type Context, GroupBox, type Intent, ListBox } from '@durun-os/sdk';
+
+type Props = { context: Context; titles: Map<string, string>; open: (intent: Intent) => void };
+
+export const Links = ({ context, titles, open }: Props) => {
+  const links = context.refs.filter((r) => r.kind === 'link');
+  const items = links.map((r) => ({
+    id: r.id,
+    icon: '🔗',
+    label: (
+      <>
+        {r.title}
+        {r.owner && <span class="context-link-meta">{titles.get(r.owner) ?? r.owner}</span>}
+      </>
+    ),
+  }));
+  const select = (id: string): void => {
+    const ref = links.find((r) => r.id === id);
+    if (ref) open(ref.intent);
+  };
+  return (
+    <GroupBox label="リンク">
+      {items.length ? <ListBox items={items} onSelect={select} /> : <div class="context-empty">なし</div>}
+    </GroupBox>
+  );
+};
