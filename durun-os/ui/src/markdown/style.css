@@ -1,0 +1,38 @@
+/* ─── Markdown を整形した表示。長いコードと広い表は、葉ごとではなくその中だけを横に送る。 ─── */
+.ui-md { --md-code: color-mix(in srgb, var(--face) 45%, var(--window)); line-height: 1.6; overflow-wrap: anywhere; }
+.ui-md > :first-child { margin-top: 0; }
+.ui-md :where(p, ul, ol, pre, blockquote, .ui-md-table) { margin: 0 0 10px; }
+.ui-md :is(h1, h2, h3, h4, h5, h6) { margin: 18px 0 8px; font-size: 1em; font-weight: bold; line-height: 1.35; }
+.ui-md h1 { padding-bottom: 4px; border-bottom: 1px solid var(--sep-dark); font-size: 1.6em; }
+.ui-md h2 { padding-bottom: 3px; border-bottom: 1px solid var(--sep-dark); font-size: 1.35em; }
+.ui-md h3 { font-size: 1.15em; }
+.ui-md :is(ul, ol) { padding-left: 24px; }
+.ui-md li > :is(p, ul, ol) { margin-bottom: 0; }
+.ui-md li > p + p, .ui-md .is-loose > li + li { margin-top: 8px; }
+.ui-md li > :is(pre, blockquote, .ui-md-table) { margin: 6px 0; }
+.ui-md .ui-md-task { position: relative; list-style: none; }
+.ui-md .ui-md-task > input { position: absolute; top: 3px; left: -20px; margin: 0; }
+.ui-md code { padding: 1px 3px; background: var(--md-code); font: 0.95em/1.45 Consolas, 'MS Gothic', monospace; }
+.ui-md pre { overflow-x: auto; padding: 6px 8px; border: 1px solid var(--sep-dark); background: var(--md-code); white-space: pre; }
+.ui-md pre code { padding: 0; background: none; overflow-wrap: normal; }
+.ui-md blockquote { padding-left: 10px; border-left: 3px solid var(--sep-dark); }
+.ui-md blockquote > :last-child { margin-bottom: 0; }
+.ui-md hr { margin: 14px 0; border: 0; border-top: 1px solid var(--sep-dark); }
+.ui-md-table { overflow-x: auto; }
+.ui-md-table table { width: max-content; border-collapse: collapse; }
+.ui-md-table :is(th, td) { max-width: 28em; padding: 3px 8px; border: 1px solid var(--sep-dark); text-align: left; vertical-align: top; }
+.ui-md-table th { background: var(--face); font-weight: bold; }
+.ui-md-link, .ui-md-link-host { unicode-bidi: isolate; }
+.ui-md-link { color: var(--link); text-decoration: underline; cursor: pointer; }
+.ui-md-source { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-md-note { margin-bottom: 8px; padding: 3px 6px; border: 1px solid var(--sep-dark); background: var(--face); }
+
+/* 会話の中の返答。前後の発言と同じ行間で並べ、見出しは本文より少しだけ大きくする。 */
+.ui-md.is-compact { line-height: inherit; }
+.ui-md.is-compact :where(p, ul, ol, pre, blockquote, .ui-md-table) { margin-bottom: 6px; }
+.ui-md.is-compact :is(h1, h2, h3, h4, h5, h6) { margin: 10px 0 4px; padding: 0; border: 0; font-size: 1em; }
+.ui-md.is-compact h1 { font-size: 1.2em; }
+.ui-md.is-compact h2 { font-size: 1.1em; }
+.ui-md.is-compact > :first-child { margin-top: 0; }
+.ui-md.is-compact > :last-child, .ui-md.is-compact li > :is(p, ul, ol) { margin-bottom: 0; }
+.ui-md.is-compact .ui-md-task > input { top: 1px; }

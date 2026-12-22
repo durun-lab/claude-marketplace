@@ -1,8 +1,8 @@
 // 読んだ Markdown を Preact の要素に組む。本文は会話が書いた信頼できない内容なので、文字と属性の値としてだけ渡す。
 import { Component, type ComponentChildren, createContext } from 'preact';
-import { useContext, useMemo } from 'preact/hooks';
+import { useContext, useMemo, useRef } from 'preact/hooks';
 import type { Inline } from './inline.ts';
-import { type Align, type Block, type ListItem, parseMarkdown } from './markdown.ts';
+import { type Align, type Block, createMarkdownReader, type ListItem } from './blocks.ts';
 
 type OpenUrl = (url: string) => void;
 const OpenContext = createContext<OpenUrl>(() => undefined);
@@ -15,7 +15,7 @@ const Link = ({ href, children }: { href: string; children: ComponentChildren })
     open(href);
   };
   return (
-    <a class="doc-link" href={href} title={href} onClick={onClick}>
+    <a class="ui-md-link" href={href} title={href} onClick={onClick}>
       {children}
     </a>
   );
@@ -35,7 +35,7 @@ const InlineView = ({ node }: { node: Inline }) => {
           <Link href={node.href}>
             <Inlines nodes={node.children} />
           </Link>
-          {node.host && <span class="doc-link-host">（{node.host}）</span>}
+          {node.host && <span class="ui-md-link-host">（{node.host}）</span>}
         </>
       );
     default: {
@@ -58,7 +58,7 @@ const Inlines = ({ nodes }: { nodes: Inline[] }) => (
 );
 
 const Item = ({ item }: { item: ListItem }) => (
-  <li class={item.checked === undefined ? undefined : 'doc-task'}>
+  <li class={item.checked === undefined ? undefined : 'ui-md-task'}>
     {item.checked !== undefined && <input type="checkbox" checked={item.checked} disabled />}
     <Blocks blocks={item.blocks} />
   </li>
@@ -70,7 +70,7 @@ const Table = ({ block }: { block: Extract<Block, { type: 'table' }> }) => {
     return align && { textAlign: align };
   };
   return (
-    <div class="doc-table">
+    <div class="ui-md-table">
       <table>
         <thead>
           <tr>
@@ -143,10 +143,10 @@ const BlockView = ({ block }: { block: Block }) => {
 };
 
 /** 本文を文字のまま出す。why は、整形を選んだのに原文を出している訳。 */
-export const Source = ({ body, why }: { body: string; why?: string }) => (
+export const MarkdownSource = ({ body, why }: { body: string; why?: string }) => (
   <>
-    {why && <div class="doc-note">{why}</div>}
-    <div class="doc-source">{body}</div>
+    {why && <div class="ui-md-note">{why}</div>}
+    <div class="ui-md-source">{body}</div>
   </>
 );
 
@@ -158,30 +158,52 @@ const Blocks = ({ blocks }: { blocks: Block[] }) => (
   </>
 );
 
-const Rendered = ({ body, open }: { body: string; open: OpenUrl }) => {
-  const blocks = useMemo(() => parseMarkdown(body), [body]);
-  if (!blocks) return <Source body={body} why="長いため、原文を表示しています" />;
+/** 読み手は変わらない塊に前と同じ物を返すので、書き途中の返答でも、変わった塊だけを描き直す。 */
+class TopBlock extends Component<{ block: Block }> {
+  shouldComponentUpdate(next: { block: Block }): boolean {
+    return next.block !== this.props.block;
+  }
+
+  render({ block }: { block: Block }) {
+    return <BlockView block={block} />;
+  }
+}
+
+export type MarkdownViewProps = {
+  body: string;
+  /** リンクを押したときに URL を渡す先。 */
+  open: OpenUrl;
+  /** 本文がまだ書き途中のとき。 */
+  live?: boolean;
+  /** 会話の中に並べる小さな見出しと、周りと同じ行間にする。 */
+  compact?: boolean;
+};
+
+const Rendered = ({ body, open, live, compact }: MarkdownViewProps) => {
+  const reader = useRef<ReturnType<typeof createMarkdownReader>>();
+  const blocks = useMemo(() => (reader.current ??= createMarkdownReader())(body, live), [body, live]);
+  if (!blocks) return <MarkdownSource body={body} why="長いため、原文を表示しています" />;
   return (
     <OpenContext.Provider value={open}>
-      <div class="doc-md">
-        <Blocks blocks={blocks} />
+      <div class={`ui-md${compact ? ' is-compact' : ''}`}>
+        {blocks.map((b, i) => (
+          <TopBlock key={i} block={b} />
+        ))}
       </div>
     </OpenContext.Provider>
   );
 };
 
-type ViewProps = { body: string; open: OpenUrl };
-
 /**
- * 本文を整形して描く。限りを超えた本文は、訳を添えて原文で出す。リンクを押すと open に URL を渡す。
+ * 本文を整形して描く。限りを超えた本文は、訳を添えて原文で出す。
  * 描画の例外はここで受けて原文に替える。葉ごと止めると、原文への切り替えも押せなくなるため。
  */
-export class MarkdownView extends Component<ViewProps, { failed?: string }> {
+export class MarkdownView extends Component<MarkdownViewProps, { failed?: string }> {
   componentDidCatch(): void {
     this.setState({ failed: this.props.body });
   }
 
-  render({ body, open }: ViewProps, { failed }: { failed?: string }) {
-    return failed === body ? <Source body={body} why="整形できないため、原文を表示しています" /> : <Rendered body={body} open={open} />;
+  render(props: MarkdownViewProps, { failed }: { failed?: string }) {
+    return failed === props.body ? <MarkdownSource body={props.body} why="整形できないため、原文を表示しています" /> : <Rendered {...props} />;
   }
 }

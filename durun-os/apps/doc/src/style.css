@@ -1,36 +1,8 @@
-.doc-main { --doc-code: color-mix(in srgb, var(--face) 45%, var(--window)); display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--window); color: var(--text); }
+.doc-main { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--window); color: var(--text); }
 .doc-head { flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--sep-dark); background: var(--face); }
 .doc-head .ui-toolbar { flex: none; }
 .doc-title { flex: 1; min-width: 0; overflow: hidden; padding: 4px 8px; font-weight: bold; text-overflow: ellipsis; white-space: nowrap; }
 .doc-body { flex: 1; min-height: 0; overflow: auto; padding: 8px; overflow-wrap: anywhere; user-select: text; }
-.doc-source { white-space: pre-wrap; }
-.doc-note { margin-bottom: 8px; padding: 3px 6px; border: 1px solid var(--sep-dark); background: var(--face); }
 .doc-error { padding: 8px; color: var(--text-disabled); }
-
-/* ─── 整形した表示。長いコードと広い表は、葉ごとではなくその中だけを横に送る。 ─── */
-/* 余白は .doc-body の 8px に足す分。 */
-.doc-md { padding: 2px 6px; line-height: 1.6; }
-.doc-md > :first-child { margin-top: 0; }
-.doc-md :where(p, ul, ol, pre, blockquote, .doc-table) { margin: 0 0 10px; }
-.doc-md :is(h1, h2, h3, h4, h5, h6) { margin: 18px 0 8px; font-size: 1em; font-weight: bold; line-height: 1.35; }
-.doc-md h1 { padding-bottom: 4px; border-bottom: 1px solid var(--sep-dark); font-size: 1.6em; }
-.doc-md h2 { padding-bottom: 3px; border-bottom: 1px solid var(--sep-dark); font-size: 1.35em; }
-.doc-md h3 { font-size: 1.15em; }
-.doc-md :is(ul, ol) { padding-left: 24px; }
-.doc-md li > :is(p, ul, ol) { margin-bottom: 0; }
-.doc-md li > p + p, .doc-md .is-loose > li + li { margin-top: 8px; }
-.doc-md li > :is(pre, blockquote, .doc-table) { margin: 6px 0; }
-.doc-md .doc-task { position: relative; list-style: none; }
-.doc-md .doc-task > input { position: absolute; top: 3px; left: -20px; margin: 0; }
-.doc-md code { padding: 1px 3px; background: var(--doc-code); font: 0.95em/1.45 Consolas, 'MS Gothic', monospace; }
-.doc-md pre { overflow-x: auto; padding: 6px 8px; border: 1px solid var(--sep-dark); background: var(--doc-code); white-space: pre; }
-.doc-md pre code { padding: 0; background: none; overflow-wrap: normal; }
-.doc-md blockquote { padding-left: 10px; border-left: 3px solid var(--sep-dark); }
-.doc-md blockquote > :last-child { margin-bottom: 0; }
-.doc-md hr { margin: 14px 0; border: 0; border-top: 1px solid var(--sep-dark); }
-.doc-table { overflow-x: auto; }
-.doc-table table { width: max-content; border-collapse: collapse; }
-.doc-table :is(th, td) { max-width: 28em; padding: 3px 8px; border: 1px solid var(--sep-dark); text-align: left; vertical-align: top; }
-.doc-table th { background: var(--face); font-weight: bold; }
-.doc-link, .doc-link-host { unicode-bidi: isolate; }
-.doc-link { color: var(--link); text-decoration: underline; cursor: pointer; }
+/* 整形した表示の余白は .doc-body の 8px に足す。 */
+.doc-body > .ui-md { padding: 2px 6px; }

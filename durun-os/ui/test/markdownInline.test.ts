@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Inline, parseInline, safeUrl } from '../src/inline.ts';
-import { MAX_NEST } from '../src/limits.ts';
+import { type Inline, parseInline, safeUrl } from '../src/markdown/inline.ts';
+import { MAX_NEST } from '../src/markdown/limits.ts';
 
 /** 木を短い印に直して比べる。リンクは <a URL>文</a>。 */
 const show = (nodes: Inline[]): string =>
   nodes
     .map((n) => {
-      if (n.type === 'text') return n.text;
+      if ('text' in n) return n.type === 'code' ? `<code>${n.text}</code>` : n.text;
       if (n.type === 'br') return '⏎';
-      if (n.type === 'code') return `<code>${n.text}</code>`;
       if (n.type === 'link') return `<a ${n.href}>${show(n.children)}</a>`;
       return `<${n.type}>${show(n.children)}</${n.type}>`;
     })

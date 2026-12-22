@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Inline } from '../src/inline.ts';
-import { MAX_BODY, MAX_FILLED_CELLS, MAX_NODES } from '../src/limits.ts';
-import { type Block, parseMarkdown } from '../src/markdown.ts';
-import { viewOf } from '../src/model.ts';
+import type { Inline } from '../src/markdown/inline.ts';
+import { MAX_BODY, MAX_FILLED_CELLS, MAX_NODES } from '../src/markdown/limits.ts';
+import { type Block, createMarkdownReader, parseMarkdown } from '../src/markdown/blocks.ts';
 
 const text = (nodes: Inline[]): string => nodes.map((n) => ('text' in n ? n.text : 'children' in n ? text(n.children) : '⏎')).join('');
 
@@ -123,7 +122,54 @@ test('長すぎる本文と、要素が多すぎる本文は整形しない', ()
   assert.equal(parseMarkdown('- a\n'.repeat(MAX_NODES / 2)), undefined);
 });
 
-test('保存した表示を読み、形が違えば整形した表示にする', () => {
-  assert.equal(viewOf({ view: 'source' }), 'source');
-  for (const bad of [undefined, null, 1, 'source', { view: 'x' }]) assert.equal(viewOf(bad), 'rendered');
+/** 種から決まる疑似乱数（線形合同法）。同じ種なら同じ本文になる。 */
+const random = (seed: number) => {
+  let s = seed;
+  return (n: number): number => {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    return Math.floor((s / 2147483648) * n);
+  };
+};
+
+test('書き足しながら読んでも、どの時点でも、全体を読み直したときと同じになる', () => {
+  const parts = ['文', '# 見出し', '#', 'a | b', '|a|b|', '|-|-|', '|x|', '-', '- 項目', '  - 子', '1. 番', '    字下げ', '```', '~~~', '> 引用', '---', '**太', '字**', ' ', '|', '\n', '\n', '\n', '\n\n', '\r\n', '\r'];
+  for (let seed = 1; seed <= 300; seed++) {
+    const next = random(seed);
+    const live = createMarkdownReader();
+    const plain = createMarkdownReader();
+    let body = '';
+    for (let i = 0; i < 40; i++) {
+      body += parts[next(parts.length)];
+      assert.deepEqual(plain(body), parseMarkdown(body), JSON.stringify(body));
+      assert.deepEqual(live(body, true), createMarkdownReader()(body, true), JSON.stringify(body));
+    }
+    assert.deepEqual(live(body), parseMarkdown(body), '書き終えたら、書き途中の読み方を残さない');
+  }
+});
+
+test('書き足しても、書き終えた塊は同じ物を返す。書き直されたら始めから読む', () => {
+  const read = createMarkdownReader();
+  const before = read('# 見出し\n\n段落\n\n- a\n- b\n\n終わりの段', true);
+  const after = read('# 見出し\n\n段落\n\n- a\n- b\n\n終わりの段落\n続き', true);
+  assert.deepEqual(after?.map((b, i) => b === before?.[i]), [true, true, false, false], '次の塊を読み終えるまでは、確かめ直す');
+  assert.deepEqual(read('別の本文')?.map(brief), ['別の本文']);
+});
+
+test('書き途中の囲みはコード、書き途中の区切りは表として出す', () => {
+  const live = (body: string): unknown[] => (createMarkdownReader()(body, true) ?? []).map(brief);
+  assert.deepEqual(live('文\n\n```ts\nconst a = 1;\n**b'), ['文', ['code', 'const a = 1;\n**b']]);
+  for (const under of ['|', '|-', '|---|', '| --- | :-']) {
+    assert.deepEqual(live(`文\n| a | b |\n${under}`), ['文', ['table', ['a', 'b']]], under);
+    assert.deepEqual(live(`> | a | b |\n> ${under}`), [['quote', ['table', ['a', 'b']]]], under);
+  }
+  assert.deepEqual(live('| a | b |\n|\n\n後の文'), ['| a | b |⏎|', '後の文'], '書き終えた行には当てない');
+});
+
+test('書き足す間も、整形の限りを全体の合計で数える', () => {
+  const read = createMarkdownReader();
+  const line = `${'- a\n'.repeat(10)}\n文\n\n`;
+  let body = '';
+  while (read(body, true) && body.length < MAX_BODY) body += line.repeat(20);
+  assert.equal(parseMarkdown(body), undefined);
+  assert.ok(parseMarkdown(body.slice(0, -line.length * 20)), '全体を読んだときと同じ所で止まる');
 });

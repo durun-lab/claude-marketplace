@@ -1,5 +1,5 @@
 // 行内の Markdown の読み手。描く木だけを返し、HTML の文字列は作らない。読めない書き方は文字のまま残す。
-import { visibleText } from '@durun-os/sdk/text';
+import { visibleText } from '../text.ts';
 import { LINK_SCAN_MAX, MAX_NEST } from './limits.ts';
 
 /** link の host は、文が別の行き先に見えるときだけ付く、本当の行き先のホスト。 */
