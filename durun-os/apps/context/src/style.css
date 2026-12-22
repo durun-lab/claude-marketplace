@@ -2,16 +2,20 @@
 .context-head { display: flex; flex: none; gap: 6px; }
 .context-head .ui-select { flex: 1; min-width: 0; }
 .context-head .ui-button { flex: none; }
+/* 選ぶ欄と「閉じる」を上に残し、欄だけを流す。欄は中身の高さで並べ、縮めない。
+   一覧の上限は、小さい窓でも数行読めて、大きい窓では中身が多い欄が伸びる高さにする。
+   縦スクロールバーが後から出ると Chromium は一覧の横スクロールバーの高さを取らないので、幅を先に空ける。 */
+.context-body { --context-list-max: max(120px, 30cqh); --context-meta-max: 12em; display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; container-type: size; }
+.context-body > * { flex: none; }
+.context-body .ui-list, .context-body .ui-tree, .context-table-scroll { max-height: var(--context-list-max); }
 .context-closed { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 4px; }
 .context-error { padding: 4px; color: var(--text); }
-.context-main .ui-group { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.context-main .ui-list, .context-main .ui-tree { flex: 1; }
 .context-task-meta, .context-link-meta { margin-left: 8px; color: var(--text-disabled); }
+.ui-tree .context-task-meta, .context-link-meta { display: inline-block; max-width: var(--context-meta-max); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
 .context-empty { padding: 4px; color: var(--text-disabled); }
 .context-note { display: flex; gap: 4px; padding: 1px 3px; }
 .context-note-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.context-conversations { display: flex; flex: none; flex-direction: column; max-height: 50%; min-height: 0; }
-.context-table-scroll { min-height: 0; overflow: auto; border: 1px solid var(--sep-dark); background: var(--window); }
+.context-table-scroll { overflow: auto; border: 1px solid var(--sep-dark); background: var(--window); }
 .context-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .context-table th, .context-table td { overflow: hidden; padding: 2px 4px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .context-table th { position: sticky; top: 0; border-bottom: 1px solid var(--sep-dark); background: var(--face); font-weight: normal; }

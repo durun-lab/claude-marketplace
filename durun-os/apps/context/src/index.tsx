@@ -55,13 +55,14 @@ const Tasks = ({ context, titles }: { context: Context; titles: Map<string, stri
     if (children.length) branches.push(task.id);
     const { label, icon } = TASK_STATES[task.state];
     const assignee = task.assignee ? (titles.get(task.assignee) ?? task.assignee) : '';
+    const meta = assignee ? `${label}・${assignee}` : label;
     return {
       id: task.id,
       icon: <span title={label}>{icon}</span>,
       label: (
         <>
           {task.title}
-          <span class="context-task-meta">{assignee ? `${label}・${assignee}` : label}</span>
+          <span class="context-task-meta" title={meta}>{meta}</span>
         </>
       ),
       children: children.map(toNode),
@@ -115,13 +116,13 @@ const View = ({ ctx }: { ctx: Ctx }) => {
       {closed ? (
         <Closed ctx={ctx} id={context.id} fail={setError} done={() => setSelected(own)} />
       ) : context ? (
-        <>
+        <div class="context-body">
           <Conversations ctx={ctx} members={context.members} fail={setError} />
           <Tasks context={context} titles={titles} />
           <Docs ctx={ctx} context={context} />
           <Links context={context} titles={titles} open={ctx.host.open} />
           <Notes context={context} titles={titles} />
-        </>
+        </div>
       ) : (
         <div class="context-empty">{selected ? '読み込み中' : 'コンテキストを選んでください'}</div>
       )}

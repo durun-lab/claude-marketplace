@@ -5,16 +5,19 @@ type Props = { context: Context; titles: Map<string, string>; open: (intent: Int
 
 export const Links = ({ context, titles, open }: Props) => {
   const links = context.refs.filter((r) => r.kind === 'link');
-  const items = links.map((r) => ({
-    id: r.id,
-    icon: '🔗',
-    label: (
-      <>
-        {r.title}
-        {r.owner && <span class="context-link-meta">{titles.get(r.owner) ?? r.owner}</span>}
-      </>
-    ),
-  }));
+  const items = links.map((r) => {
+    const owner = r.owner ? (titles.get(r.owner) ?? r.owner) : '';
+    return {
+      id: r.id,
+      icon: '🔗',
+      label: (
+        <>
+          {r.title}
+          {owner && <span class="context-link-meta" title={owner}>{owner}</span>}
+        </>
+      ),
+    };
+  });
   const select = (id: string): void => {
     const ref = links.find((r) => r.id === id);
     if (ref) open(ref.intent);
