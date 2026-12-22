@@ -1,7 +1,8 @@
 // タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
+import type { RefObject } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { StartButton, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
-import { activeWorkspace, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus, taskOrder, windowContext } from '@durun-os/system';
+import { activeWorkspace, flashBeyond, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus, taskOrder, windowContext } from '@durun-os/system';
 import { AttentionCount, MarkIcon, markTitle, useMarks } from './attention.tsx';
 import { useContextNames } from './contextNames.ts';
 import { dispatch, iconOf, markSwitch, titleOf, useSetting } from './ctx.ts';
@@ -83,6 +84,40 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
 };
 
 /**
+ * 帯の段送り。手前の窓のボタンが隠れた段にあると、どれが手前か分からないので、その段まで送る。
+ * ボタンの段は、手前の窓・並び・帯の幅のどれが変わっても移るので、そのたびに送り直す。
+ * 返す値は、隠れた段に点滅しているボタンがある向きのクラス名。
+ */
+const useTaskRows = (bar: RefObject<HTMLDivElement>, top: string | undefined, order: string): string => {
+  const [beyond, setBeyond] = useState('');
+  const look = (): void => {
+    const el = bar.current;
+    if (!el) return;
+    const box = el.getBoundingClientRect();
+    const tasks = [...el.children].map((b) => {
+      const r = b.getBoundingClientRect();
+      return { top: r.top - box.top, bottom: r.bottom - box.top, flashing: b.classList.contains('is-flashing') };
+    });
+    const { up, down } = flashBeyond(tasks, box.height);
+    setBeyond(`${up ? ' is-flash-up' : ''}${down ? ' is-flash-down' : ''}`);
+  };
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return undefined;
+    const reveal = new ResizeObserver(() => el.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' }));
+    reveal.observe(el);
+    el.addEventListener('scroll', look);
+    return () => {
+      reveal.disconnect();
+      el.removeEventListener('scroll', look);
+    };
+  }, [top, order]);
+  // 点滅の始まりと終わりは描き直しで届くので、描くたびに見る。
+  useEffect(look);
+  return beyond;
+};
+
+/**
  * 今のデスクトップの根が自由配置なら、枠ごとのボタンを出す。押すと XP と同じく、手前に出す・最小化・戻すを切り替える。
  * 同じコンテキストの窓はボタンを隣に寄せ、手前に出すときはまとめて出す（ステージマネージャの組）。
  */
@@ -94,19 +129,12 @@ const Tasks = ({ doc }: { doc: LayoutDoc }) => {
   const free = root?.kind === 'container' && root.layout === 'free' ? (root.props as FreeProps) : undefined;
   const top = free?.order.filter((c) => !free.minimized?.includes(c)).at(-1);
   const bar = useRef<HTMLDivElement>(null);
-  // 手前の窓のボタンが隠れた段にあると、どれが手前か分からないので、その段まで送る。
-  // 幅が変わると段の割り振りも変わるので、大きさの変化でも送り直す。
-  useEffect(() => {
-    const el = bar.current;
-    if (!el) return undefined;
-    const reveal = new ResizeObserver(() => el.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' }));
-    reveal.observe(el);
-    return () => reveal.disconnect();
-  }, [top]);
+  const order = root?.kind === 'container' && free ? taskOrder(doc, root.children) : [];
+  const beyond = useTaskRows(bar, top, order.join());
   if (root?.kind !== 'container' || !free) return <div class="tasks" />;
   return (
-    <div class="tasks" ref={bar} style={{ '--tasks': root.children.length }}>
-      {taskOrder(doc, root.children).map((c) => {
+    <div class={`tasks${beyond}`} ref={bar} style={{ '--tasks': root.children.length }}>
+      {order.map((c) => {
         const min = free.minimized?.includes(c);
         const mark = markUnder(doc, c, marks);
         return (

@@ -39,3 +39,9 @@ export const raisedOrder = (doc: LayoutDoc, props: FreeProps, child: string, gro
   const along = context === undefined ? [] : others.filter((c) => !props.minimized?.includes(c) && windowContext(doc, c) === context);
   return [...others.filter((c) => !along.includes(c)), ...along, child];
 };
+
+/** タスクバーの帯の見えている段から外れたボタンに、点滅しているものがあるか。top と bottom は帯の上端からの位置。 */
+export const flashBeyond = (tasks: readonly { top: number; bottom: number; flashing: boolean }[], height: number): { up: boolean; down: boolean } => {
+  const flashing = tasks.filter((t) => t.flashing);
+  return { up: flashing.some((t) => t.bottom <= 0), down: flashing.some((t) => t.top >= height) };
+};

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { ContextSummary } from '@durun-os/sdk';
 import { followContextNames } from '../src/contexts.ts';
 import { reduce, UNDOABLE, validate } from '../src/layout.ts';
-import { hasConversation, taskOrder, windowContext } from '../src/taskbar.ts';
+import { flashBeyond, hasConversation, taskOrder, windowContext } from '../src/taskbar.ts';
 import type { ContainerNode, FreeProps, LayoutDoc, LayoutNode } from '../src/types.ts';
 
 const leaf = (id: string, context?: string, app = 'doc'): LayoutNode => ({ id, kind: 'leaf', app, intent: { action: 'view', type: app, ...(context ? { context } : {}) } });
@@ -73,4 +73,12 @@ test('コンテキストの名前は、全量と差分に追従する', () => {
     (names) => (got = names),
   );
   assert.deepEqual([...got], [['k', '請求の直し']]);
+});
+
+test('見えている段より上か下に点滅しているボタンがあるかを、向きごとに答える', () => {
+  const height = 28;
+  const row = (n: number, flashing: boolean) => ({ top: n * height + 3, bottom: n * height + 25, flashing });
+  assert.deepEqual(flashBeyond([row(0, true), row(1, false)], height), { up: false, down: false }, '見えている段は数えない');
+  assert.deepEqual(flashBeyond([row(-1, true), row(0, false), row(1, false)], height), { up: true, down: false });
+  assert.deepEqual(flashBeyond([row(-2, false), row(0, true), row(2, true)], height), { up: false, down: true });
 });

@@ -12,6 +12,8 @@
   --window: #fff;
   --hilite: #316ac5;
   --hilite-text: #fff;
+  /* 点滅が残す色。見てほしい窓があることを、ボタンのほかの所にも出すときに使う。 */
+  --flash: #f59c34;
   --link: #0066cc;
   --sep-dark: #aca899;
   --sep-light: #fff;
