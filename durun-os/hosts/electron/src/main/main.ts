@@ -223,8 +223,9 @@ const contexts = createContextWindows({
   apply: (a) => apply(a),
 });
 
-/** OSC の受信口はサーバーが持つので、ポートの設定をサーバーへ知らせる。MIDI は画面が設定を直接読む。 */
-const applyDeviceSettings = (): void => {
+/** サーバーが使う設定を知らせる。OSC の受信口と、会話を足すときの上限はサーバーが持つ。MIDI は画面が設定を直接読む。 */
+const applyServerSettings = (): void => {
+  link.setContextLimits({ maxDepth: Number(settings.get('conversations.addDepth')), maxRunning: Number(settings.get('conversations.maxRunning')) });
   link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
   link.setOscStates({ to: String(settings.get('devices.oscReply') ?? '') });
 };
@@ -245,10 +246,10 @@ const registerIpc = (): void => {
   // 値が変わったら、外へ出した窓を含む全部の画面へ配る。書いた画面にも返し、どの画面も同じ値から描く。
   ipcMain.on('settings:declare', (_e, apps: Pick<AppManifest, 'id' | 'settings'>[]) => settings.declare(apps));
   ipcMain.on('settings:set', (_e, key: string, value: SettingValue) => {
-    if (settings.set(key, value)) (broadcast('settings', settings.doc()), applyDeviceSettings(), attention.view());
+    if (settings.set(key, value)) (broadcast('settings', settings.doc()), applyServerSettings(), attention.view());
   });
   ipcMain.on('settings:reset', (_e, key: string) => {
-    if (settings.reset(key)) (broadcast('settings', settings.doc()), applyDeviceSettings(), attention.view());
+    if (settings.reset(key)) (broadcast('settings', settings.doc()), applyServerSettings(), attention.view());
   });
   ipcMain.handle('settings:image', (_e, key: string, type: string, bytes: ArrayBuffer) => {
     const ok = settings.setImage(key, type, new Uint8Array(bytes));
@@ -492,7 +493,7 @@ void app.whenReady().then(() => {
   allowPermissions();
   serveShell();
   registerIpc();
-  applyDeviceSettings();
+  applyServerSettings();
   createWindow();
   attention.start();
   contexts.start();

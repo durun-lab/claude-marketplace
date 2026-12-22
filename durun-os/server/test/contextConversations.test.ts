@@ -234,3 +234,15 @@ test('送った後に開いた履歴でも、ストリームが返した発言�
   assert.deepEqual(page.items.map((i) => i.sender), [{ kind: 'agent', id: a.id }]);
   s.service.close();
 });
+
+test('start は深さと同時に動く数の上限で断り、人間が画面から始める会話には掛けない', async () => {
+  const s = setup();
+  const a = await s.begin();
+  const b = (await s.ok(a.id, 'start', { prompt: 'p' })).conversation as string;
+  const c = (await s.ok(b, 'start', { prompt: 'p' })).conversation as string;
+  await s.refuse(c, 'start', { prompt: 'p' }, /上限の 2 を超えます/);
+  for (let i = 3; i < 8; i++) await s.ok(a.id, 'start', { prompt: 'p' });
+  await s.refuse(a.id, 'start', { prompt: 'p' }, /8 件で、上限の 8 件/);
+  assert.equal((await s.begin()).state, 'working');
+  s.service.close();
+});
