@@ -6,11 +6,11 @@ import { useEffect, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile, type Conversation, type DiffTarget, defineApp, ListBox, type ReviewRequest, Select, TextInput, Toolbar } from '@durun-os/sdk';
 import { DiffView } from './diff.tsx';
 import { useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
-import { approveMessage, BASE_LABELS, followRequest, isRange, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, statusMark, type Writings } from './model.ts';
+import { approveMessage, BASE_LABELS, followRequest, isRange, migrateState, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, STATE_VERSION, statusMark, type Writings } from './model.ts';
 import { ApproveButton, RequestBar, useRequests } from './request.tsx';
 import './style.css';
 
-const manifest = defineApp({ id: 'review', title: '差分', icon: '🔍', capabilities: ['changes', 'sessions', 'sessions.control', 'reviews', 'storage'], stateVersion: 2, defaultSize: [820, 560] });
+const manifest = defineApp({ id: 'review', title: '差分', icon: '🔍', capabilities: ['changes', 'sessions', 'sessions.control', 'reviews', 'storage'], stateVersion: STATE_VERSION, defaultSize: [820, 560] });
 
 type Ctx = AppContext<typeof manifest, ReviewState>;
 
@@ -138,8 +138,7 @@ const View = ({ ctx, held }: { ctx: Ctx; held: Held }) => {
 
 export const reviewApp: AppModule<typeof manifest, ReviewState> = {
   manifest,
-  // 版 1 の値は、範囲と頼みの覚えが無いだけで、そのまま使える。
-  migrate: (old, from) => (from === 1 ? (old as ReviewState) : undefined),
+  migrate: migrateState,
   mount: (el, ctx) => {
     el.classList.add('review');
     const held: Held = { current: ctx.state };
