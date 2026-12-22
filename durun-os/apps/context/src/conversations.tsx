@@ -1,7 +1,7 @@
 // 会話の欄。コンテキストに属する会話の題名、状態、残量を並べ、引き継ぎ済みの会話は下に分ける。残量は表示だけに使う。
 import { useEffect, useState } from 'preact/hooks';
 import { type ContextMember, type Conversation, GroupBox } from '@durun-os/sdk';
-import { applyConversations, rowsOf } from './conversationsModel.ts';
+import { applyConversations, handedOverRows, rowsOf } from './conversationsModel.ts';
 import { HandedOver, HandoverButton } from './handover.tsx';
 import type { Ctx } from './index.tsx';
 
@@ -13,7 +13,7 @@ export const Conversations = ({ ctx, members, fail }: { ctx: Ctx; members: Conte
   return (
     <div class="context-conversations">
       <GroupBox label="会話">
-        {rows.length ? (
+        {rows.length || handedOverRows(members, list).length ? (
           <div class="context-table-scroll">
             <table class="context-table">
               <thead>

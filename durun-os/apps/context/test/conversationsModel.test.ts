@@ -29,3 +29,10 @@ test('差分は会話を丸ごと置き換えるので、使用量が無くな�
   const next = applyConversations([conv('a', { contextWindow: { used: 1, size: 10 } }), conv('b')], { upsert: [conv('a')], remove: ['b'] });
   assert.deepEqual(rowsOf([member('a'), member('b')], next), [{ id: 'a', title: 'a', state: '待機' }]);
 });
+
+test('アーカイブかゴミ箱にある会話は、引き継ぎ済みの会話も含めて出さない', () => {
+  const list = [conv('a', { place: 'archive' }), conv('b'), conv('c', { place: 'trash' })];
+  const members: ContextMember[] = [{ ...member('a'), replacedBy: 'b', leftAt: 1 }, { ...member('b'), replaces: 'a' }, member('c')];
+  assert.deepEqual(rowsOf(members, list).map((r) => r.id), ['b']);
+  assert.deepEqual(handedOverRows(members, list), []);
+});

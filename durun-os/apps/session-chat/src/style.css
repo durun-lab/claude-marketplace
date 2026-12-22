@@ -1,4 +1,4 @@
-.session-chat-main { display: flex; height: 100%; min-height: 0; background: var(--face); color: var(--text); }
+.session-chat-main { position: relative; display: flex; height: 100%; min-height: 0; background: var(--face); color: var(--text); }
 .session-chat-side { display: flex; flex: none; flex-direction: column; gap: 4px; width: clamp(150px, 30%, 230px); padding: 4px; border-right: 1px solid var(--sep-dark); }
 .session-chat-side .ui-list { flex: 1; }
 .session-chat-new { display: flex; flex-direction: column; gap: 3px; }
@@ -7,6 +7,12 @@
 .session-chat-row { flex-direction: column; align-items: stretch; gap: 0; height: auto; padding: 2px 3px; }
 .session-chat-rowtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-chat-rowmeta { font-size: 11px; opacity: 0.7; }
+.session-chat-placeops { display: flex; flex: none; flex-wrap: wrap; gap: 4px; }
+.session-chat-modal { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 8px; }
+.session-chat-modal > .ui-dialog { max-width: 380px; }
+.session-chat-discard { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.session-chat-rename { display: inline-flex; flex: 1 1 220px; align-items: center; gap: 6px; min-width: 0; }
+.session-chat-rename > :first-child { flex: 1; min-width: 0; }
 .session-chat-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .session-chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 4px 6px; border-bottom: 1px solid var(--sep-dark); }
 .session-chat-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: bold; }

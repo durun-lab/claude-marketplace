@@ -12,6 +12,8 @@ import type { Terminals } from './terminals.ts';
 import { markOf, type TurnMark, turnsAfter } from './turns.ts';
 import { createWriters, WriterBusy } from './writers.ts';
 import type { Hooks } from './hooks.ts';
+import { placedReason } from './conversationPlaces.ts';
+import { NotFound, Refused } from './refusals.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, opens, toDelivery } from './deliveryQueue.ts';
@@ -111,9 +113,7 @@ const defaultTitle = async (claudeSessionId: string, renamedOnly?: boolean): Pro
   return info?.customTitle ?? (renamedOnly ? undefined : info?.summary);
 };
 
-export class NotFound extends Error {}
-/** 今はできない操作。message が断る理由で、そのまま画面に出す。 */
-export class Refused extends Error {}
+export { NotFound, Refused };
 /** 答える相手の待ちが無い（もう答えた、またはプロセスが止まった）。 */
 export class NoPending extends Error {}
 /** 動いていない会話には割り込めない。 */
@@ -163,15 +163,17 @@ export const createConversationsControl = (deps: Deps) => {
   /** 組み立ての後に結ぶ。結ぶまでは引き継ぎの途中の会話は無い。 */
   let flow: HandoverFlow = { pending: () => false, turnEnded: () => undefined };
   // 止める会話へ流すと次の会話に渡らないので、引き継ぎの途中の発言は列で待たせ、次の会話の列へ移す。
-  const holdReason = (id: string): string | undefined => (flow.pending(id) ? `${HANDING_OVER}。次の会話に届きます` : blockedBy(id));
+  const holdReason = (id: string): string | undefined => placedReason(deps.store, id) ?? (flow.pending(id) ? `${HANDING_OVER}。次の会話に届きます` : blockedBy(id));
 
   const handoverOf = (id: string): HandoverState | undefined => {
     const next = deps.contexts.latestOf(id);
     if (next !== id) return { next: deps.store.get(next)?.title ?? next };
     return flow.pending(id) ? { pending: true } : undefined;
   };
-  /** 引き継ぎの途中か引き継ぎ済みなら、断る理由。 */
-  const handoverRefusal = (id: string): string | undefined => {
+  /** 一覧から外してあるか、引き継ぎの途中か引き継ぎ済みなら、断る理由。 */
+  const parkedRefusal = (id: string): string | undefined => {
+    const placed = placedReason(deps.store, id);
+    if (placed) return placed;
     const h = handoverOf(id);
     return h && ('next' in h ? handedOver(h.next) : HANDING_OVER);
   };
@@ -301,7 +303,9 @@ export const createConversationsControl = (deps: Deps) => {
     if (r) return r.proc;
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
-    // 起こすと同じ仕事を持つ会話が 2 つになる。起こし直しの突き合わせなど、can を見ない道もここで止める。
+    // 起こし直しの突き合わせなど、can を見ない道もここで止める。引き継ぎ済みの会話を起こすと、同じ仕事を持つ会話が 2 つになる。
+    const placed = placedReason(deps.store, id);
+    if (placed) throw new Refused(placed);
     const next = handoverOf(id);
     if (next && 'next' in next) throw new Refused(handedOver(next.next));
     const account = deps.accounts.launchEnv(deps.accounts.accountOf(id));
@@ -375,6 +379,8 @@ export const createConversationsControl = (deps: Deps) => {
     const conv = deps.store.get(id);
     if (!conv && deps.observed?.get(id)) throw new Refused('見るだけのセッションです。引き取ると送れます');
     if (!conv) throw new NotFound(id);
+    const placed = placedReason(deps.store, id);
+    if (placed) throw new Refused(placed);
     if (isReleased(deps.store, conv)) throw new Refused('端末で続けている会話です。引き取ると送れます');
     const next = handoverOf(id);
     if (next && 'next' in next) throw new Refused(handedOver(next.next));
@@ -494,7 +500,7 @@ export const createConversationsControl = (deps: Deps) => {
    */
   const switchAccount = async (id: string, account: string, opts: { confirm?: boolean } = {}): Promise<SwitchAccountResult> => {
     if (!deps.store.get(id)) throw new NotFound(id);
-    const refusal = handoverRefusal(id);
+    const refusal = parkedRefusal(id);
     if (refusal) return { ok: false, reason: refusal };
     const to = deps.accounts.get(account);
     if (!to) return { ok: false, reason: 'そのアカウントはありません' };
@@ -527,10 +533,10 @@ export const createConversationsControl = (deps: Deps) => {
   };
 
   const handover = deps.handover ?? defaultHandover(deps.platform);
-  /** 引き取りと端末で続けるの最中の会話。同じ会話への 2 つ目の手続きは断る。 */
+  /** 引き取り、端末で続ける、一覧から外す操作の最中の会話。同じ会話への 2 つ目の手続きは断る。 */
   const handing = new Set<string>();
   const once = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
-    if (handing.has(id)) throw new Refused('引き取りか端末への受け渡しの途中です');
+    if (handing.has(id)) throw new Refused('ほかの操作（引き取り、端末への受け渡し、一覧から外す操作）の途中です');
     handing.add(id);
     try {
       return await run();
@@ -630,6 +636,8 @@ export const createConversationsControl = (deps: Deps) => {
   const adopt = (id: string): Promise<Conversation> =>
     once(id, async () => {
       const table = deps.store.get(id);
+      const placed = placedReason(deps.store, id);
+      if (placed) throw new Refused(placed);
       if (table && !isReleased(deps.store, table)) throw new Refused('持つセッションです');
       const row = table ?? deps.observed?.get(id);
       if (!row) throw new NotFound(id);
@@ -726,7 +734,7 @@ export const createConversationsControl = (deps: Deps) => {
       if (!row && deps.observed?.get(id)) throw new Refused('持つセッションではありません');
       if (!row) throw new NotFound(id);
       if (isReleased(deps.store, row)) throw new Refused('もう端末で続けています');
-      const refusal = handoverRefusal(id);
+      const refusal = parkedRefusal(id);
       if (refusal) throw new Refused(refusal);
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
       if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
@@ -824,6 +832,10 @@ export const createConversationsControl = (deps: Deps) => {
     adopt,
     release,
     isAwaitingAnswer,
+    /** 会話を止めるか移す手続きを、1 つずつ走らせる。 */
+    exclusive: once,
+    /** まだ流していない発言があるか。 */
+    hasUnsent: (id: string): boolean => queue.unsent(id).length > 0,
     handoverOf,
     bindHandover: (f: HandoverFlow): void => {
       flow = f;
