@@ -135,6 +135,51 @@ test('help に読む命令と引数が出る', async () => {
   for (const word of ['context list', 'context show', 'context history', 'conversation:', 'limit:', 'before:', 'ほかのコンテキストも読める']) assert.ok(help.includes(word), word);
 });
 
+const readDoc = async (s: ReturnType<typeof setup>, args: Record<string, unknown>) => JSON.parse((await s.run(c1, 'context read-doc', args)).text);
+const addDoc = (s: ReturnType<typeof setup>, context: string, body: string) => s.contexts.addDoc(context, { title: '資料 1', body, addedBy: { kind: 'human' } }).id;
+
+test('read-doc は自分のコンテキストの資料の本文を返し、ほかのコンテキストは context を渡して読む', async () => {
+  const s = setup();
+  const own = addDoc(s, s.a, '# 本文\n2 行目');
+  const other = addDoc(s, s.b, '別の本文');
+  assert.deepEqual(await readDoc(s, { doc: own }), { doc: own, title: '資料 1', length: 9, text: '# 本文\n2 行目' });
+  assert.equal((await readDoc(s, { doc: other, context: s.b })).text, '別の本文');
+  const outside = await s.run({ sessionId: 'x' }, 'context read-doc', { doc: own, context: s.a });
+  assert.equal(outside.error, false);
+});
+
+test('read-doc は長い本文を分けて返し、offset で続きを読める', async () => {
+  const s = setup();
+  const body = 'あ'.repeat(25_000);
+  const doc = addDoc(s, s.a, body);
+  const first = await readDoc(s, { doc });
+  assert.deepEqual([first.text.length, first.length, first.offset], [10_000, 25_000, 10_000]);
+  const second = await readDoc(s, { doc, offset: first.offset, limit: 100_000 });
+  assert.deepEqual([second.text.length, second.offset], [15_000, undefined]);
+  assert.equal(first.text + second.text, body);
+  assert.equal((await readDoc(s, { doc, limit: 100_000 })).text.length, 20_000);
+});
+
+test('read-doc は 2 つの符号単位で表す文字を分けない', async () => {
+  const s = setup();
+  const doc = addDoc(s, s.a, 'a𠮟b');
+  assert.deepEqual([(await readDoc(s, { doc, limit: 2 })).text, (await readDoc(s, { doc, limit: 2 })).offset], ['a', 1]);
+  assert.deepEqual([(await readDoc(s, { doc, offset: 1, limit: 1 })).text, (await readDoc(s, { doc, offset: 1, limit: 1 })).offset], ['𠮟', 3]);
+});
+
+test('read-doc は知らない id、別のコンテキストの資料、外の参照、範囲の外の位置を断る', async () => {
+  const s = setup();
+  const own = addDoc(s, s.a, '本文');
+  const other = addDoc(s, s.b, '別');
+  const link = s.contexts.addLink(s.a, { url: 'https://example.com/1', title: 'PR', addedBy: { kind: 'human' } }).id;
+  for (const args of [{}, { doc: 'nope' }, { doc: other }, { doc: link }, { doc: own, context: 'nope' }, { doc: own, offset: 2 }, { doc: own, offset: -1 }, { doc: own, limit: 0 }]) {
+    assert.equal((await s.run(c1, 'context read-doc', args)).error, true, JSON.stringify(args));
+  }
+  assert.equal((await s.run({ sessionId: 'x' }, 'context read-doc', { doc: own })).error, true);
+  const help = (await s.run(c1, 'context help')).text;
+  for (const word of ['context read-doc', 'doc:', 'offset:', '最大 20000']) assert.ok(help.includes(word), word);
+});
+
 test('MCP の URL に入れた会話の id で呼び手を決める', () => {
   assert.equal(mcpUrl(7340, 'c 1'), 'http://127.0.0.1:7340/mcp/c%201');
   assert.equal(conversationInPath('/mcp/c%201'), 'c 1');

@@ -16,6 +16,9 @@ const NOT_OWNED = 'durun-os が起動した会話からだけ呼べます。こ�
 // 1 回の答えがコンテキストウィンドウを大きく埋めないように、件数を絞る。
 const HISTORY_LIMIT = 30;
 const HISTORY_MAX = 200;
+// 資料の本文の 1 回分の文字数。日本語は 1 文字が約 1 トークンなので、上限は Claude Code の MCP の答えの上限（25,000 トークン）に収める。
+const DOC_LIMIT = 10_000;
+const DOC_MAX = 20_000;
 
 type Deps = {
   contexts: Contexts;
@@ -73,6 +76,32 @@ const history =
     const next = read.hasMore ? read.items[0]?.seq : undefined;
     const m = contexts.memberOf(id);
     return text(JSON.stringify({ conversation: id, title: titleOf(id), ...(m?.replaces ? { replaces: m.replaces } : {}), ...(m?.replacedBy ? { replacedBy: m.replacedBy } : {}), messages: messagesOf(read.items), ...(next === undefined ? {} : { before: next }) }, null, 2));
+  };
+
+/** offset から limit 文字までの終わりの位置。2 つの符号単位で表す文字は分けない。 */
+const sliceEnd = (body: string, offset: number, limit: number): number => {
+  const end = Math.min(offset + limit, body.length);
+  if (end === body.length || (body.codePointAt(end - 1) ?? 0) <= 0xffff) return end;
+  return end - 1 > offset ? end - 1 : end + 1;
+};
+
+const readDoc =
+  ({ contexts }: Deps) =>
+  async (caller: Caller, args: Record<string, unknown>): Promise<ToolResult> => {
+    const context = str(args.context) ?? ownContext(contexts, caller);
+    if (!context) return text(`context を渡してください。${NOT_OWNED}`, true);
+    const id = str(args.doc);
+    if (!id) return text('doc（資料の id）を渡してください。context show の docs で分かります。', true);
+    const offset = int(args.offset, 0, 0);
+    const limit = int(args.limit, DOC_LIMIT, 1);
+    if (offset === null || limit === null) return text('offset は 0 以上、limit は 1 以上の整数で渡してください。', true);
+    const found = contexts.doc(context, id);
+    if (!found) return text(`コンテキスト ${context} に資料 ${id} はありません。context show の docs で id を確かめてください。`, true);
+    const { body } = found;
+    const from = offset ?? 0;
+    if (from > 0 && from >= body.length) return text(`offset は本文の長さ ${body.length} より小さくしてください。`, true);
+    const end = sliceEnd(body, from, Math.min(limit ?? DOC_LIMIT, DOC_MAX));
+    return text(JSON.stringify({ doc: id, title: found.ref.title, length: body.length, text: body.slice(from, end), ...(end < body.length ? { offset: end } : {}) }, null, 2));
   };
 
 const show =
@@ -145,6 +174,18 @@ export const contextCommands = (deps: Deps): Command[] => [
     summary: 'コンテキストの要約（名前、目的、会話、同じ作業フォルダで動く会話、資料の題名、外の参照の題名と URL と担当、タスク、決めたこと、メモ）を JSON で返す。ほかのコンテキストも読める',
     args: { context: 'コンテキストの id。省くと自分の会話のコンテキスト' },
     run: show(deps),
+  },
+  {
+    scope: CONTEXT_SCOPE,
+    verb: 'read-doc',
+    summary: '資料の本文を JSON で返す。ほかのコンテキストの資料も読める。長い本文は分けて返し、続きがあれば次の位置（offset）も返す',
+    args: {
+      doc: '資料の id（show の docs で分かる）',
+      context: '資料があるコンテキストの id。省くと自分の会話のコンテキスト',
+      offset: '読み始める位置（文字数）。続きを読むときは、前の答えの offset を渡す。省くと先頭から',
+      limit: `読む文字数の上限。省くと ${DOC_LIMIT}、最大 ${DOC_MAX}`,
+    },
+    run: readDoc(deps),
   },
   {
     scope: CONTEXT_SCOPE,

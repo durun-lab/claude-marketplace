@@ -2,7 +2,7 @@
 import { Button, type Conversation, type Delivery, TextArea } from '@durun-os/sdk';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Sessions } from './hooks.ts';
-import { applyDelivery, heldOf, type HeldDelivery, holdReasons, lostEdit, reasonOf, senderLabel } from './model.ts';
+import { applyDelivery, heldOf, type HeldDelivery, holdReasons, lostEdit, senderLabel } from './model.ts';
 
 /** 会話の送信の今の状態。購読は外せないので、会話を替えたら前の会話の分は捨てる。 */
 export const useDeliveries = (sessions: Sessions, id: string): Delivery[] => {
@@ -73,7 +73,7 @@ export const HeldList = ({ c, all, list, sessions, fill }: HeldListProps) => {
     setBusy(true);
     setError('');
     op()
-      .then(then, (e: Error) => setError(reasonOf(e)))
+      .then(then, (e: Error) => setError(e.message))
       .finally(() => setBusy(false));
   };
   const close = (): void => setEditing(undefined);

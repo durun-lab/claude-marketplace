@@ -5,7 +5,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { QuestionForm } from './ask.tsx';
 import { HANDOVER_HELP } from './handover.tsx';
 import type { Sessions } from './hooks.ts';
-import { accountLabel, hookDetail, hookLabel, MODEL_ALIASES, MODEL_OTHER, modelChoice, ownerLabel, PERMISSION_MODES, reasonOf, startOptions, stateLabel, whyNot } from './model.ts';
+import { accountLabel, hookDetail, hookLabel, MODEL_ALIASES, MODEL_OTHER, modelChoice, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
 const newClientId = (): string => crypto.randomUUID();
 
@@ -14,7 +14,7 @@ type Fail = (message: string) => void;
 /** 失敗は画面の 1 か所に出す。 */
 const guarded = (fail: Fail, run: () => Promise<unknown>): void => {
   fail('');
-  run().catch((e: Error) => fail(reasonOf(e)));
+  run().catch((e: Error) => fail(e.message));
 };
 
 export const Head = ({ c, accounts, title }: { c: Conversation; accounts: Account[]; title: ComponentChildren }) => {

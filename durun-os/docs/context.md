@@ -398,6 +398,7 @@ export type ContextsControl = {
 | `list` | — | コンテキストの一覧を読む | 読める | — |
 | `show` | `context` | 要約を読む。`name`・`goal`・`state`・`conversations`（題名、役割、状態、作業フォルダ、自分かどうか、引き継ぎの `replaces`・`replacedBy`）・`sharedCwd`・`docs`・`links`（URL と担当）・`progress`・`tasks`・`decisions`・`notes` | 読める | `list_sessions`・`list_tasks`・`ticket_sessions` |
 | `history` | `conversation`、`limit`、`before` | 会話の発言を読む。引き継いだ前の会話も読め、`replaces`・`replacedBy` で前と次の会話が分かる | 読める | — |
+| `read-doc` | `doc`、`context`、`offset`、`limit` | 資料の本文を読む。長ければ分けて返し、続きの `offset` を付ける | 読める | — |
 | `open` | `title`、`body` | 本文を資料として足して葉を開く | 断る | `present` |
 | `link` | `url`、`title`、`claim` | 外の参照を足す。担当を取る | 断る | `set_task` の jira、バッジ |
 | `set-tasks` | `tasks` | タスクを足す・変える | 断る | `create_tasks`・`update_tasks` |
