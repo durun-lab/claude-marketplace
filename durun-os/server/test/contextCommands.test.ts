@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Intent } from '@durun-os/sdk';
+import type { HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { type Caller, createRegistry } from '../src/commands.ts';
 import { contextCommands } from '../src/contextCommands.ts';
@@ -17,14 +18,16 @@ const setup = (reply: HostReply = { text: 'ok' }) => {
   const contexts = createContexts({ store: createContextStore(db), bus: createBus({ epoch: 'e' }), docs: memoryDocFiles() });
   const opened: { intent: Intent; by: string }[] = [];
   const titles: Record<string, string> = { c1: '一つ目', c2: '二つ目' };
-  const registry = createRegistry(contextCommands({ contexts, open: async (intent, by) => (opened.push({ intent, by }), reply), titleOf: (id) => titles[id] }));
+  const pages: Record<string, HistoryPage> = {};
+  const read: { id: string; opts: PageOptions }[] = [];
+  const registry = createRegistry(contextCommands({ contexts, open: async (intent, by) => (opened.push({ intent, by }), reply), titleOf: (id) => titles[id], history: async (id, opts) => (read.push({ id, opts }), pages[id]) }));
   const a = contexts.attach('c1', { name: '仕事 A', startedBy: { kind: 'human' } });
   const b = contexts.attach('c2', { name: '仕事 B', startedBy: { kind: 'human' } });
   const run = async (caller: Caller, command: string, args: Record<string, unknown> = {}) => {
     const r = await registry.run(caller, command, args);
     return { error: r.isError === true, text: r.content.map((c) => (c.type === 'text' ? c.text : '')).join('') };
   };
-  return { contexts, opened, run, a, b };
+  return { contexts, opened, run, a, b, pages, read };
 };
 
 const c1: Caller = { sessionId: 's1', conversation: 'c1' };
@@ -70,6 +73,66 @@ test('show は自分のコンテキストの要約を返し、ほかのコンテ
   assert.deepEqual(other.conversations, [{ id: 'c2', title: '二つ目' }]);
   assert.equal((await s.run({ sessionId: 'x' }, 'context show')).error, true);
   assert.equal((await s.run(c1, 'context show', { context: 'nope' })).error, true);
+});
+
+test('list はすべてのコンテキストの一覧を返し、コンテキストに属さない呼び手も読める', async () => {
+  const s = setup();
+  const got = JSON.parse((await s.run({ sessionId: 'x' }, 'context list')).text);
+  assert.deepEqual(got, s.contexts.list());
+  assert.deepEqual(got.map((c: { id: string }) => c.id).sort(), [s.a, s.b].sort());
+});
+
+const item = (seq: number, kind: Item['kind'], parts: Item['parts'], sender?: Item['sender']): Item => ({ id: `i${seq}`, seq, kind, at: 0, parts, ...(sender ? { sender } : {}) });
+const say = (t: string): Item['parts'] => [{ type: 'text', text: t }];
+const AT = '1970-01-01T00:00:00.000Z';
+
+test('history は本文のある発言だけを返し、続きがあれば before を付ける', async () => {
+  const s = setup();
+  s.pages.c2 = {
+    items: [
+      item(4, 'user', say('頼む'), { kind: 'human' }),
+      item(5, 'assistant', [{ type: 'thinking', text: '考え' }, { type: 'toolUse', id: 't', name: 'Bash', input: {} }]),
+      item(6, 'tool', [{ type: 'toolResult', toolUseId: 't', text: '結果' }]),
+      item(7, 'assistant', say('できた')),
+      item(8, 'user', say('次も'), { kind: 'agent', id: 'c1' }),
+    ],
+    hasMore: true,
+    rev: 0,
+  };
+  const r = await s.run(c1, 'context history', { conversation: 'c2' });
+  assert.deepEqual(JSON.parse(r.text), {
+    conversation: 'c2',
+    title: '二つ目',
+    messages: [
+      { who: 'user', at: AT, text: '頼む' },
+      { who: 'assistant', at: AT, text: 'できた' },
+      { who: 'user', from: { kind: 'agent', id: 'c1' }, at: AT, text: '次も' },
+    ],
+    before: 4,
+  });
+});
+
+test('history は会話を省くと呼び手の会話を読み、limit と before を読み手に渡す', async () => {
+  const s = setup();
+  s.pages.c1 = { items: [], hasMore: false, rev: 0 };
+  assert.equal(JSON.parse((await s.run(c1, 'context history')).text).before, undefined);
+  await s.run(c1, 'context history', { limit: '5', before: 0 });
+  await s.run(c1, 'context history', { limit: 1000 });
+  assert.deepEqual(s.read, [{ id: 'c1', opts: { limit: 30 } }, { id: 'c1', opts: { limit: 5, before: 0 } }, { id: 'c1', opts: { limit: 200 } }]);
+});
+
+test('history は知らない会話、コンテキストに属さない会話、整数でない位置を断る', async () => {
+  const s = setup();
+  s.pages.outside = { items: [], hasMore: false, rev: 0 };
+  for (const args of [{ conversation: 'nope' }, { conversation: 'outside' }, { limit: 0 }, { limit: 'x' }, { before: -1 }, { before: 1.5 }]) assert.equal((await s.run(c1, 'context history', args)).error, true, JSON.stringify(args));
+  assert.equal((await s.run({ sessionId: 'x' }, 'context history')).error, true);
+  assert.equal(s.read.length, 0);
+});
+
+test('help に読む命令と引数が出る', async () => {
+  const s = setup();
+  const help = (await s.run(c1, 'context help')).text;
+  for (const word of ['context list', 'context show', 'context history', 'conversation:', 'limit:', 'before:', 'ほかのコンテキストも読める']) assert.ok(help.includes(word), word);
 });
 
 test('MCP の URL に入れた会話の id で呼び手を決める', () => {
