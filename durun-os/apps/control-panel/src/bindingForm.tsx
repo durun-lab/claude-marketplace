@@ -10,7 +10,7 @@ type OnActive = (key: string | undefined) => void;
 export const BINDING_HELP = [
   { key: 'bindings.command', title: 'コマンド', help: '入力が届いたときに呼ぶコマンド。' },
   { key: 'bindings.args', title: '引数', help: 'コマンドに渡す値。「入力の値」にすると、つまみやフェーダーの位置を引数の範囲に合わせて渡す。' },
-  { key: 'bindings.input', title: '入力', help: 'キー、マウス、MIDI、OSC のどれか。MIDI のチャンネルと機器は、空ならどれにも当たる。機器はポートの名前の一部でよい。' },
+  { key: 'bindings.input', title: '入力', help: '「取り込み」を押すと、次に押したキーや動かした機器の入力が入る（Esc で中止）。MIDI と OSC は「入力機器」で有効にしておく。MIDI のチャンネルと機器は、空ならどれにも当たる。機器はポートの名前の一部でよい。' },
   { key: 'bindings.when', title: '条件', help: 'この式が真のときだけ効く。使える名前は inputFocus（入力欄にいる）、outerWindow（外へ出した窓）、desktopCount、desktopIndex。空ならいつも効く。' },
 ] as const;
 type HelpKey = (typeof BINDING_HELP)[number]['key'];
@@ -99,10 +99,14 @@ const MidiInput = ({ input, onChange }: { input: Extract<InputSpec, { kind: 'mid
     <>
       <Select width={KIND_WIDTH} value={input.msg} options={[{ value: 'note', label: 'ノート' }, { value: 'cc', label: 'CC' }]} onChange={(msg) => onChange({ ...input, msg: msg as 'note' | 'cc' })} />
       <NumberInput value={input.number} onChange={(number) => onChange({ ...input, number: number ?? 0 })} />
-      <span>チャンネル</span>
-      <NumberInput value={channel} onChange={(v) => set({ channel: v })} />
-      <span>機器</span>
-      <TextInput value={device ?? ''} onInput={(v) => set({ device: v })} width={150} />
+      <span class="control-panel-pair">
+        チャンネル
+        <NumberInput value={channel} onChange={(v) => set({ channel: v })} />
+      </span>
+      <span class="control-panel-pair">
+        機器
+        <TextInput value={device ?? ''} onInput={(v) => set({ device: v })} width={150} />
+      </span>
     </>
   );
 };
@@ -114,11 +118,13 @@ const KINDS = [
   { value: 'osc', label: 'OSC' },
 ];
 
-const InputRow = ({ value, onChange, onActive }: EditProps & { onActive: OnActive }) => {
+const InputRow = ({ value, onChange, learning, onLearn, onActive }: EditProps & Pick<FormProps, 'learning' | 'onLearn' | 'onActive'>) => {
   const input = value.input;
   const set = (i: InputSpec): void => onChange(withInput(value, i));
   return (
     <Row id="bindings.input" onActive={onActive}>
+      <Button onClick={onLearn}>{learning ? '中止' : '取り込み'}</Button>
+      {learning && <span role="status">入力待ち</span>}
       <Select value={input.kind} options={KINDS} width={KIND_WIDTH} onChange={(kind) => set(blankInput[kind] as InputSpec)} />
       {input.kind === 'key' && <TextInput value={input.key} onInput={(key) => set({ kind: 'key', key })} placeholder="ctrl+alt+right" width={150} />}
       {input.kind === 'mouse' && <Select width={KIND_WIDTH} value={input.button} options={[{ value: 'back', label: '戻る' }, { value: 'forward', label: '進む' }]} onChange={(b) => set({ kind: 'mouse', button: b as 'back' | 'forward' })} />}
@@ -136,10 +142,13 @@ type FormProps = EditProps & {
   conflicts: readonly string[];
   dirty: boolean;
   onSave: () => void;
+  /** 次の入力を待っているか。 */
+  learning: boolean;
+  onLearn: () => void;
   onActive: OnActive;
 };
 
-export const BindingForm = ({ value, onChange, commands, problem, conflicts, dirty, onSave, onActive }: FormProps) => {
+export const BindingForm = ({ value, onChange, commands, problem, conflicts, dirty, onSave, learning, onLearn, onActive }: FormProps) => {
   const args = commands.find((c) => c.id === value.command)?.args ?? [];
   const options = commands.map((c) => ({ value: c.id, label: commandTitle(c) }));
   if (!commands.some((c) => c.id === value.command)) options.unshift({ value: value.command, label: value.command });
@@ -156,7 +165,7 @@ export const BindingForm = ({ value, onChange, commands, problem, conflicts, dir
         {args.map((a) => (
           <ArgRow key={a.name} arg={a} value={value} onChange={onChange} onActive={onActive} />
         ))}
-        <InputRow value={value} onChange={onChange} onActive={onActive} />
+        <InputRow value={value} onChange={onChange} learning={learning} onLearn={onLearn} onActive={onActive} />
         <Row id="bindings.when" onActive={onActive}>
           <TextInput
             value={value.when ?? ''}

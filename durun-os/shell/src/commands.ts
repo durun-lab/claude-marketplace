@@ -1,5 +1,5 @@
 // シェルからコマンドを呼ぶ窓口と、キーボードの入力を割り当て表へ通す入口。
-import { activeWorkspace, appOf, apps, type Caller, chordOf, type ContextKeys, currentBindings, frontLeaves, invokeCommand, resolveBinding, findCommand, runCommand, type MouseButton, type SystemCtx } from '@durun-os/system';
+import { activeWorkspace, appOf, apps, type Caller, chordOf, type ContextKeys, currentBindings, frontLeaves, invokeCommand, offerInput, offerKey, resolveBinding, findCommand, runCommand, type MouseButton, type SystemCtx } from '@durun-os/system';
 import { dispatch, markSwitch, outerWin, shellState } from './ctx.ts';
 
 /** マウスの進む・戻るを処理している間だけ、マウスの下の葉を持つ。 */
@@ -30,7 +30,9 @@ export const contextKeysFor = (target: EventTarget | null): ContextKeys => {
 
 /** キーを割り当て表で引いてコマンドを呼ぶ。効いたら真（呼び元が既定の動きを止める）。 */
 export const handleKey = (e: KeyboardEvent): boolean => {
-  const hit = resolveBinding(currentBindings(), { kind: 'key', key: chordOf(e) }, contextKeysFor(e.target), findCommand);
+  const chord = chordOf(e);
+  if (offerKey(chord)) return true;
+  const hit = resolveBinding(currentBindings(), { kind: 'key', key: chord }, contextKeysFor(e.target), findCommand);
   return !!hit && runCommand(hit.command, hit.args, systemCtx, HUMAN);
 };
 
@@ -43,7 +45,7 @@ export const handleMouse = (button: MouseButton, leafId: string | undefined, tar
   const now = Date.now();
   const dup = lastMouse.button === button && now - lastMouse.at < MOUSE_DEDUPE_MS;
   lastMouse = { button, at: now };
-  if (dup) return true;
+  if (dup || offerInput({ kind: 'mouse', button })) return true;
   const hit = resolveBinding(currentBindings(), { kind: 'mouse', button }, contextKeysFor(target), findCommand);
   if (!hit) return false;
   pointer = leafId;

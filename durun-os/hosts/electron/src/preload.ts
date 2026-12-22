@@ -88,6 +88,12 @@ const api: ShellApi = {
     set: (list) => ipcRenderer.send('bindings:set', list),
     onChange: (fn) => on('bindings', fn),
   },
+  devices: {
+    learn: (waiting) => ipcRenderer.send('learn:wait', waiting),
+    got: (input) => ipcRenderer.send('learn:got', input),
+    onWaiting: (fn) => on('learn:waiting', fn),
+    onInput: (fn) => on('learn:input', fn),
+  },
   win: {
     drag: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drag', id, x, y, ox, oy, plain),
     drop: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drop', id, x, y, ox, oy, plain),

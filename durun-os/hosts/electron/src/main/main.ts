@@ -18,6 +18,7 @@ import { createContextWindows } from './contexts.ts';
 import { createDevLink } from './devLink.ts';
 import { listDir, rootsOf } from './files.ts';
 import { devIndexHtml } from './devAssets.ts';
+import { createLearnLink } from './learnLink.ts';
 import { createOuters } from './outer.ts';
 import { createOsCalls } from './osCalls.ts';
 import { launchOsTerminal } from './osTerminal.ts';
@@ -255,6 +256,7 @@ const registerIpc = (): void => {
     if (ok) broadcast('settings', settings.doc());
     return ok;
   });
+  createLearnLink(() => win?.webContents);
   ipcMain.on('bindings:set', (_e, rows: unknown) => (bindings.set(rows), broadcast('bindings', bindings.list())));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.handle('attention', () => attention.marks());

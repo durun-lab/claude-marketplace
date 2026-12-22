@@ -1,12 +1,21 @@
 // MIDI と OSC の入力を割り当て表へ通し、コマンドの状態を MIDI の LED へ返す。ホストの窓の画面だけが持つ（外へ出した窓は持たない）。
-import { type Caller, type ContextKeys, createMidi, currentBindings, dispatchDeviceInput, type InputEvent, ledWants, type MidiAccessLike, onBindings, onSettings, setting } from '@durun-os/system';
+import { type Caller, type ContextKeys, createMidi, currentBindings, dispatchDeviceInput, type InputEvent, learnedInput, ledWants, type MidiAccessLike, onBindings, onSettings, setting } from '@durun-os/system';
 import { askConfirm } from './Confirm.tsx';
 import { contextKeysFor, systemCtx } from './commands.ts';
 import { outerWin } from './ctx.ts';
 
 const keys = (): ContextKeys => contextKeysFor(document.activeElement);
 
+/** 割り当ての画面が次の入力を待っている間は真。 */
+let waiting = false;
+
 const dispatchInput = (ev: InputEvent, caller: Caller): void => {
+  if (waiting) {
+    const input = learnedInput(ev);
+    if (!input) return;
+    waiting = false;
+    return window.shell.devices.got(input);
+  }
   void dispatchDeviceInput(currentBindings(), ev, keys(), systemCtx, caller, askConfirm).catch((e: unknown) => console.error('機器の入力を処理できません', e));
 };
 
@@ -56,6 +65,7 @@ const startMidi = (): void => {
 export const startDevices = (): void => {
   if (outerWin() !== undefined) return;
   startMidi();
+  window.shell.devices.onWaiting((on) => void (waiting = on));
   window.shell.bus.onMessage((m) => {
     if (m.kind === 'osc') dispatchInput({ kind: 'osc', address: m.address, value: m.value }, { kind: 'device', id: 'osc' });
   });

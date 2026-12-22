@@ -12,6 +12,7 @@ export { appBusApi, type BusClient, createBusClient } from './bus.ts';
 export * from './settings.ts';
 export * from './bindings.ts';
 export { currentBindings, onBindings, startBindings } from './bindingsClient.ts';
+export { learnedInput, offerInput, offerKey } from './learn.ts';
 export * from './mouse.ts';
 export { imageUrl, onSettings, setting, startSettings } from './settingsClient.ts';
 export { MAX_COLS } from './containers.ts';

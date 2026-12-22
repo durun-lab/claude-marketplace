@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { Marks } from './attention.ts';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
@@ -268,6 +268,14 @@ export type ShellApi = {
   bindings: {
     set: (list: Binding[]) => void;
     onChange: (fn: (list: Binding[]) => void) => void;
+  };
+  /** 入力の取り込み。待つ画面が learn(true) を送り、MIDI と OSC を受けるホストの窓の画面が got で返す。 */
+  devices: {
+    learn: (on: boolean) => void;
+    got: (input: InputSpec) => void;
+    /** ホストの窓の画面だけに届く。真の間は、機器の入力でコマンドを呼ばずに got へ渡す。 */
+    onWaiting: (fn: (on: boolean) => void) => void;
+    onInput: (fn: (input: InputSpec) => void) => void;
   };
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
   win: {

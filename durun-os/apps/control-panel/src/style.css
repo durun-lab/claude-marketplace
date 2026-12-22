@@ -15,6 +15,7 @@
 .control-panel-label.is-short { width: 5em; }
 .control-panel-parts { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .control-panel-parts .ui-select { max-width: 100%; }
+.control-panel-pair { display: inline-flex; align-items: center; gap: 6px; }
 .control-panel-buttons { display: flex; gap: 8px; }
 .control-panel-conflict { overflow-wrap: anywhere; }
 .control-panel-table.ui-list { display: flex; height: 180px; overflow: hidden; }

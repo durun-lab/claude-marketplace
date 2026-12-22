@@ -2,6 +2,7 @@
 import type { BindableCommand, Binding, BindingRow, BindingsHost } from '@durun-os/sdk';
 import { bindingConflicts, bindingProblem, bindingRows, removeBinding, restoreBinding, rowId, saveBinding } from './bindings.ts';
 import { allCommands, bindingOverrides, bindingTable, type Command, findCommand, setBindingOverrides, withAppKeys } from './commands.ts';
+import { offerInput, startLearn } from './learn.ts';
 import { DEFAULT_BINDINGS, DEFAULT_DEVICE_BINDINGS } from './systemCommands.ts';
 
 // 読み込みの順によっては systemCommands.ts がまだ評価の途中なので、使うときに読む。
@@ -19,6 +20,7 @@ const adopt = (list: readonly Binding[]): void => {
 export const startBindings = (initial: readonly Binding[]): void => {
   setBindingOverrides(initial);
   window.shell.bindings.onChange(adopt);
+  window.shell.devices.onInput((input) => void offerInput(input));
 };
 
 /** 割り当てが変わったら呼ぶ。戻り値で解除する。 */
@@ -61,6 +63,11 @@ export const bindingsHost = (register: (dispose: () => void) => void, appTitle: 
     restore: (id) => {
       const row = rowOf(id);
       if (row?.removed) write(restoreBinding(bindingOverrides(), row));
+    },
+    learn: (fn) => {
+      const stop = startLearn(fn);
+      register(stop);
+      return stop;
     },
     onChange: (fn) => register(onBindings(fn)),
   };
