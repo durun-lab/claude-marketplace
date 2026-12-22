@@ -329,6 +329,7 @@ const registerIpc = (): void => {
   const changesPath = (id: string, sub: string, q: Record<string, string>): string => `${CHANGES_PATHS.prefix}${encodeURIComponent(id)}${sub}?${new URLSearchParams(q)}`;
   ipcMain.handle('changes:list', (_e, id: string, base: string) => link.conversations('GET', changesPath(id, '', { base })));
   ipcMain.handle('changes:file', (_e, id: string, base: string, path: string) => link.conversations('GET', changesPath(id, '/file', { base, path })));
+  ipcMain.handle('changes:branches', (_e, id: string) => link.conversations('GET', changesPath(id, '/refs', {})));
   ipcMain.handle('reviews:answer', (_e, id: string, msg: SendMessage) => link.conversations('POST', `${REVIEW_PATHS.prefix}${encodeURIComponent(id)}/answer`, msg));
   ipcMain.handle('files:list', (_e, path: string) => listDir(path));
   ipcMain.handle('files:roots', () => rootsOf(process.platform, homedir()));
