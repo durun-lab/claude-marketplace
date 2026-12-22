@@ -1,8 +1,7 @@
 // 持つセッションのストリーム（SDKMessage）を、会話ログと同じ Item に揃える。
 // assistant は API のメッセージの id を項目の id にするので、会話ログから読み直しても同じ項目に重なる。
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ContextWindow, Part } from '@durun-os/sdk/sessions';
-import { contextWindowOf, reportedSizeOf, type Used, usedOf } from './contextWindow.ts';
+import type { Part } from '@durun-os/sdk/sessions';
 import { type ItemBody, itemOfLine, partOf, partsOf } from './transcript.ts';
 
 /** ストリームから分かったこと。driver がそのまま利用者へ渡す。 */
@@ -14,8 +13,6 @@ export type StreamEvent =
   /** 自分で uuid を付けて流した発言が、ストリームに返ってきた。 */
   | { kind: 'accepted'; uuid: string }
   | { kind: 'result'; ok: boolean; error?: string }
-  /** コンテキストウィンドウの使用量。value が無ければ、次の応答まで分からない。 */
-  | { kind: 'contextWindow'; value?: ContextWindow }
   /** 上限の知らせ（rate_limit_event）。resetsAt は epoch ms に揃える。 */
   | { kind: 'rateLimit'; status: 'allowed' | 'allowed_warning' | 'rejected'; utilization?: number; resetsAt?: number; rateLimitType?: string }
   /** 認証の失敗。身元を聞き直す合図にする。 */
@@ -44,9 +41,6 @@ const bodyOf = (m: Message, draft: boolean): ItemBody => {
 export const createStreamAssembler = (now: () => number = Date.now) => {
   const messages = new Map<string, Message>();
   let current: Message | undefined;
-  let used: Used | undefined;
-  /** モデルごとの大きさ。ターンの終わりに届くので、次のターンでは応答のたびに使う。 */
-  const sizes = new Map<string, number>();
 
   const messageOf = (id: string): Message => {
     let m = messages.get(id);
@@ -68,36 +62,10 @@ export const createStreamAssembler = (now: () => number = Date.now) => {
     return [{ kind: 'item', item: bodyOf(current, true) }];
   };
 
-  /** 大きさが分かっているときだけ知らせる。最初のターンの途中は、まだ分からないので知らせない。 */
-  const windowEvents = (): StreamEvent[] => {
-    const value = contextWindowOf(used, used && sizes.get(used.model));
-    return value ? [{ kind: 'contextWindow', value }] : [];
-  };
-  /** compact と clear の後は、次の応答まで使用量が分からない。 */
-  const forgetUsed = (): StreamEvent[] => {
-    used = undefined;
-    return [{ kind: 'contextWindow' }];
-  };
-  const onUsage = (message: Parameters<typeof usedOf>[0]): StreamEvent[] => {
-    const next = usedOf(message);
-    // ブロックごとに同じ応答が届くので、値の変わったときだけ知らせる。
-    if (!next || (next.model === used?.model && next.used === used.used)) return [];
-    const switched = used !== undefined && next.model !== used.model;
-    used = next;
-    // 別のモデルに替わって大きさが分からない間は、前のモデルの値を残さない。
-    return switched && !sizes.has(next.model) ? [{ kind: 'contextWindow' }] : windowEvents();
-  };
-  const onModelUsage = (modelUsage: Parameters<typeof reportedSizeOf>[0]): StreamEvent[] => {
-    const size = used && reportedSizeOf(modelUsage, used.model);
-    if (used && size) sizes.set(used.model, size);
-    return windowEvents();
-  };
-
   /** 型の分岐だけを持つ。サブエージェントの分（parent_tool_use_id つき）は今は出さない。 */
   const push = (msg: SDKMessage): StreamEvent[] => {
     if ('parent_tool_use_id' in msg && msg.parent_tool_use_id) return [];
-    if (msg.type === 'conversation_reset') return [{ kind: 'reset', ...(msg.trigger ? { trigger: msg.trigger } : {}) }, ...forgetUsed()];
-    if (msg.type === 'system' && msg.subtype === 'compact_boundary') return forgetUsed();
+    if (msg.type === 'conversation_reset') return [{ kind: 'reset', ...(msg.trigger ? { trigger: msg.trigger } : {}) }];
     if (msg.type === 'system' && msg.subtype === 'init') return [{ kind: 'init', claudeSessionId: msg.session_id, model: msg.model, version: msg.claude_code_version }];
     if (msg.type === 'stream_event') return onStreamEvent(msg.event as RawEvent);
     if (msg.type === 'rate_limit_event') {
@@ -108,14 +76,14 @@ export const createStreamAssembler = (now: () => number = Date.now) => {
       const m = messageOf(msg.message.id);
       m.final.push(...partsOf(msg.message.content as Parameters<typeof partsOf>[0]));
       const auth: StreamEvent[] = msg.error && AUTH_ERRORS.includes(msg.error) ? [{ kind: 'authFailed', error: msg.error }] : [];
-      return [...auth, { kind: 'item', item: bodyOf(m, !m.stopped) }, ...onUsage(msg.message)];
+      return [...auth, { kind: 'item', item: bodyOf(m, !m.stopped) }];
     }
     if (msg.type === 'user') {
       const item = itemOfLine({ type: 'user', uuid: msg.uuid, timestamp: msg.timestamp, message: msg.message as { content?: string } });
       const replayed = 'isReplay' in msg && msg.isReplay ? msg.uuid : undefined;
       return replayed ? [{ kind: 'accepted', uuid: replayed }, { kind: 'item', item }] : [{ kind: 'item', item }];
     }
-    if (msg.type === 'result') return [...finishAll(), ...onModelUsage(msg.modelUsage), { kind: 'result', ok: msg.subtype === 'success' && !msg.is_error, ...(msg.subtype === 'success' ? {} : { error: msg.subtype }) }];
+    if (msg.type === 'result') return [...finishAll(), { kind: 'result', ok: msg.subtype === 'success' && !msg.is_error, ...(msg.subtype === 'success' ? {} : { error: msg.subtype }) }];
     return [];
   };
 

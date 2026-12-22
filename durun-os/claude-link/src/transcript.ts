@@ -9,7 +9,6 @@ import { type LineIndex, openLineIndex, type Stats } from './transcript/lineInde
 import { foldCompact, type ItemBody, itemOfLine, type Line, mergeAssistant, partOf, partsOf, type RowKind, textOf } from './transcript/lines.ts';
 
 export { type ItemBody, itemOfLine, partOf, partsOf, type RowKind };
-export { type ContextWindowOptions, readContextWindow } from './transcript/contextWindow.ts';
 
 const DEFAULT_PAGE = 100;
 const PREVIEW_CHARS = 80;

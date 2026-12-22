@@ -1,6 +1,5 @@
 // 会話ログの 1 行の形と、行から Item への変換。会話ログの形は非公開なので、読めない行は unknown の項目にする。
 import type { Item, Part } from '@durun-os/sdk/sessions';
-import type { Usage } from '../contextWindow.ts';
 
 /** 通し番号を振る前の項目。番号は表示する枝の位置で決まるので、読む側が振る。 */
 export type ItemBody = Omit<Item, 'seq'>;
@@ -18,7 +17,7 @@ export type Line = {
   isMeta?: boolean;
   isCompactSummary?: boolean;
   content?: string;
-  message?: { id?: string; role?: string; model?: string; usage?: Usage; content?: string | Block[] };
+  message?: { id?: string; role?: string; content?: string | Block[] };
 };
 
 /** 索引に持つ行の種類。hidden は枝の上にあるが会話としては見せない行。 */

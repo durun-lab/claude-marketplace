@@ -35,55 +35,36 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'windows-')), infos: SDKSessionI
   };
   return { dir, service, patches, launches, call, windowOf, log };
 };
-const settle = () => new Promise((r) => setTimeout(r, 80));
-
-test('ストリームの使用量が会話の差分に出て、動いている間は会話ログの値で上書きしない', async () => {
+test('使用量が会話の差分に出て、並びは動かさず、止まると消える', async () => {
   const s = setup();
   const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })) as Conversation;
   assert.equal(c.contextWindow, undefined);
   await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k', text: 'x' });
+  const before = s.patches.at(-1)?.upsert[0].updatedAt;
   s.launches[0]({ kind: 'contextWindow', value: { used: 50, size: 200 } });
   assert.deepEqual(s.patches.at(-1)?.upsert[0].contextWindow, { used: 50, size: 200 });
-  const count = s.patches.length;
-  s.launches[0]({ kind: 'contextWindow', value: { used: 50, size: 200 } });
-  assert.equal(s.patches.length, count, '同じ値なら流さない');
-
-  s.log(c.claudeSessionId, 70_000);
+  assert.equal(s.patches.at(-1)?.upsert[0].updatedAt, before);
   s.launches[0]({ kind: 'result', ok: true });
-  await settle();
-  assert.deepEqual(await s.windowOf(c.id), { used: 50, size: 200 });
+  assert.deepEqual(await s.windowOf(c.id), { used: 50, size: 200 }, '入力待ちの間も残る');
+
   s.launches[0]({ kind: 'contextWindow' });
   assert.equal(s.patches.at(-1)?.upsert[0].contextWindow, undefined);
 
-  // 止まったら会話ログから読む。
+  s.launches[0]({ kind: 'contextWindow', value: { used: 60, size: 200 } });
   s.launches[0]({ kind: 'exit' });
-  await settle();
-  assert.deepEqual(s.patches.at(-1)?.upsert[0].contextWindow, { used: 70_000, size: 1_000_000 });
+  assert.equal(s.patches.at(-1)?.upsert[0].contextWindow, undefined);
+  assert.equal(await s.windowOf(c.id), undefined);
   s.service.close();
 });
 
-test('サーバーを起こし直すと会話ログから読み、claude は起動しない', async () => {
-  const first = setup();
-  const c = (await first.call('POST', '/api/host/conversations', { cwd: first.dir })) as Conversation;
-  first.service.close();
-  first.log(c.claudeSessionId, 12_345);
-  const second = setup(first.dir);
-  await settle();
-  assert.deepEqual(await second.windowOf(c.id), { used: 12_345, size: 1_000_000 });
-  assert.equal(second.launches.length, 0);
-  second.service.close();
-});
-
-test('見るだけの会話にも出し、大きさを決められないモデルでは出さない', async () => {
+test('止まっている会話と見るだけの会話は、会話ログに使用量があっても値を持たない', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'windows-'));
-  const info = (sessionId: string): SDKSessionInfo => ({ sessionId, cwd: dir, summary: sessionId, lastModified: 1_000 });
-  const s = setup(dir, [info('s1'), info('s2')]);
+  const s = setup(dir, [{ sessionId: 's1', cwd: dir, summary: 's1', lastModified: 1_000 }]);
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: dir })) as Conversation;
   s.log('s1', 40_000);
-  s.log('s2', 40_000, 'claude-opus-4-6');
-  await s.service.refreshObserved();
-  await settle();
-  assert.deepEqual(await s.windowOf('s1'), { used: 40_000, size: 1_000_000 });
-  assert.equal(await s.windowOf('s2'), undefined);
+  s.log(c.claudeSessionId, 40_000);
+  const list = (await s.call('GET', '/api/host/conversations')) as Conversation[];
+  assert.deepEqual(list.map((x) => [x.id, x.contextWindow]).sort(), [[c.id, undefined], ['s1', undefined]].sort());
   assert.equal(s.launches.length, 0);
   s.service.close();
 });

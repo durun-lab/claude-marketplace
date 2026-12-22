@@ -1,110 +1,130 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { reportedSizeOf, windowSizeOf } from '../src/contextWindow.ts';
-import { is1mContextDisabled, type PlatformEnv } from '../src/platform.ts';
-import { createStreamAssembler } from '../src/stream.ts';
-import { readContextWindow } from '../src/transcript.ts';
+import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ContextWindow } from '@durun-os/sdk/sessions';
+import { compactPointOf, createWindowTracker, type UsageReport, usedOf } from '../src/contextWindow.ts';
+import { createDriver, type DriverEvent, type QueryFn } from '../src/driver.ts';
+import { claudeEnvValue, type PlatformEnv } from '../src/platform.ts';
 
 // 実物の会話ログと同じキーを持つ usage。値は作ったもの。
-const usage = (read: number, creation = 1_000, input = 2) => ({
-  input_tokens: input,
-  cache_creation_input_tokens: creation,
-  cache_read_input_tokens: read,
-  output_tokens: 590,
-  cache_creation: { ephemeral_1h_input_tokens: creation, ephemeral_5m_input_tokens: 0 },
-  service_tier: 'standard',
-});
-const user = (uuid: string, parentUuid: string | null, content = uuid) => ({ type: 'user', uuid, parentUuid, isSidechain: false, message: { role: 'user', content } });
-const asst = (uuid: string, parentUuid: string, read: number, model = 'claude-opus-5-6') => ({ type: 'assistant', uuid, parentUuid, isSidechain: false, message: { id: `msg_${uuid}`, role: 'assistant', model, content: [{ type: 'text', text: uuid }], usage: usage(read) } });
-const synthetic = (uuid: string, parentUuid: string) => ({ ...asst(uuid, parentUuid, 0, '<synthetic>'), message: { id: uuid, role: 'assistant', model: '<synthetic>', content: [], usage: usage(0, 0, 0) } });
-const boundary = (uuid: string, logicalParentUuid: string) => ({ type: 'system', subtype: 'compact_boundary', uuid, parentUuid: null, logicalParentUuid, isSidechain: false, compactMetadata: { trigger: 'auto', preTokens: 360_314, postTokens: 65_124 } });
-const text = (lines: unknown[]): string => lines.map((l) => `${JSON.stringify(l)}\n`).join('');
-const write = (lines: unknown[]): string => {
-  const path = join(mkdtempSync(join(tmpdir(), 'window-')), 's.jsonl');
-  writeFileSync(path, text(lines));
-  return path;
-};
+const usage = (read: number) => ({ input_tokens: 2, cache_creation_input_tokens: 1_000, cache_read_input_tokens: read, output_tokens: 590, cache_creation: { ephemeral_1h_input_tokens: 1_000, ephemeral_5m_input_tokens: 0 } });
+const said = (id: string, read: number, model = 'claude-opus-5-6', parent: string | null = null) => ({ type: 'assistant', parent_tool_use_id: parent, message: { id, model, content: [], usage: usage(read) } }) as unknown as SDKMessage;
+const result = { type: 'result', subtype: 'success', is_error: false } as unknown as SDKMessage;
+const boundary = { type: 'system', subtype: 'compact_boundary' } as unknown as SDKMessage;
+const reset = { type: 'conversation_reset', trigger: 'clear' } as unknown as SDKMessage;
+const at = (autoCompactThreshold?: number, isAutoCompactEnabled = true): UsageReport => ({ isAutoCompactEnabled, ...(autoCompactThreshold === undefined ? {} : { autoCompactThreshold }) });
+const tick = () => new Promise((r) => setImmediate(r));
 
-test('会話ログの最後の応答の、入力とキャッシュの読み書きの和を使用量にする', async () => {
-  const path = write([user('u1', null), asst('a1', 'u1', 100_000), user('u2', 'a1'), asst('a2', 'u2', 200_000), { ...asst('s1', 'a2', 900_000), isSidechain: true }, synthetic('e1', 'a2'), { type: 'bridge-session' }]);
-  assert.deepEqual(await readContextWindow(path), { used: 201_002, size: 1_000_000 });
-  appendFileSync(path, text([user('u3', 'e1'), asst('a3', 'u3', 300_000)]));
-  assert.deepEqual(await readContextWindow(path), { used: 301_002, size: 1_000_000 }, '追記を読み直す');
-});
-
-test('大きさをモデルの id だけで決められなければ値を出さない', async () => {
-  for (const model of ['claude-opus-4-6', 'claude-sonnet-4-6', 'my-gateway-opus', 'claude-opus-9']) assert.equal(await readContextWindow(write([user('u1', null), asst('a1', 'u1', 10, model)])), undefined, model);
-  assert.equal(windowSizeOf('claude-haiku-5-5'), 1_000_000);
-  assert.equal(windowSizeOf('claude-fable-5-2'), 1_000_000);
-  assert.equal(windowSizeOf('claude-opus-5-6', true), 200_000);
-});
-
-test('応答の無い会話、無いファイル、壊れた会話ログには値が無い', async () => {
-  assert.equal(await readContextWindow(write([user('u1', null)])), undefined);
-  assert.equal(await readContextWindow(write([])), undefined);
-  assert.equal(await readContextWindow(join(tmpdir(), 'no-such.jsonl')), undefined);
-  assert.equal(await readContextWindow(undefined), undefined);
-  const broken = write([]);
-  writeFileSync(broken, '{"type":\nxx\n');
-  assert.equal(await readContextWindow(broken), undefined);
-});
-
-test('compact の直後は次の応答まで値が無い', async () => {
-  const path = write([user('u1', null), asst('a1', 'u1', 360_000), boundary('b1', 'a1'), user('sum', 'b1')]);
-  assert.equal(await readContextWindow(path), undefined);
-  appendFileSync(path, text([asst('a2', 'sum', 64_000)]));
-  assert.deepEqual(await readContextWindow(path), { used: 65_002, size: 1_000_000 });
-});
-
-test('戻った先の枝の使用量を読む', async () => {
-  const lines = [user('u1', null), asst('a1', 'u1', 10_000), user('u2', 'a1'), asst('a2', 'u2', 500_000)];
-  assert.equal((await readContextWindow(write(lines), { leaf: 'a1' }))?.used, 11_002);
-  assert.equal((await readContextWindow(write([...lines, { type: 'last-prompt', leafUuid: 'a1' }])))?.used, 11_002);
-});
-
-test('末尾に大きなツールの結果が続いても、さかのぼって読む', async () => {
-  const big = 'x'.repeat(700_000);
-  assert.equal((await readContextWindow(write([user('u1', null), asst('a1', 'u1', 10_000), user('r1', 'a1', big), user('r2', 'r1', big)])))?.used, 11_002);
-});
-
-test('1M を止める設定は、環境変数と利用者の settings.json の env から読む', () => {
-  const p = (env: Record<string, string> = {}): PlatformEnv => ({ os: 'linux', env, home: '/h' });
-  const none = (): string => {
-    throw new Error('ENOENT');
+/** 答えを順に返す。尋ねた数も数える。 */
+const track = (answers: UsageReport[]) => {
+  const seen: (ContextWindow | undefined)[] = [];
+  const count = { asks: 0 };
+  const tracker = createWindowTracker(
+    () => Promise.resolve(answers[Math.min(count.asks++, answers.length - 1)]),
+    (f) => void seen.push(f.value),
+  );
+  const feed = async (...messages: SDKMessage[]): Promise<void> => {
+    for (const m of messages) {
+      tracker.push(m);
+      await tick();
+    }
   };
-  assert.equal(is1mContextDisabled(p(), none), false);
-  assert.equal(is1mContextDisabled(p({ CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }), none), true);
-  assert.equal(is1mContextDisabled(p(), () => JSON.stringify({ env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' } })), true);
-});
-
-const windowsOf = (messages: unknown[]) => {
-  const { push } = createStreamAssembler();
-  return messages.flatMap((m) => push(m as SDKMessage)).flatMap((e) => (e.kind === 'contextWindow' ? [e.value] : []));
+  return { seen, count, feed, tracker };
 };
-const streamed = (id: string, read: number, model = 'claude-opus-4-6', parent: string | null = null) => ({ type: 'assistant', parent_tool_use_id: parent, message: { id, model, content: [], usage: usage(read) } });
-const result = (modelUsage: unknown) => ({ type: 'result', subtype: 'success', is_error: false, modelUsage });
 
-test('ストリームでは、ターンの終わりに知らされた大きさを使い、次のターンは応答のたびに知らせる', () => {
-  const seen = windowsOf([
-    streamed('m1', 10_000),
-    streamed('sub', 90_000, 'claude-haiku-5-5', 'tool_1'),
-    result({ 'claude-opus-4-6[1m]': { contextWindow: 1_000_000 }, 'claude-haiku-5-5': { contextWindow: 200_000 } }),
-    streamed('m2', 20_000),
-    streamed('m2', 20_000),
-    { type: 'system', subtype: 'compact_boundary' },
-    result({ 'claude-opus-4-6[1m]': { contextWindow: 1_000_000 } }),
-    streamed('m3', 5_000),
-  ]);
-  assert.deepEqual(seen, [{ used: 11_002, size: 1_000_000 }, { used: 21_002, size: 1_000_000 }, undefined, { used: 6_002, size: 1_000_000 }]);
+test('使用量は入力とキャッシュの読み書きの和で、出力と Claude Code が自分で書く応答は数えない', () => {
+  assert.deepEqual(usedOf({ model: 'm', usage: usage(200_000) }), { model: 'm', tokens: 201_002 });
+  assert.equal(usedOf({ model: '<synthetic>', usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }), undefined);
+  assert.equal(usedOf({ model: 'm' }), undefined);
 });
 
-test('ストリームで大きさが知らされなければ値を出さず、モデルが替わったら前の値を消す', () => {
-  assert.deepEqual(windowsOf([streamed('m1', 10_000), result(undefined)]), []);
-  assert.deepEqual(windowsOf([streamed('m1', 10_000), result({ 'claude-opus-4-6': { contextWindow: 200_000 } }), streamed('m2', 1, 'claude-opus-5-6')]), [{ used: 11_002, size: 200_000 }, undefined]);
-  assert.equal(reportedSizeOf({ 'claude-opus-4-6': { contextWindow: 200_000 }, 'claude-opus-4-6[1m]': { contextWindow: 1_000_000 } }, 'claude-opus-4-6'), undefined, '印の有無が決められない');
-  assert.equal(reportedSizeOf({ alias: { contextWindow: 1_000_000, canonicalModel: 'claude-opus-5-6' } }, 'claude-opus-5-6'), 1_000_000);
+test('自動 compact を切っているか、位置が答えに無ければ大きさを決めない', () => {
+  assert.equal(compactPointOf(at(367_000)), 367_000);
+  assert.equal(compactPointOf(at(367_000, false)), undefined);
+  assert.equal(compactPointOf(at()), undefined);
+});
+
+test('最初の応答で位置を尋ね、次からは応答のたびに知らせ、ターンの終わりに尋ね直す', async () => {
+  const t = track([at(367_000), at(667_000)]);
+  await t.feed(said('m1', 10_000), said('m1', 10_000), said('sub', 90_000, 'claude-haiku-5-5', 'tool_1'), said('m2', 20_000));
+  assert.equal(t.count.asks, 1);
+  await t.feed(result);
+  assert.equal(t.count.asks, 2);
+  assert.deepEqual(t.seen, [{ used: 11_002, size: 367_000 }, { used: 21_002, size: 367_000 }, { used: 21_002, size: 667_000 }]);
+});
+
+test('compact と clear の後は値を消し、次の応答で尋ね直す', async () => {
+  for (const gap of [boundary, reset]) {
+    const t = track([at(967_000), at(367_000)]);
+    await t.feed(said('m1', 500_000), gap, result);
+    assert.deepEqual(t.seen, [{ used: 501_002, size: 967_000 }, undefined]);
+    assert.equal(t.count.asks, 1, '使用量が分からない間は尋ねない');
+    await t.feed(said('m2', 40_000));
+    assert.deepEqual(t.seen.at(-1), { used: 41_002, size: 367_000 });
+  }
+});
+
+test('モデルが替わったら、前のモデルの位置を使わない', async () => {
+  const t = track([at(367_000), at(167_000)]);
+  await t.feed(said('m1', 10_000), said('m2', 20_000, 'claude-opus-4-6'));
+  assert.deepEqual(t.seen, [{ used: 11_002, size: 367_000 }, undefined, { used: 21_002, size: 167_000 }]);
+});
+
+test('途中で自動 compact を切ったら値を消す', async () => {
+  const t = track([at(367_000), at(undefined, false)]);
+  await t.feed(said('m1', 10_000), result);
+  assert.deepEqual(t.seen, [{ used: 11_002, size: 367_000 }, undefined]);
+});
+
+test('値を消した後と止まった後に届いた答え、失敗した問い合わせは使わない', async () => {
+  const seen: unknown[] = [];
+  const answers: ((r: UsageReport) => void)[] = [];
+  const tracker = createWindowTracker(() => new Promise((r) => answers.push(r)), (f) => seen.push(f));
+  tracker.push(said('m1', 10_000));
+  tracker.push(boundary);
+  answers[0](at(367_000));
+  await tick();
+  tracker.push(said('m2', 10_000));
+  tracker.stop();
+  answers[1](at(367_000));
+  await tick();
+  const failing = createWindowTracker(() => Promise.reject(new Error('unsupported')), (f) => seen.push(f));
+  failing.push(said('m1', 10_000));
+  await tick();
+  assert.deepEqual(seen, []);
+});
+
+const driven = async (env: Record<string, string>) => {
+  const asks: unknown[] = [];
+  const query: QueryFn = ({ prompt }) => {
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      for await (const _ of prompt as AsyncIterable<SDKUserMessage>) yield* [said('m1', 10_000), result];
+    };
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: async () => ({ canRewind: false }), close: () => undefined, getContextUsage: async (o: unknown) => (asks.push(o), at(367_000)) });
+  };
+  const events: DriverEvent[] = [];
+  const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', ...env }, home: '/no-such-home' };
+  const proc = createDriver({ query, platform, exists: () => true }).launch({ conversation: 'c', claudeSessionId: 's', resume: false, cwd: '/w' }, (e) => events.push(e));
+  proc.send({ uuid: 'u', text: 'やあ' });
+  await new Promise((r) => setTimeout(r, 10));
+  proc.close();
+  return { asks, windows: events.filter((e) => e.kind === 'contextWindow') };
+};
+
+test('driver は動いているプロセスに、数え直しをさせない形で尋ねる', async () => {
+  const { asks, windows } = await driven({});
+  assert.deepEqual(asks[0], { detail: 'summary' });
+  assert.deepEqual(windows, [{ kind: 'contextWindow', value: { used: 11_002, size: 367_000 } }]);
+});
+
+test('走る位置を割合で早める環境変数があれば、尋ねず、値も出さない', async () => {
+  const { asks, windows } = await driven({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '50' });
+  assert.deepEqual([asks, windows], [[], []]);
+});
+
+test('Claude Code の環境変数は、利用者の settings.json の env を先に見る', () => {
+  const p: PlatformEnv = { os: 'linux', env: { X: '1' }, home: '/h' };
+  assert.equal(claudeEnvValue(p, 'X', () => JSON.stringify({ env: { X: '2' } })), '2');
+  assert.equal(claudeEnvValue(p, 'X', () => 'こわれた'), '1');
+  assert.equal(claudeEnvValue(p, 'Y', () => '{}'), undefined);
 });

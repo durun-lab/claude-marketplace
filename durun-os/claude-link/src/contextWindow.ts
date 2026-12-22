@@ -1,38 +1,79 @@
-// コンテキストウィンドウの使用量の計算。Claude Code の statusline の context_window と同じ数え方に揃える。
+// 自動 compact までの残りを出すための、使用量と、自動 compact が走る位置。どちらも動いているプロセスから取る。
+// 位置は設定・環境変数・起動の引数・会話の大きさで変わり、会話ログには残らないので、会話ログからは出さない。
+import type { SDKControlGetContextUsageResponse, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ContextWindow } from '@durun-os/sdk/sessions';
 
-/** API の応答の usage のうち、入力の 3 つ。 */
-export type Usage = { input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null };
+/** コンテキストウィンドウの使用量。value が無ければ、次に分かるまで出せない。 */
+export type WindowFact = { kind: 'contextWindow'; value?: ContextWindow };
 
-/** モデルの id と、その応答の時点の使用量。 */
-export type Used = { model: string; used: number };
+/** getContextUsage() の答えのうち、使う分。 */
+export type UsageReport = Pick<SDKControlGetContextUsageResponse, 'autoCompactThreshold' | 'isAutoCompactEnabled'>;
 
-const ONE_MILLION = 1_000_000;
-const TWO_HUNDRED_K = 200_000;
+type Usage = { input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null };
+type Used = { model: string; tokens: number };
 
-// 公式の文書（code.claude.com/docs/en/model-config の Extended context）が、印なしで 1M と書いているモデル。
-// Opus 4.6 と Sonnet 4.6 は [1m] の有無で変わり、会話ログの model には印が残らないので載せない。
-const NATIVE_1M = /^claude-(?:fable-5|opus-5|opus-4-[78]|sonnet-5|haiku-5-5)(?:-\d+)*$/;
-
-/** 使用量は入力の 3 つの和で、出力は数えない。Claude Code が自分で書く応答（<synthetic>）は 0 なので、使用量なしとして扱う。 */
-export const usedOf = (message: { model?: string; usage?: Usage | null } | undefined): Used | undefined => {
-  const u = message?.usage;
-  const used = (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0);
-  return message?.model && used > 0 ? { model: message.model, used } : undefined;
+/** statusline と同じく入力の 3 つの和で数え、出力は数えない。Claude Code が自分で書く応答（<synthetic>）は 0 なので除く。 */
+export const usedOf = (message: { model?: string; usage?: Usage | null }): Used | undefined => {
+  const u = message.usage;
+  const tokens = (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0);
+  return message.model && tokens > 0 ? { model: message.model, tokens } : undefined;
 };
 
-/** モデルの id だけで大きさが決まるときだけ返す。disable1m は CLAUDE_CODE_DISABLE_1M_CONTEXT が効いているか。 */
-export const windowSizeOf = (model: string, disable1m = false): number | undefined => (NATIVE_1M.test(model) ? (disable1m ? TWO_HUNDRED_K : ONE_MILLION) : undefined);
+/** 自動 compact が走る位置。自動 compact を切っていれば位置が無いので undefined。 */
+export const compactPointOf = (r: UsageReport): number | undefined => (r.isAutoCompactEnabled && r.autoCompactThreshold && r.autoCompactThreshold > 0 ? r.autoCompactThreshold : undefined);
 
 /**
- * ターンの終わりに Claude Code が知らせる modelUsage から、応答したモデルの大きさを引く。
- * キーには [1m] が付きうるが応答の model には付かない。印の有無で大きさの違う行が並んだら、どちらか決められないので返さない。
+ * ストリームから使用量を拾い、位置をプロセスに尋ねて、揃ったら知らせる。
+ * 位置は会話の途中でも変わるので、ターンの終わりごとに尋ね直す。compact・clear・モデルの切り替えの後は、次の応答で尋ねるまで値を消す。
  */
-export const reportedSizeOf = (modelUsage: Record<string, { contextWindow?: number; canonicalModel?: string }> | undefined, model: string): number | undefined => {
-  const rows = Object.entries(modelUsage ?? {}).filter(([key, row]) => key.replace(/\[1m\]$/i, '') === model || row.canonicalModel === model);
-  const sizes = new Set(rows.map(([, row]) => row.contextWindow));
-  const [size] = sizes;
-  return sizes.size === 1 && size ? size : undefined;
-};
+export const createWindowTracker = (ask: () => Promise<UsageReport> | undefined, emit: (f: WindowFact) => void) => {
+  let used: Used | undefined;
+  let size: number | undefined;
+  let shown: ContextWindow | undefined;
+  /** 最後に尋ねた番号。これより古い答えは、値を消した後に届いたものなので捨てる。 */
+  let asked = 0;
 
-export const contextWindowOf = (used: Used | undefined, size: number | undefined): ContextWindow | undefined => (used && size ? { used: used.used, size } : undefined);
+  const publish = (): void => {
+    const value = used && size ? { used: used.tokens, size } : undefined;
+    if (value?.used === shown?.used && value?.size === shown?.size) return;
+    shown = value;
+    emit({ kind: 'contextWindow', ...(value ? { value } : {}) });
+  };
+  const forget = (): void => {
+    asked++;
+    used = undefined;
+    size = undefined;
+    publish();
+  };
+  const refresh = (): void => {
+    const mine = ++asked;
+    ask()?.then(
+      (r) => {
+        if (mine !== asked) return;
+        size = compactPointOf(r);
+        publish();
+      },
+      () => undefined,
+    );
+  };
+  const onResponse = (next: Used): void => {
+    // ブロックごとに同じ応答が届く。
+    if (next.model === used?.model && next.tokens === used.tokens) return;
+    if (used && next.model !== used.model) forget();
+    used = next;
+    if (size === undefined) refresh();
+    else publish();
+  };
+
+  return {
+    push: (msg: SDKMessage): void => {
+      if ('parent_tool_use_id' in msg && msg.parent_tool_use_id) return;
+      if (msg.type === 'conversation_reset' || (msg.type === 'system' && msg.subtype === 'compact_boundary')) return forget();
+      if (msg.type === 'result') return used ? refresh() : undefined;
+      const next = msg.type === 'assistant' ? usedOf(msg.message) : undefined;
+      if (next) onResponse(next);
+    },
+    /** プロセスが止まった後に届く答えを捨てる。 */
+    stop: (): void => void asked++,
+  };
+};

@@ -11,7 +11,7 @@ const STATE_LABEL: Record<Conversation['state'], string> = {
   unknown: '不明',
 };
 
-/** percent は残りの割合、detail はトークン数。 */
+/** percent は自動 compact までの残りの割合、detail はそのトークン数。 */
 export type Remaining = { percent: string; detail: string };
 export type ConversationRow = { id: string; title: string; state: string; remaining?: Remaining };
 
@@ -25,7 +25,7 @@ export const remainingOf = (w: Conversation['contextWindow']): Remaining | undef
   if (!w) return undefined;
   const percent = Math.max(0, 100 - Math.round((w.used / w.size) * 100));
   const left = Math.max(0, w.size - w.used);
-  return { percent: `${percent}%`, detail: `${left.toLocaleString('ja-JP')} / ${w.size.toLocaleString('ja-JP')} トークン` };
+  return { percent: `${percent}%`, detail: `自動 compact まで ${left.toLocaleString('ja-JP')} / ${w.size.toLocaleString('ja-JP')} トークン` };
 };
 
 /** 並びは会話がコンテキストに加わった順。一覧にまだ届いていない会話は出さない。 */

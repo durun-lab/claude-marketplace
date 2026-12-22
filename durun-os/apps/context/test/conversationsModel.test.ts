@@ -6,8 +6,8 @@ import { applyConversations, remainingOf, rowsOf } from '../src/conversationsMod
 const conv = (id: string, over: Partial<Conversation> = {}): Conversation => ({ id, title: id, state: 'idle', ...over }) as Conversation;
 const member = (conversation: string): ContextMember => ({ conversation, startedBy: { kind: 'human' }, joinedAt: 0 });
 
-test('残量は大きさから使用量を引いた割合とトークン数。使用量が無ければ何も出さない', () => {
-  assert.deepEqual(remainingOf({ used: 720_257, size: 1_000_000 }), { percent: '28%', detail: '279,743 / 1,000,000 トークン' });
+test('残量は自動 compact が走る位置から使用量を引いた割合とトークン数。使用量が無ければ何も出さない', () => {
+  assert.deepEqual(remainingOf({ used: 201_850, size: 367_000 }), { percent: '45%', detail: '自動 compact まで 165,150 / 367,000 トークン' });
   assert.equal(remainingOf({ used: 210_000, size: 200_000 })?.percent, '0%');
   assert.equal(remainingOf(undefined), undefined);
 });

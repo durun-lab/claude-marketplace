@@ -51,7 +51,7 @@ export type HookEvent = { conversation: ConversationId; name: string; at: number
 /** 会話の会話ログに今書いてよいプロセス。sdk は持つセッション、terminal は durun-os の端末の TUI、none は止まっている。 */
 export type Writer = 'sdk' | 'terminal' | 'none';
 
-/** コンテキストウィンドウの使用量（トークン）。size はモデルが一度に読める量で、残量は size から used を引いた値。 */
+/** コンテキストウィンドウの使用量（トークン）。size は自動 compact が走る位置で、残量（自動 compact までの残り）は size から used を引いた値。 */
 export type ContextWindow = { used: number; size: number };
 
 export type Conversation = {
@@ -77,7 +77,7 @@ export type Conversation = {
   account: AccountId;
   /** 属するコンテキスト。会話の表にある会話は必ず 1 つに属し、見るだけの会話は引き取るまで持たない。 */
   context?: ContextId;
-  /** 最後の応答の時点の使用量。まだ応答が無い、compact の直後、大きさを決められないモデルでは持たない。 */
+  /** 最後の応答の時点の使用量。動いている持つセッションだけが持つ。まだ応答が無い、compact の直後、自動 compact を切っているときは持たない。 */
   contextWindow?: ContextWindow;
   /** 止まった理由など、state だけでは伝わらないこと。 */
   reason?: string;
