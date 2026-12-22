@@ -270,7 +270,8 @@ export const createHistory = ({ store, bus, platform, rowOf = store.get, observe
     if (!row) return false;
     const read = await readConversation(store, platform, row, { limit: CACHE_ITEMS });
     if (caches.has(id)) return true;
-    const cache: Cache = { items: read.items, hasMore: read.hasMore, rev: 0, drafts: new Map() };
+    // 会話ログがまだ無い会話には、読み手が共有の空の配列を返す。手元で書き足すので写す。
+    const cache: Cache = { items: [...read.items], hasMore: read.hasMore, rev: 0, drafts: new Map() };
     caches.set(id, cache);
     bus.defineResource(historyResource(id), (): HistoryPage => ({ items: cache.items, hasMore: cache.hasMore, rev: cache.rev }));
     return true;

@@ -216,3 +216,14 @@ test('割り込みは動いているときだけ通り、can.interrupt もそれ
   assert.equal((await s.call('POST', '/api/host/conversations/nope/interrupt')).status, 409);
   s.service.close();
 });
+
+test('会話ログがまだ無い会話どうしで、履歴が混ざらない', async () => {
+  const s = setup();
+  const start = async () => (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  const [a, b] = [await start(), await start()];
+  for (const c of [a, b]) await s.service.prepareResource(`conversation/${c.id}`);
+  await s.call('POST', `/api/host/conversations/${a.id}/send`, { clientId: 'k', text: 'やあ' });
+  const count = (c: Conversation) => (s.bus.snapshot(`conversation/${c.id}`)?.value as { items: unknown[] }).items.length;
+  assert.deepEqual([count(a), count(b)], [1, 0]);
+  s.service.close();
+});
