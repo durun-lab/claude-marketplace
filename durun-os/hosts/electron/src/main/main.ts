@@ -17,7 +17,7 @@ import { createConfirmLink } from './confirmLink.ts';
 import { createContextWindows } from './contexts.ts';
 import { createDeviceLink } from './deviceLink.ts';
 import { createDevLink } from './devLink.ts';
-import { listDir, rootsOf } from './files.ts';
+import { listDir, readContent, rootsOf } from './files.ts';
 import { devIndexHtml } from './devAssets.ts';
 import { createOuters } from './outer.ts';
 import { createOsCalls } from './osCalls.ts';
@@ -329,6 +329,7 @@ const registerIpc = (): void => {
   ipcMain.handle('changes:file', (_e, id: string, base: string, path: string) => link.conversations('GET', changesPath(id, '/file', { base, path })));
   ipcMain.handle('files:list', (_e, path: string) => listDir(path));
   ipcMain.handle('files:roots', () => rootsOf(process.platform, homedir()));
+  ipcMain.handle('files:read', (_e, path: string) => readContent(path));
   ipcMain.handle('files:open', async (_e, path: string) => {
     const error = await shell.openPath(path);
     if (error) throw new Error(error);
