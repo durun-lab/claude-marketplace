@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FileEntry } from '@durun-os/sdk';
-import { addFavorite, clampPreview, DEFAULT_PREVIEW, favoriteLabels, FAVORITES_MAX, isFavorite, parseFavorites, previewTarget, removeFavorite, createNav, DEFAULT_SORT, DEFAULT_SIDE, DEFAULT_WIDTHS, clampColumn, clampSide, displayName, folderTitle, initialState, migrateState, NO_SELECTION, pickSelection, pruneSelection, selectAll, statusFields, formatTotal, visibleEntries, formatSize, goBack, goForward, joinPath, kindLabel, navigate, normalizePath, parentOf, sortEntries, toggleSort } from '../src/model.ts';
+import { addFavorite, clampPreview, DEFAULT_PREVIEW, favoriteLabels, FAVORITES_MAX, isFavorite, parseFavorites, previewTarget, removeFavorite, createNav, DEFAULT_SORT, DEFAULT_SIDE, DEFAULT_WIDTHS, clampColumn, clampSide, displayName, folderTitle, initialState, migrateState, NO_SELECTION, pickSelection, pruneSelection, selectAll, statusFields, formatTotal, visibleEntries, formatSize, goBack, goForward, joinPath, kindLabel, navigate, normalizePath, parentOf, shownLayout, sortEntries, toggleSort } from '../src/model.ts';
 
 const start = initialState('C:\\a');
 const e = (name: string, kind: FileEntry['kind'], size = 0, mtime = 0): FileEntry => ({ name, kind, size, mtime });
@@ -175,4 +175,15 @@ test('お気に入りは同じフォルダを重ねず、外せて、上限で�
 
 test('お気に入りの名前は、重なるときだけパスで出す', () => {
   assert.deepEqual(favoriteLabels(['/a/src', '/b/src', '/c']).map((f) => f.label), ['/a/src', '/b/src', 'c']);
+});
+
+test('プレビューを出している間は、人間が変えていない幅だけを狭める', () => {
+  const start = initialState('C:\\');
+  assert.deepEqual(shownLayout(start, false), { side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS });
+  const narrow = shownLayout(start, true);
+  assert.ok(narrow.side < DEFAULT_SIDE && narrow.widths.name < DEFAULT_WIDTHS.name);
+  const nav = createNav(start);
+  nav.setWidth('name', 300, narrow.widths);
+  nav.setSide(200);
+  assert.deepEqual(shownLayout(nav.get(), true), { side: 200, widths: { ...narrow.widths, name: 300 } });
 });

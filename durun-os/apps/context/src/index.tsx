@@ -98,12 +98,12 @@ const View = ({ ctx }: { ctx: Ctx }) => {
         <Select value={selected} options={contextOptions(list, selected)} onChange={choose} width="100%" />
         {context && !closed && <CloseButton ctx={ctx} id={context.id} fail={setError} />}
       </div>
-      {context && !closed && <About key={context.id} ctx={ctx} context={context} fail={setError} />}
       {error && <div class="context-error">{error}</div>}
       {closed ? (
         <Closed ctx={ctx} id={context.id} fail={setError} done={() => setSelected(own)} />
       ) : context ? (
         <div class="context-body">
+          <About key={context.id} ctx={ctx} context={context} fail={setError} />
           <Conversations ctx={ctx} members={context.members} fail={setError} />
           <Tasks context={context} titles={titles} />
           <Docs key={context.id} ctx={ctx} context={context} fail={setError} />

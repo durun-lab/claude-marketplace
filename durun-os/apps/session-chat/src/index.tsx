@@ -129,10 +129,13 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
       <Ops key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} source={source} setSource={showSource} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} c={c} waiting={unseenItems(deliveries)} rewound={rewound} reply={reply} />
-      <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
-      {!c.place && <FailedList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
-      {!next && !c.place && c.unverifiedIdentity && <IdentityCheck c={c} seen={c.unverifiedIdentity} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
-      {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
+      {/* 会話ごとに作り直し、畳んだ欄は選び直すと開く。 */}
+      <div class="session-chat-waiting" key={c.id}>
+        <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
+        {!next && !c.place && c.unverifiedIdentity && <IdentityCheck c={c} seen={c.unverifiedIdentity} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
+        {!c.place && <FailedList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
+        {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
+      </div>
       {c.place ? <Placed c={c} sessions={ctx.host.sessions} fail={setError} /> : next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer key={composer} c={c} sessions={ctx.host.sessions} store={store} />}
     </>
   );

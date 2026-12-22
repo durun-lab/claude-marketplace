@@ -123,8 +123,10 @@ svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; tex
 .tray-attention.has-needs { font-weight: 700; }
 .tray-btn.usage-btn { width: auto; padding: 0 5px; font-size: inherit; }
 .server::before { content: "●"; }
+.tray-metrics { display: flex; gap: inherit; }
+.tray-metrics.is-crowded { display: none; }
 /* 通知領域は、幅が足りないときに優先度の低いものから隠す。時計と「作業中・要対応」は残す。しきい値はデスクトップの幅で、ここだけに置く。 */
-@container desktop (max-width: 1100px) { .tray .tray-metric { display: none; } }
+@container desktop (max-width: 1100px) { .tray .tray-metrics { display: none; } }
 @container desktop (max-width: 800px) { .tray .server { display: none; } }
 @container desktop (max-width: 760px) { .tray .tray-history { display: none; } }
 @container desktop (max-width: 560px) { .tray .usage-btn { display: none; } }

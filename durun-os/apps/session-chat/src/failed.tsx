@@ -15,7 +15,9 @@ const Row = ({ d, from, busy, canSend, resend, toDraft, dismiss }: RowProps) => 
         <div class="session-chat-who session-chat-heldfrom" title={from}>
           {from}
         </div>
-        <div class="session-chat-error">{d.reason}</div>
+        <div class="session-chat-error session-chat-failreason" title={d.reason}>
+          {d.reason}
+        </div>
         {files.length > 0 && <div class="session-chat-who">添付 {files.join('、')}（残っていないので、送り直すには付け直す）</div>}
         <div class="session-chat-text">{text}</div>
       </div>
@@ -58,8 +60,8 @@ export const FailedList = ({ c, all, list, sessions, fill }: FailedListProps) =>
     return dismiss(d);
   };
   return (
-    <div class="session-chat-held">
-      <div class="session-chat-heldhead">届かなかった送信</div>
+    <details class="session-chat-held" open>
+      <summary class="session-chat-heldhead">届かなかった送信（{failed.length}）</summary>
       {failed.map((d) => (
         <Row
           key={d.clientId}
@@ -73,6 +75,6 @@ export const FailedList = ({ c, all, list, sessions, fill }: FailedListProps) =>
         />
       ))}
       {error && <div class="session-chat-error">{error}</div>}
-    </div>
+    </details>
   );
 };

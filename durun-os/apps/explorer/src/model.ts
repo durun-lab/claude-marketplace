@@ -15,6 +15,9 @@ export const DEFAULT_PREVIEW = 260;
 const MIN_PREVIEW = 120;
 const MAX_PREVIEW = 1200;
 export const DEFAULT_WIDTHS: ColumnWidths = { name: 200, size: 70, kind: 120, mtime: 130 };
+/** プレビューを出している間の初めの幅。名前・サイズ・種類が、既定の窓の一覧に収まる。 */
+const PREVIEW_SIDE = 120;
+const PREVIEW_WIDTHS: ColumnWidths = { name: 165, size: 55, kind: 115, mtime: 130 };
 const MIN_COLUMN = 40;
 const MAX_COLUMN = 1200;
 const MIN_SIDE = 80;
@@ -26,6 +29,12 @@ export const clampSide = (n: number): number => clamp(n, MIN_SIDE, MAX_SIDE);
 export const clampPreview = (n: number): number => clamp(n, MIN_PREVIEW, MAX_PREVIEW);
 
 export const initialState = (path: string): ExplorerState => ({ path, back: [], forward: [], sort: DEFAULT_SORT, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS, preview: DEFAULT_PREVIEW });
+
+/** 画面に出す幅。プレビューを出している間は、人間が変えていない幅だけを狭める。 */
+export const shownLayout = (s: ExplorerState, preview: boolean): { side: number; widths: ColumnWidths } => {
+  const untouched = (Object.keys(DEFAULT_WIDTHS) as SortKey[]).every((k) => s.widths[k] === DEFAULT_WIDTHS[k]);
+  return { side: preview && s.side === DEFAULT_SIDE ? PREVIEW_SIDE : s.side, widths: preview && untouched ? PREVIEW_WIDTHS : s.widths };
+};
 
 const isWindows = (path: string): boolean => /^[A-Za-z]:/.test(path) || path.startsWith('\\\\') || path.includes('\\');
 const separatorOf = (path: string): string => (isWindows(path) ? '\\' : '/');
@@ -277,7 +286,8 @@ export const createNav = (initial: ExplorerState) => {
     up: () => apply(goUp),
     sortBy: (key: SortKey) => apply((s) => ({ ...s, sort: toggleSort(s.sort, key) })),
     setSort: (key: SortKey) => apply((s) => (s.sort.key === key ? s : { ...s, sort: { key, desc: false } })),
-    setWidth: (key: SortKey, w: number) => apply((s) => (s.widths[key] === clampColumn(w) ? s : { ...s, widths: { ...s.widths, [key]: clampColumn(w) } })),
+    /** shown は画面に出ている幅。1 列を変えても、ほかの列が見えている幅のまま残るようにする。 */
+    setWidth: (key: SortKey, w: number, shown?: ColumnWidths) => apply((s) => ((shown ?? s.widths)[key] === clampColumn(w) ? s : { ...s, widths: { ...(shown ?? s.widths), [key]: clampColumn(w) } })),
     setSide: (w: number) => apply((s) => (s.side === clampSide(w) ? s : { ...s, side: clampSide(w) })),
     setPreview: (w: number) => apply((s) => (s.preview === clampPreview(w) ? s : { ...s, preview: clampPreview(w) })),
   };
