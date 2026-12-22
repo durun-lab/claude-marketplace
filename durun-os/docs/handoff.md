@@ -18,9 +18,9 @@ durun-os の中でセッションに指示して、durun-os を開発する一�
 
 ## いまの状態
 
-- main に入っているもの: 作業場（シェル、デスクトップ、木の組み替え、外の窓とホストへ戻す、ペインの貸し出し）、XP と 98 のスキン、設定とコントロールパネル（項目名は名詞、help の欄）、イベントと差分の配信、コマンドとキー・マウス（進む・戻る、主ボタン、見出しのダブルクリック）、MIDI と OSC、認証の仲介、開発中のアプリの差し替え、壁紙、スタートメニュー、セッションの sdk（D・F・H・J・K まで）、会話を始める欄、質問への答え、会話の知らせと印、差分のレビュー、エクスプローラー（`apps/explorer`、capability `files`）、コンテキストの縦の 1 本と単位ア・イ・ウ・エ・カ・キ・ク（`docs/context.md` の「実装の順番」）。
-- `pnpm check` は通り、テストは 451 件すべて通る（2026-12-23）。
-- 本物の claude での `pnpm session-check` は、2026-12-08 に 16 項目中 15 項目が通った。落ちた「引き取り」は、人間が OS の端末の窓を開く案内を見られなかったためで、その前の回は同じコードで通っている。出力がバックグラウンドに回ると案内が人間に見えないので、頼むときは途中のログ（`tee` の先）を読んで伝える。その後に足した項目と、コンテキストの単位（#417〜#423）は、本物の claude では未確認（Issue #424）。
+- main に入っているもの: 作業場（シェル、デスクトップ、木の組み替え、外の窓とホストへ戻す、ペインの貸し出し）、XP と 98 のスキン、設定とコントロールパネル（項目名は名詞、help の欄）、イベントと差分の配信、コマンドとキー・マウス（進む・戻る、主ボタン、見出しのダブルクリック）、MIDI と OSC、認証の仲介、開発中のアプリの差し替え、壁紙、スタートメニュー、セッションの sdk（D・F・H・J・K まで）、会話を始める欄、質問への答え、会話の知らせと印、差分のレビュー、エクスプローラー（`apps/explorer`、capability `files`）、コンテキスト（`docs/context.md` の「実装の順番」の 1 と、単位ア〜ケの全部。引き継ぎ #430、タスクバー #427、アプリ「コンテキスト」の欄の崩れの直し #429 を含む）。
+- `pnpm check` は通り、テストは 474 件すべて通る（2026-12-23）。
+- 本物の claude での `pnpm session-check` は、2026-12-08 に 16 項目中 15 項目が通った。落ちた「引き取り」は、人間が OS の端末の窓を開く案内を見られなかったためで、その前の回は同じコードで通っている。出力がバックグラウンドに回ると案内が人間に見えないので、頼むときは途中のログ（`tee` の先）を読んで伝える。その後に足した項目と、コンテキストの単位（#417〜#423、引き継ぎ #430）は、本物の claude では未確認（Issue #424）。
 - 会話を durun-os のサーバーにつなぐのは、持つセッションだけ（起動の `mcpServers` に `/mcp/<会話の id>`）。外の端末のセッションはつながない（人間が決めた）。
 - 確かめ方は、`DURUN_OS_EVAL` の合成の操作と `DURUN_OS_SHOT` の画面。本物のマウスと本物の claude で確かめるのは人間。
 
@@ -47,7 +47,7 @@ pnpm sandbox
 |---|---|
 | 読む範囲の案内 | `durun-os/CLAUDE.md`、アプリは `apps/CLAUDE.md`（起動と試し方は `durun-os/README.md`） |
 | 設計書 | `durun-os/docs/design.md` |
-| コンテキスト | 設計は `durun-os/docs/context.md`（人間が決めたことは末尾、実装で決めたことは「実装の順番」の下）。型は `sdk/src/contexts.ts`。サーバーの権威は `server/src/contexts.ts`（表は `contextStore.ts`、タスクは `contextTasks.ts`、メモは `contextNotes.ts`、外の参照は `contextLinks.ts`、要約は `contextSummary.ts`、命令は `contextCommands.ts` と `contextConversations.ts`、HTTP は `contextsHttp.ts`）。残量は `claude-link/src/contextWindow.ts`。閉じる・開き直すは `system/src/shelf.ts` と `hosts/electron/src/main/contexts.ts`。画面は `apps/context/` と `apps/doc/`、葉の置き場所は `system/src/layout.ts` の `intentPlace` |
+| コンテキスト | 設計は `durun-os/docs/context.md`（人間が決めたことは末尾、実装で決めたことは「実装の順番」の下）。型は `sdk/src/contexts.ts`。サーバーの権威は `server/src/contexts.ts`（表は `contextStore.ts`、タスクは `contextTasks.ts`、メモは `contextNotes.ts`、外の参照は `contextLinks.ts`、要約は `contextSummary.ts`、引き継ぎは `contextHandover.ts`、命令は `contextCommands.ts` と `contextConversations.ts`、HTTP は `contextsHttp.ts`）。残量は `claude-link/src/contextWindow.ts`。閉じる・開き直すは `system/src/shelf.ts` と `hosts/electron/src/main/contexts.ts`。タスクバーで寄せる順は `system/src/taskbar.ts`。画面は `apps/context/`（引き継ぎは `handover.tsx`）と `apps/doc/`、引き継いだ会話の葉は `apps/session-chat/src/handover.tsx`、葉の置き場所は `system/src/layout.ts` の `intentPlace` |
 | 用語集 | `durun-os/docs/glossary.md`（木・葉・デスクトップ・持つセッションなどの言葉と識別子） |
 | 木の操作（素の TS） | `system/src/layout.ts`（アクション、外の窓）、`tree.ts`、`containers.ts`、`arrange.ts`（整列、追従、空き） |
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
@@ -57,7 +57,7 @@ pnpm sandbox
 | MCP の命令 | `server/src/commands.ts`（表と help）、`appCommands.ts`（アプリと os の命令）、`hostLink.ts`（ホストとの 1 本の道）、ホストの `commandLink.ts`、画面の `shell/src/commands.ts` の `startAgentCommands` |
 | イベントと差分 | `server/src/` の bus（SSE）、ホストの `busLink.ts`、sdk の `ctx.events` と `ctx.host.resources` |
 | スキンと部品 | `ui/src/`（`base.css`、`skins/xp.css`・`skins/98.css`、部品の `*.tsx`）、見本は `apps/ui-gallery/` |
-| シェル | `shell/src/drag.ts`、`regions.ts`、`Frame.tsx`・`Node.tsx`・`Leaf.tsx`・`Taskbar.tsx`・`menus.ts` |
+| シェル | `shell/src/drag.ts`、`regions.ts`、`Frame.tsx`・`Node.tsx`・`Leaf.tsx`・`Taskbar.tsx`・`menus.ts`・`contextNames.ts` |
 | undo・redo | `hosts/electron/src/main/main.ts` の `apply` |
 | 外へ出した窓 | `hosts/electron/src/main/outer.ts`、`shell/src/drag.ts` の `tearOff`・`dragOuter`・`onOuterDrag`（ホストへ戻す） |
 | ブラウザペイン | `hosts/electron/src/main/panes.ts`（CDP の許可リスト、最小化中に預ける窓、休ませるときに閉じる） |
@@ -108,8 +108,9 @@ pnpm sandbox
 - エージェントのアプリのコマンドは、本物のセッションからはまだ試していない。持つセッションには MCP を渡すようにしたので、session-check のコンテキストの項目が通れば同じ道で呼べる。キーのほうは、外へ出した窓の葉へは届かないまま。
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
 - 確認用に立てたサーバーが残ることがある。終わったら止める。
-- コンテキストの画面は、撮った画面でだけ確かめている。手触りで決める点は Issue #425。
-- 足した会話の最初の発言に載る要約は、列ごとに先頭の 30 件までで、決めたこととメモは古い順に残る。
+- コンテキストの画面とタスクバーは、撮った画面でだけ確かめている。手触りで決める点は Issue #425。
+- 引き継ぎ: 次の会話は資料の題名しか分からない。前の会話に開いた「差分」の葉は次の会話に替わらない。前の会話が 5 秒以内に止まらないときの分岐はテストしていない。
+- `pnpm test` がときどき 1 件落ちる（8 回に 1 回。落ちるテストは未特定、Issue #424）。
 - 本物の claude を起動する確かめ（`pnpm session-check` など）は、エージェントが走らせると auto モードに止められる。スクリプトを用意し、実行は人間に頼む。
 - セッションの sdk の粗: rewind の行き先を選ぶ画面、スラッシュコマンドの一覧（`commands`）と `setModel` の画面は未実装。`sessions.watch` に購読を外す口が無い。`/compact` の送信は accepted で止まる（使うのに支障は無いので、このまま）。
 - 見るだけのセッション（単位 F）: 端末のターンの途中の書き足しは、セッション記録が変わるまで履歴に出ない。端末の claude が見えるまで引き取りを断る待ちの上限は 1 時間（人間が決めた）。Mac の止まり終え待ちと Terminal.app は実機で試していない。
@@ -117,13 +118,12 @@ pnpm sandbox
 
 ## 次にすること
 
-1. コンテキストの引き継ぎ（単位オ）とタスクバー（単位ケ）。
-2. durun-dashboard から移す機能（`docs/dashboard-parity.md`）。セッションの節から。テーマはデスクトップで実現するので作らない。
-3. 人間の確かめ（Issue #424。本物の claude と本物のマウス）と、アプリ「コンテキスト」の手触り（Issue #425）。
-4. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn、アプリのコマンドが返す状態、OSC の送り返し、Launchpad X 以外のプロファイル、外の窓の葉へ機器の入力を届ける道。
-5. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。
-6. 互換のチャットにセッション 1 つだけを出す道、xterm.js と CodeMirror 6 の葉。
-7. session-check が止まると、SDK の claude のセッション記録が `~/.claude/sessions` に残る。片付ける。
+1. durun-dashboard から移す機能（`docs/dashboard-parity.md`）。セッションの節から。テーマはデスクトップで実現するので作らない。
+2. 人間の確かめ（Issue #424。本物の claude と本物のマウス）と、アプリ「コンテキスト」の手触り（Issue #425）。
+3. MIDI と OSC の残り: 割り当ての保存と編集の画面、MIDI learn、アプリのコマンドが返す状態、OSC の送り返し、Launchpad X 以外のプロファイル、外の窓の葉へ機器の入力を届ける道。
+4. 範囲 `os` の書く操作（窓を開く・閉じる・デスクトップを移る）。
+5. 互換のチャットにセッション 1 つだけを出す道、xterm.js と CodeMirror 6 の葉。
+6. session-check が止まると、SDK の claude のセッション記録が `~/.claude/sessions` に残る。片付ける。
 
 ## まだ決めていないこと
 
