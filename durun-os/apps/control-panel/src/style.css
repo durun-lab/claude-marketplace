@@ -1,5 +1,5 @@
 /* 色と縁はスキンのトークンと部品が持つ。ここは並べ方だけを書く。 */
-.control-panel { display: flex; flex-direction: column; height: 100%; background: var(--face); }
+.control-panel { position: relative; container-type: inline-size; display: flex; flex-direction: column; height: 100%; background: var(--face); }
 .control-panel .ui-splitview { flex: 1; min-height: 0; }
 .control-panel-fields { display: flex; flex-direction: column; gap: 10px; }
 .control-panel-section + .control-panel-section { margin-top: 14px; }
@@ -30,3 +30,19 @@
 .control-panel-table td:nth-child(-n + 2) { overflow-wrap: anywhere; white-space: normal; }
 .control-panel-table tr.is-removed { color: var(--text-disabled); }
 .control-panel-table tr.is-selected { background: var(--hilite); color: var(--hilite-text); }
+.control-panel-table.control-panel-accounts { height: 130px; }
+.control-panel-accounts th:nth-child(1) { width: 24%; }
+.control-panel-accounts th:nth-child(2) { width: 4em; }
+.control-panel-accounts th:nth-child(3) { width: auto; }
+.control-panel-accounts th:nth-child(4) { width: 5em; }
+.control-panel-accounts th:nth-child(5) { width: 6em; }
+.control-panel-accounts td { overflow-wrap: anywhere; white-space: normal; vertical-align: top; }
+.control-panel-next { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.control-panel-error { color: #c00; overflow-wrap: anywhere; }
+.control-panel-modal { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 8px; }
+.control-panel-modal > .ui-dialog { max-width: 380px; overflow-wrap: anywhere; }
+/* ログインの端末が隣に開くと窓が半分になる。左の欄を畳み、アカウントの一覧は見分けるのに要る列だけを残す。 */
+@container (max-width: 420px) {
+  .control-panel .ui-taskpane { display: none; }
+  .control-panel-accounts :is(th, td):is(:nth-child(2), :nth-child(5)) { display: none; }
+}
