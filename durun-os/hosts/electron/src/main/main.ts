@@ -264,7 +264,9 @@ const registerIpc = (): void => {
   ipcMain.on('osc:states', (_e, states: { address: string; value: number }[]) => link.setOscStates({ states }));
   ipcMain.on('bindings:set', (_e, rows: unknown) => (bindings.set(rows), broadcast('bindings', bindings.list())));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
-  ipcMain.handle('attention', () => attention.marks());
+  ipcMain.handle('attention', () => attention.current());
+  ipcMain.on('attention:reveal', (_e, id: string) => void attention.reveal(id));
+  ipcMain.on('attention:inbox', () => attention.openInbox());
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
     if (e.sender === win?.webContents) link.setCommands(apps);
   });

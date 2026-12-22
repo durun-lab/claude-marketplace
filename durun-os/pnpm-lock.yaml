@@ -63,6 +63,15 @@ importers:
         specifier: ^10.29.8
         version: 10.29.8
 
+  apps/inbox:
+    dependencies:
+      '@durun-os/sdk':
+        specifier: workspace:*
+        version: link:../../sdk
+      preact:
+        specifier: ^10.29.8
+        version: 10.29.8
+
   apps/notes:
     dependencies:
       '@durun-os/sdk':
@@ -140,6 +149,9 @@ importers:
       '@durun-os/app-explorer':
         specifier: workspace:*
         version: link:../../apps/explorer
+      '@durun-os/app-inbox':
+        specifier: workspace:*
+        version: link:../../apps/inbox
       '@durun-os/app-notes':
         specifier: workspace:*
         version: link:../../apps/notes

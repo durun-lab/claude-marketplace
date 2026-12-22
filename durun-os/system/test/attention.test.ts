@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Conversation, Pending } from '@durun-os/sdk';
-import { type AttentionSummary, createAttention, type Marks, markUnder, type Notice, noticeOf, noticeText, revealLeaf, targetLeaf } from '../src/attention.ts';
+import type { AttentionList, Conversation, Pending } from '@durun-os/sdk';
+import { type AttentionSummary, createAttention, inboxLeaf, type Marks, markUnder, type Notice, noticeOf, noticeText, openInboxAction, revealLeaf, targetLeaf } from '../src/attention.ts';
 import type { LayoutDoc } from '../src/types.ts';
 
 const conv = (id: string, state: Conversation['state'], extra: Partial<Conversation> = {}): Conversation =>
@@ -75,8 +75,8 @@ test('枠の印は中の葉の印を合わせ、答え待ちを作業中より�
 
 const setup = () => {
   const notices: Notice[] = [];
-  const published: { marks: Marks; summary: AttentionSummary }[] = [];
-  const att = createAttention({ notify: (n) => notices.push(n), publish: (marks, summary) => published.push({ marks, summary }) });
+  const published: { marks: Marks; list: AttentionList; summary: AttentionSummary }[] = [];
+  const att = createAttention({ notify: (n) => notices.push(n), publish: ({ marks, list }, summary) => published.push({ marks, list, summary }) });
   return { att, notices, published, last: () => published.at(-1) };
 };
 
@@ -127,4 +127,59 @@ test('次のターンが始まったら、前のターンの見ていない印�
   assert.deepEqual(last()?.marks, { d: { alert: true } });
   att.update([conv('c2', 'working')]);
   assert.deepEqual(last()?.marks, { d: { state: 'working' } });
+});
+
+const kinds = (l: AttentionList | undefined): [string, string][] => (l?.needs ?? []).map((n) => [n.conversation, n.kind]);
+
+test('要対応には答え待ち・見ていない返答・見ていないエラーを数え、葉の無い会話も入れる。作業中とは重ならない', () => {
+  const { att, last } = setup();
+  att.view(doc(), () => false);
+  att.update(['q', 'd', 'f', 'w'].map((id) => conv(id, 'working')));
+  assert.deepEqual(last()?.list.working.map((w) => w.conversation), ['q', 'd', 'f', 'w']);
+  att.update([conv('q', 'waiting', { title: '設計', context: 'k', pending: [perm('p')], updatedAt: 5 }), conv('d', 'idle'), conv('f', 'failed'), conv('w', 'working')]);
+  assert.deepEqual(kinds(last()?.list), [['q', 'waiting'], ['d', 'done'], ['f', 'failed']]);
+  assert.deepEqual(last()?.list.needs[0], { conversation: 'q', context: 'k', kind: 'waiting', title: '設計', body: 'Bash の許可を待っています', at: 5 });
+  assert.deepEqual(last()?.list.working, [{ conversation: 'w' }]);
+  assert.deepEqual(last()?.summary, { working: 1, waiting: 1, alert: 3, needs: 3 });
+});
+
+test('答え待ちは見ても残り、答えると消える。答える前に止めた会話も消える', () => {
+  const { att, last } = setup();
+  att.view(doc(), (l) => l === 'a');
+  att.update([conv('c1', 'working'), conv('c2', 'working')]);
+  att.update([conv('c1', 'waiting', { pending: [perm('p')] }), conv('c2', 'waiting', { pending: [perm('p')] })]);
+  assert.deepEqual(kinds(last()?.list), [['c1', 'waiting'], ['c2', 'waiting']]);
+  att.update([conv('c1', 'working'), conv('c2', 'stopped')]);
+  assert.deepEqual(kinds(last()?.list), []);
+});
+
+test('アーカイブとゴミ箱の会話と、引き継いだ前の会話は数えない', () => {
+  const { att, last } = setup();
+  att.view(doc(), () => false);
+  att.update(['a1', 't1', 'h1'].map((id) => conv(id, 'working')));
+  att.update(['a1', 't1', 'h1'].map((id) => conv(id, 'idle')));
+  assert.equal(last()?.summary.needs, 3);
+  att.update([conv('a1', 'stopped', { place: 'archive' }), conv('t1', 'stopped', { place: 'trash' }), conv('h1', 'stopped'), conv('h2', 'starting', { origin: { conversation: 'h1', at: '', kind: 'handover' } })]);
+  assert.deepEqual(kinds(last()?.list), []);
+});
+
+test('要対応の葉は、見えているものを先に選ぶ', () => {
+  const d = doc();
+  assert.equal(inboxLeaf(d), undefined);
+  d.nodes.d = { ...leaf('d'), app: 'inbox' };
+  assert.equal(inboxLeaf(d), 'd');
+  d.nodes.b = { ...leaf('b'), app: 'inbox' };
+  assert.equal(inboxLeaf(d), 'b');
+});
+
+test('要対応の葉は今のデスクトップの右下に開き、狭いデスクトップでは左上からはみ出さない', () => {
+  const rectIn = (width: number, height: number): unknown => {
+    const d = doc();
+    const root = d.nodes.r1;
+    if (root?.kind === 'container') root.props = { ...root.props, area: { width, height } } as typeof root.props;
+    const a = openInboxAction(d);
+    return a.type === 'open' && a.to.kind === 'float' ? [a.to.parent, a.to.rect] : undefined;
+  };
+  assert.deepEqual(rectIn(1200, 800), ['r1', { x: 544, y: 424, width: 640, height: 360 }]);
+  assert.deepEqual(rectIn(500, 300), ['r1', { x: 16, y: 16, width: 640, height: 360 }]);
 });
