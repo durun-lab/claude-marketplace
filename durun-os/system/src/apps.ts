@@ -238,7 +238,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     changes: caps.has('changes') ? window.shell.changes : undefined,
     files: caps.has('files') ? window.shell.files : undefined,
     attention: caps.has('attention') ? attentionHost(register) : undefined,
-    bindings: caps.has('bindings') ? bindingsHost(register, (id) => appOf(id)?.manifest.title) : undefined,
+    bindings: caps.has('bindings') ? bindingsHost(register, (id) => appOf(id)?.manifest.title, (fn) => void visibleFns.add((visible) => !visible && fn())) : undefined,
     open: caps.has('open') ? (next: Intent) => dispatch({ type: 'openIntent', intent: next, near: leafId }) : undefined,
   } as HostFor<AppManifest>;
   const mounted = mod.mount(el, {

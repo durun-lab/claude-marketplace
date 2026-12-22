@@ -39,7 +39,10 @@ const write = (next: Binding[]): void => {
 /** システムのコマンドの文字列の引数は木の中の id で、人が書ける値ではない。選べる値の無い文字列を求めるものは外す。 */
 const bindable = (c: Command, isApp: boolean): boolean => isApp || c.args.every((a) => a.optional || a.type !== 'string' || a.enum);
 
-export const bindingsHost = (register: (dispose: () => void) => void, appTitle: (appId: string) => string | undefined): BindingsHost => {
+export const bindingsHost = (register: (dispose: () => void) => void, appTitle: (appId: string) => string | undefined, onHidden: (fn: () => void) => void): BindingsHost => {
+  let stopLearn: (() => void) | undefined;
+  // 裏に回った葉の取り込みが、ほかの葉へ打ったキーを奪わないように。
+  onHidden(() => stopLearn?.());
   const defaults = (): Binding[] => withAppKeys(systemDefaults());
   const rows = (): BindingRow[] => bindingRows(defaults(), bindingOverrides());
   const rowOf = (id: string | undefined): BindingRow | undefined => (id === undefined ? undefined : rows().find((r) => r.id === id));
@@ -67,6 +70,7 @@ export const bindingsHost = (register: (dispose: () => void) => void, appTitle: 
     },
     learn: (fn) => {
       const stop = startLearn(fn);
+      stopLearn = stop;
       register(stop);
       return stop;
     },
