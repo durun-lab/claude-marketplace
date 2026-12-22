@@ -10,10 +10,12 @@ import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { createAttentionHost } from './attention.ts';
 import { type AppRef, createAuth } from './auth.ts';
+import { createBindings } from './bindings.ts';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
 import { createConfirmLink } from './confirmLink.ts';
 import { createContextWindows } from './contexts.ts';
+import { createDeviceLink } from './deviceLink.ts';
 import { createDevLink } from './devLink.ts';
 import { listDir, rootsOf } from './files.ts';
 import { devIndexHtml } from './devAssets.ts';
@@ -50,6 +52,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 const store = createStore(join(app.getPath('userData'), 'workspace'));
 const settings = createSettings(join(app.getPath('userData'), 'workspace'));
+const bindings = createBindings(join(app.getPath('userData'), 'workspace'));
 let doc: LayoutDoc = store.loadDoc();
 let win: BrowserWindow | null = null;
 const metrics: Metrics = { memoryMb: 0, processes: 0 };
@@ -160,7 +163,9 @@ const outers = createOuters({
   release: (w) => panes.release(w),
 });
 
-const runAgentCommand = createCommandLink(() => [win, ...outers.ordered()].flatMap((w) => (w && !w.isDestroyed() ? [w.webContents] : [])));
+const outerViews = (): Electron.WebContents[] => outers.ordered().map((w) => w.webContents);
+const runAgentCommand = createCommandLink(() => (win && !win.isDestroyed() ? [win.webContents, ...outerViews()] : outerViews()), outerViews);
+const pushOuterStates = createDeviceLink({ host: () => win?.webContents, outers: outerViews });
 
 const answerOs = createOsCalls({ doc: () => doc, apply: (a) => apply(a), ask: createConfirmLink(() => win?.webContents), titleOf: (id) => attention.conversation(id)?.title });
 
@@ -219,7 +224,10 @@ const contexts = createContextWindows({
 });
 
 /** OSC の受信口はサーバーが持つので、ポートの設定をサーバーへ知らせる。MIDI は画面が設定を直接読む。 */
-const applyDeviceSettings = (): void => link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
+const applyDeviceSettings = (): void => {
+  link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
+  link.setOscStates({ to: String(settings.get('devices.oscReply') ?? '') });
+};
 
 const registerIpc = (): void => {
   ipcMain.handle('dev:info', () => devLink.info());
@@ -233,7 +241,7 @@ const registerIpc = (): void => {
   });
   ipcMain.handle('bus:emit', (_e, app: string, name: string, resource?: string) => busLink.emit(app, name, resource));
   ipcMain.handle('bus:read', (_e, resource: string) => busLink.read(resource));
-  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender), settings: settings.doc(), suspendAfterMs: SUSPEND_AFTER_MS }));
+  ipcMain.handle('boot', (e): Boot => ({ doc, states: store.states(), serverBase: SERVER, legacyBase: `http://127.0.0.1:${LEGACY_PORT}`, startedAt: Date.now(), winId: outers.idOf(e.sender), settings: settings.doc(), bindings: bindings.list(), suspendAfterMs: SUSPEND_AFTER_MS }));
   // 値が変わったら、外へ出した窓を含む全部の画面へ配る。書いた画面にも返し、どの画面も同じ値から描く。
   ipcMain.on('settings:declare', (_e, apps: Pick<AppManifest, 'id' | 'settings'>[]) => settings.declare(apps));
   ipcMain.on('settings:set', (_e, key: string, value: SettingValue) => {
@@ -253,6 +261,8 @@ const registerIpc = (): void => {
     if (ok) broadcast('settings', settings.doc());
     return ok;
   });
+  ipcMain.on('osc:states', (_e, states: { address: string; value: number }[]) => link.setOscStates({ states }));
+  ipcMain.on('bindings:set', (_e, rows: unknown) => (bindings.set(rows), broadcast('bindings', bindings.list())));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.handle('attention', () => attention.marks());
   ipcMain.on('commands:declare', (e, apps: AppCommands[]) => {
@@ -332,6 +342,7 @@ const registerIpc = (): void => {
     metrics.startupMs = Math.round(performance.now());
     console.log(`startup ${metrics.startupMs}ms`);
     send('metrics', metrics);
+    pushOuterStates();
     if (serverStatus) send('server', serverStatus);
     autoLend();
     if (process.env.DURUN_OS_SHOT) setTimeout(() => void shot(process.env.DURUN_OS_SHOT ?? ''), SHOT_DELAY_MS);

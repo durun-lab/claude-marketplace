@@ -63,7 +63,7 @@ sys.registerApp({
   mount: (_el: unknown, ctx: { leafId: string }) => ({ suspend: () => undefined, commands: { 'focus-input': () => (calls.push(ctx.leafId), answer) } }),
 } as unknown as AppModule);
 
-const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0, settings: { version: 2, values: {} } });
+const boot = (): Boot => ({ doc: { version: 2, windows: [], workspaces: [], nodes: {} }, states: {}, serverBase: '', legacyBase: '', startedAt: 0, settings: { version: 2, values: {} }, bindings: [] });
 const intent: Intent = { action: 'view', type: 'memo' };
 const slot = (): HTMLElement => {
   const s = new FakeEl();
@@ -259,4 +259,56 @@ test('既定の割り当ては mouse の back・forward で、割り当て表の
   assert.equal(find('back'), 'nav.back');
   assert.equal(find('forward'), 'nav.forward');
   assert.equal(find('back', [...DEFAULT_BINDINGS, { input: { kind: 'mouse', button: 'back' }, command: '-nav.back' }]), undefined);
+});
+
+test('コマンドの状態は、コマンドが届く葉が返す。葉が替わるか、アプリが知らせると引き直せる', () => {
+  const on = new Map([['a', true], ['b', false]]);
+  let ping: (() => void) | undefined;
+  sys.registerApp({
+    manifest: { ...manifest, id: 'lamp', commands: [{ id: 'toggle', title: '切り替え', args: [] }, { id: 'plain', title: '状態なし', args: [] }] },
+    mount: (_el: unknown, ctx: { leafId: string; statesChanged: () => void }) => {
+      ping = ctx.statesChanged;
+      return { suspend: () => undefined, commands: { toggle: () => true, plain: () => true }, states: { toggle: () => ({ on: on.get(ctx.leafId) ?? false, color: 'red' }) } };
+    },
+  } as unknown as AppModule);
+  let changed = 0;
+  sys.onCommandStates(() => changed++);
+  const show = (leafId: string): HTMLElement => {
+    const s = slot();
+    sys.showLeaf(s, leafId, 'lamp', intent, boot(), () => undefined);
+    return s;
+  };
+  const stateOf = (id: string, order: string[]) => findCommand(id)?.state?.({}, { frontLeaves: () => order });
+  assert.equal(stateOf('lamp.toggle', []), undefined);
+  show('a');
+  const b = show('b');
+  assert.ok(changed > 0, '葉が起きると知らせが来る');
+  assert.deepEqual(stateOf('lamp.toggle', ['b', 'a']), { on: false, color: 'red' });
+  assert.equal(stateOf('lamp.plain', ['b', 'a']), undefined);
+  const before = changed;
+  sys.hideLeaf(b, 'b');
+  assert.ok(changed > before);
+  assert.deepEqual(stateOf('lamp.toggle', ['b', 'a']), { on: true, color: 'red' });
+  const quiet = changed;
+  ping?.();
+  assert.equal(changed, quiet + 1);
+});
+
+test('外の窓の葉の状態は、この画面に受ける葉が無いときだけ使う。外の窓は自分の葉が受けるものだけを知らせる', () => {
+  const manifestOf = { ...manifest, id: 'desk-lamp', commands: [{ id: 'toggle', title: '切り替え', args: [{ name: 'n', type: 'number' as const }] }] };
+  sys.registerApp({ manifest: manifestOf, mount: () => ({ suspend: () => undefined, commands: { toggle: () => true }, states: { toggle: (a: { n: number }) => ({ on: a.n === 1 }) } }) } as unknown as AppModule);
+  const pad = (number: number, n: number) => ({ input: { kind: 'midi' as const, msg: 'note' as const, number }, command: 'desk-lamp.toggle', args: { n } });
+  const table = [pad(1, 1), pad(2, 2), { input: { kind: 'key' as const, key: 'k' }, command: 'desk-lamp.toggle', args: { n: 3 } }, { input: { kind: 'osc' as const, address: '/x' }, command: 'desktop.next' }];
+  const read = (n: number) => findCommand('desk-lamp.toggle')?.state?.({ n }, { frontLeaves: () => [] });
+  assert.deepEqual(sys.ownAppStates(table, []), []);
+  const s = slot();
+  sys.showLeaf(s, 'o', 'desk-lamp', intent, boot(), () => undefined);
+  const rows = sys.ownAppStates(table, []);
+  assert.deepEqual(rows.map((r) => r.state), [{ on: true }, { on: false }]);
+  sys.setOuterStates(rows.map((r) => ({ ...r, state: { on: true, color: 'red' } })));
+  assert.deepEqual(read(2), { on: false }, '自分の葉が先');
+  sys.pruneLeaves([]);
+  assert.deepEqual(read(2), { on: true, color: 'red' });
+  sys.setOuterStates([]);
+  assert.equal(read(2), undefined);
 });

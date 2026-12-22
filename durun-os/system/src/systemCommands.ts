@@ -47,8 +47,8 @@ const str = (name: string) => ({ name, type: 'string' as const });
 const num = (name: string) => ({ name, type: 'number' as const });
 const bool = (name: string) => ({ name, type: 'boolean' as const });
 
-/** 押せる印として、いつも白く点ける。 */
-const lit = (): CommandState => ({ on: true, color: 'white' });
+/** 押せる印として、いつも白く点ける。OSC のボタンは押したままに見えないよう 0 を返す。 */
+const lit = (): CommandState => ({ on: true, color: 'white', value: 0 });
 
 const COMMANDS: Command<SystemCtx>[] = [
   { id: 'edit.undo', title: '元に戻す', args: [], run: (_a, c) => c.dispatch({ type: 'undo' }), state: lit },
@@ -60,14 +60,17 @@ const COMMANDS: Command<SystemCtx>[] = [
   {
     id: 'desktop.goto',
     title: 'デスクトップへ切り替える',
-    args: [{ ...num('n'), range: [1, 9] }],
+    args: [{ ...num('n'), title: '番号', range: [1, 9] }],
     // つまみ（range の変換）から小数で届くので、近い番号へ丸める。
     run: (a, c) => switchTo(c, Math.round(a.n as number) - 1),
     // 在るデスクトップだけ点け、いまのデスクトップは緑、ほかは青にする。
     state: (a, c) => {
-      const n = a.n as number;
+      const current = activeIndex(c.doc()) + 1;
+      const n = a.n as number | undefined;
+      // つまみに割り当てたときは番号が無い。いまの番号を返す。
+      if (n === undefined) return { on: true, color: 'green', value: current };
       if (!c.doc().workspaces[n - 1]) return undefined;
-      return { on: true, color: activeIndex(c.doc()) + 1 === n ? 'green' : 'blue' };
+      return { on: true, color: current === n ? 'green' : 'blue', value: current === n ? 1 : 0 };
     },
   },
   {
