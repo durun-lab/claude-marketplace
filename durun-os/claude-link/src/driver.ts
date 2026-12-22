@@ -58,7 +58,7 @@ export type LaunchOptions = {
   resumeAt?: string;
   /** 省くと既定のアカウント。 */
   account?: AccountEnv;
-  /** 起動の引数で渡す MCP サーバー。設定ファイルに書かないので、環境に何も残らない。 */
+  /** 起動のときに渡す MCP サーバー。設定ファイルに書かないので、環境に何も残らない。 */
   mcpServers?: Options['mcpServers'];
   /** 確認なしで使わせるツール。渡した MCP サーバーのツールに使う。 */
   allowedTools?: string[];
@@ -143,7 +143,8 @@ export const launchOptions = (opts: LaunchOptions, executable: string, env: Reco
   ...(opts.resume ? { resume: opts.claudeSessionId, ...(opts.resumeAt ? { resumeSessionAt: opts.resumeAt } : {}) } : { sessionId: opts.claudeSessionId }),
   ...(opts.model ? { model: opts.model } : {}),
   ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
-  ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
+  // ヘッダーに会話のトークンが入る。引数に載せるとほかのプロセスから読めるので、標準入力で渡させる。
+  ...(opts.mcpServers ? { mcpServers: opts.mcpServers, mcpServersDelivery: 'initialize' as const } : {}),
   ...(opts.allowedTools?.length ? { allowedTools: opts.allowedTools } : {}),
 });
 

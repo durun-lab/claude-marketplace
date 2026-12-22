@@ -2,6 +2,8 @@
 import type { AuthGrant, BrokeredRequest, Intent } from '@durun-os/sdk';
 
 export const TOKEN_HEADER = 'x-durun-token';
+/** /mcp/<会話の id> の呼び手が、その会話のプロセスだと示すトークン。 */
+export const CONVERSATION_TOKEN_HEADER = 'x-durun-conversation-token';
 export const TOKEN_FILE_NAME = 'native-token';
 
 export const PATHS = {
@@ -16,6 +18,8 @@ export const PATHS = {
   oscStates: '/api/host/osc/states',
   /** 本文は ContextLimits。 */
   contextLimits: '/api/host/context-limits',
+  /** 本文は { conversation }、返すのは { token }。会話の代わりに /mcp/<会話の id> を呼ぶ道具（scripts/agentConversation.mjs）が使う。 */
+  mcpToken: '/api/host/mcp-token',
 } as const;
 
 /** 会話が context start で会話を足すときの上限。maxDepth は足せる深さ、maxRunning はコンテキストで同時に動く会話の数。 */
