@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Conversation, ReviewRequest } from '@durun-os/sdk';
-import { anchorOf, applyRequests, approveMessage, comparable, compareTarget, defaultCompare, followRequest, isCompare, isRange, migrateState, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
+import { anchorOf, applyRequests, approveBlock, approveMessage, comparable, compareTarget, defaultCompare, followRequest, isCompare, isRange, migrateState, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
@@ -104,4 +104,15 @@ test('古い版の保存値は形が合えばそのまま使い、違えば捨�
   for (const broken of [undefined, null, 'メモ', { items: [], draft: '' }, { cwd: '/w' }, { ...v1, base: 'x' }, { ...v1, comments: [null] }, { ...v1, comments: [{ ...add }] }, { ...v1, writings: { add: {} } }, { ...v1, summary: 1 }]) {
     assert.equal(migrateState(broken, 2), undefined, JSON.stringify(broken));
   }
+});
+
+test('頼まれた範囲の差分が出るまでと、書いた指摘や書きかけがある間は、指摘なしで返せない', () => {
+  const ready = { comments: 0, seen: true, shown: true };
+  assert.equal(approveBlock(ready), undefined);
+  assert.match(approveBlock({ ...ready, seen: false }) ?? '', /まだ出ていません/);
+  assert.match(approveBlock({ ...ready, shown: false }) ?? '', /まだ出ていません/);
+  assert.match(approveBlock({ ...ready, comments: 1 }) ?? '', /書いた指摘/);
+  const at = { path: 'a', side: 'new' as const, line: 1, text: 'x' };
+  assert.match(approveBlock({ ...ready, writings: { add: { ...at, body: '書きかけ' } } }) ?? '', /書きかけ/);
+  assert.equal(approveBlock({ ...ready, writings: { add: { ...at, body: ' ' } } }), undefined, '開いただけの欄では止めない');
 });

@@ -73,6 +73,13 @@ export const followRequest = (s: ReviewState, r: ReviewRequest | undefined): Rev
   return s.comments.length || s.writings?.add?.body.trim() ? { ...s, request: r.id } : { ...s, base: r.base, path: undefined, request: r.id };
 };
 
+/** 今「指摘なし」を押せない理由。seen は頼まれた範囲の差分を一度出したこと、shown は今選んでいる範囲の差分が出ていること。 */
+export const approveBlock = (o: { comments: number; writings?: Writings; seen: boolean; shown: boolean }): string | undefined => {
+  if (o.comments) return '書いた指摘があります';
+  if ([o.writings?.add, o.writings?.fix].some((w) => w?.body.trim())) return '書きかけの指摘があります';
+  return o.seen && o.shown ? undefined : '頼まれた範囲の差分が、まだ出ていません';
+};
+
 const STATUS_MARKS: Record<FileStatus, string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', untracked: 'U' };
 export const statusMark = (s: FileStatus): string => STATUS_MARKS[s];
 

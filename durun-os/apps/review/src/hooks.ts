@@ -27,25 +27,28 @@ export const useSettled = (c: Conversation | undefined): number => {
 };
 
 type Loaded<T> = { value?: T; error: string; loading: boolean };
+type Read<T> = Loaded<T> & { deps?: unknown[] };
 
-/** 読んでいる間に条件が変わったら、古い答えを捨てる。 */
+/** 読んでいる間に条件が変わったら、古い答えを捨てる。読み終えるまでは前の値を残し、条件が変わった描画から loading にする。 */
 const useLoad = <T>(load: (() => Promise<T>) | undefined, deps: unknown[]): Loaded<T> => {
-  const [state, setState] = useState<Loaded<T>>({ error: '', loading: false });
+  const [state, setState] = useState<Read<T>>({ error: '', loading: false });
   const turn = useRef(0);
   useEffect(() => {
     const mine = ++turn.current;
-    if (!load) return setState({ error: '', loading: false });
+    if (!load) return setState({ error: '', loading: false, deps });
     setState((s) => ({ ...s, loading: true }));
     load().then(
-      (value) => mine === turn.current && setState({ value, error: '', loading: false }),
-      (e: Error) => mine === turn.current && setState({ error: e.message, loading: false }),
+      (value) => mine === turn.current && setState({ value, error: '', loading: false, deps }),
+      (e: Error) => mine === turn.current && setState({ error: e.message, loading: false, deps }),
     );
   }, deps);
-  return state;
+  const { deps: read, ...loaded } = state;
+  return { ...loaded, loading: loaded.loading || !read || deps.some((d, i) => d !== read[i]) };
 };
 
-export const useChangeSet = (changes: ChangesHost, id: string, base: DiffTarget, tick: number): Loaded<ChangeSet> =>
-  useLoad(id ? () => changes.list(id, base) : undefined, [id, base, tick]);
+/** request は頼みの id。同じ範囲を頼み直されても、作業ツリーは変わっているので読み直す。 */
+export const useChangeSet = (changes: ChangesHost, id: string, base: DiffTarget, tick: number, request: string | undefined): Loaded<ChangeSet> =>
+  useLoad(id ? () => changes.list(id, base) : undefined, [id, base, tick, request]);
 
 /** active の間だけ読む。tick が進むと読み直す。 */
 export const useBranches = (changes: ChangesHost, id: string, active: boolean, tick: number): Loaded<BranchList> => useLoad(active ? () => changes.branches(id) : undefined, [id, active, tick]);
