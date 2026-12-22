@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Delivery, Item, Sender } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, conversationModel, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, lostEdit, MODEL_OTHER, modelChoice, prependOlder, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, conversationModel, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, lostEdit, MODEL_OTHER, modelChoice, prependOlder, retryOf, senderLabel, startOptions, textOfItem, togglePick, unseenItems, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -145,4 +145,21 @@ test('送り手がエージェントなら、一覧にある会話の題名を�
   assert.equal(senderLabel({ kind: 'agent', id: 'c1' }, list), 'エージェント（設計）');
   assert.equal(senderLabel({ kind: 'agent', id: 'x' }, list), 'エージェント');
   assert.equal(senderLabel({ kind: 'human' }, list), 'あなた');
+});
+
+test('届かなかった送信は、人間の本文だけを送り直す。添付があったものは送信欄で付け直す', () => {
+  const human: Sender = { kind: 'human' };
+  assert.equal(retryOf({ text: 'x', sender: human }), 'send');
+  assert.equal(retryOf({ text: 'x', sender: human, files: ['a.png'] }), 'draft');
+  assert.equal(retryOf({ text: ' ', sender: human, files: ['a.png'] }), 'none');
+  assert.equal(retryOf({ text: 'x', sender: { kind: 'agent', id: 'c2' } }), 'none');
+});
+
+test('待たせている送信と届かなかった送信の項目は、片付けた後も履歴に出さない', () => {
+  const all: Delivery[] = [
+    { clientId: 'a', state: 'failed', item: 'i1' },
+    { clientId: 'b', state: 'recorded', item: 'i2' },
+    { clientId: 'c', state: 'held', item: 'i3', unsent: { text: 'x', sender: { kind: 'human' }, can: { edit: true, cancel: true } } },
+  ];
+  assert.deepEqual([...unseenItems(all)].sort(), ['i1', 'i3']);
 });

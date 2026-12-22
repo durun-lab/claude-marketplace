@@ -3,7 +3,7 @@ import type { ContextId } from './contexts.ts';
 import type { ConversationId, Unwatch } from './sessions.ts';
 
 /** waiting は許可か質問の答え待ち、failed はエラーで止まったのを見ていない、review は差分のレビューを頼まれている、done は返答が終わったのを見ていない。 */
-export type AttentionKind = 'waiting' | 'failed' | 'review' | 'done';
+export type AttentionKind = 'waiting' | 'undelivered' | 'failed' | 'review' | 'done';
 
 /** title と body は OS の通知と同じ文。at は知らせた時刻（epoch ms）。 */
 export type AttentionItem = { conversation: ConversationId; context?: ContextId; kind: AttentionKind; title: string; body: string; at: number };

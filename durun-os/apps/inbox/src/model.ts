@@ -4,6 +4,7 @@ import type { AttentionItem, AttentionKind, AttentionList, ContextId, ContextSum
 /** 並び順でもある。会話が止まって待っているものを先にする。 */
 export const KINDS: readonly { kind: AttentionKind; label: string; icon: string }[] = [
   { kind: 'waiting', label: '答え待ち', icon: '❗' },
+  { kind: 'undelivered', label: '送信失敗', icon: '⚠️' },
   { kind: 'failed', label: 'エラー', icon: '❌' },
   { kind: 'review', label: 'レビュー', icon: '🔍' },
   { kind: 'done', label: '返答', icon: '💬' },

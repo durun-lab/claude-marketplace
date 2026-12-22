@@ -2,6 +2,13 @@
 .context-head { display: flex; flex: none; gap: 6px; }
 .context-head .ui-select { flex: 1; min-width: 0; }
 .context-head .ui-button { flex: none; }
+/* 目的が長くても欄を押し出さないように、数行で流す。 */
+.context-about { display: flex; flex: none; gap: 8px; align-items: baseline; justify-content: space-between; padding: 0 3px; }
+.context-goal { min-width: 0; max-height: 4.5em; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.context-about > :last-child { flex: none; margin-left: auto; }
+.context-about-edit { display: flex; flex: none; flex-direction: column; gap: 4px; }
+.context-about-edit label { display: flex; flex-direction: column; gap: 2px; }
+.context-about-buttons { display: flex; gap: 6px; justify-content: flex-end; }
 /* 選ぶ欄と「閉じる」を上に残し、欄だけを流す。欄は中身の高さで並べ、縮めない。
    一覧の上限は、小さい窓でも数行読めて、大きい窓では中身が多い欄が伸びる高さにする。
    縦スクロールバーが後から出ると Chromium は一覧の横スクロールバーの高さを取らないので、幅を先に空ける。 */

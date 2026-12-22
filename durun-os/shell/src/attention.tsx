@@ -47,7 +47,7 @@ export const markTitle = (mark: LeafMark | undefined): string | undefined => {
 export const AttentionCount = () => {
   const { needs, working } = useAttention().list;
   return (
-    <button type="button" class={`tray-btn tray-attention${needs.length ? ' has-needs' : ''}`} title="要対応を開く。答え待ち、エラー、見ていない返答のある会話の数" onClick={() => window.shell.attention.openInbox()}>
+    <button type="button" class={`tray-btn tray-attention${needs.length ? ' has-needs' : ''}`} title="要対応を開く。答え待ち、送信の失敗、エラー、見ていない返答のある会話の数" onClick={() => window.shell.attention.openInbox()}>
       作業中 {working.length}・要対応 {needs.length}
     </button>
   );
