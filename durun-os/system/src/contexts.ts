@@ -32,4 +32,4 @@ export const followContextNames = (resources: Resources, onNames: (names: Readon
   });
 };
 
-export const contextsControl = (link: ContextsLink): ContextsControl => ({ close: link.close, reopen: link.reopen });
+export const contextsControl = (link: ContextsLink): ContextsControl => ({ close: link.close, reopen: link.reopen, handover: (conversation, opts = {}) => link.handover(conversation, opts) });

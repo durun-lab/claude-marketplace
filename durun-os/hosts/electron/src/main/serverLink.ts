@@ -104,7 +104,7 @@ export const linkServer = (opts: Options) => {
       pushLeases();
     },
     /** 会話の口。サーバーの答えをそのまま返し、失敗は理由つきで reject する。 */
-    conversations: (method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> => json(method, path, body, CONVERSATION_TIMEOUT_MS),
+    conversations: (method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = CONVERSATION_TIMEOUT_MS): Promise<unknown> => json(method, path, body, timeoutMs),
     /** 秘密と許可の全量を渡す。サーバーはメモリにだけ置く。届かなくても、つなぎ直しのときに onConnected で送り直す。 */
     pushAuth: async (state: AuthState): Promise<void> => void (token && (await post(AUTH_PATHS.state, state))),
     authFetch: (body: AuthFetchBody): Promise<BrokeredResponse> => json('POST', AUTH_PATHS.fetch, body, AUTH_TIMEOUT_MS) as Promise<BrokeredResponse>,

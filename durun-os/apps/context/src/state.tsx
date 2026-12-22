@@ -9,7 +9,7 @@ const CLOSE_HELP = 'このコンテキストの窓を片付けます。会話は
 const REOPEN_HELP = '片付けた窓を元の場所に戻します。閉じている間に増えた資料は「資料」に出ます。';
 
 /** 続けて押しても 1 回だけ頼む。 */
-const useAsk = (fail: Props['fail']) => {
+export const useAsk = (fail: Props['fail']) => {
   const [busy, setBusy] = useState(false);
   const ask = async (run: () => Promise<void>): Promise<void> => {
     setBusy(true);

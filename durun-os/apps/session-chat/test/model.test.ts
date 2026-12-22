@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Item } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, emptyChoice, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, togglePick, whyNot } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, emptyChoice, followHandover, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, togglePick, whyNot } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -70,4 +70,14 @@ test('答えの表は質問の文がキー。1 問でも空なら返さない', 
   assert.equal(collectAnswers(qs, [{ picked: ['赤'], other: '' }, emptyChoice]), undefined);
   assert.deepEqual(collectAnswers(qs, [{ picked: ['赤'], other: '' }, { picked: ['1', '2'], other: '' }]), { '色は？': '赤', '数は？': '1, 2' });
   assert.equal(collectAnswers([], []), undefined);
+});
+
+test('引き継ぐ前から出していた葉は今の会話まで替わり、引き継いだ後に開いた葉は替わらない', () => {
+  const c = (id: string, from?: string, kind: 'handover' | 'fork' = 'handover') => ({ id, ...(from ? { origin: { conversation: from, at: '', kind } } : {}) }) as Conversation;
+  assert.deepEqual(followHandover([], 'a', undefined), { live: undefined });
+  assert.deepEqual(followHandover([c('a'), c('f', 'a', 'fork')], 'a', undefined), { live: 'a' });
+  const list = [c('c', 'b'), c('b', 'a'), c('a')];
+  assert.deepEqual(followHandover(list, 'a', 'a'), { live: 'c', show: c('c', 'b') });
+  assert.deepEqual(followHandover(list, 'a', undefined), { live: undefined });
+  assert.deepEqual(followHandover(list, 'a', 'c'), { live: 'c' });
 });

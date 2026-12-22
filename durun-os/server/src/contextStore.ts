@@ -1,7 +1,7 @@
 // コンテキストの表。会話の表と同じ SQLite に置き、会話の id で結ぶ。資料の本文は表に入れず、ファイルに置く（docFiles）。
 import type { DatabaseSync } from 'node:sqlite';
 import type { Intent } from '@durun-os/sdk';
-import type { ContextMember, ContextNote, ContextNoteKind, ContextRef, ContextTask, ContextTaskState } from '@durun-os/sdk/contexts';
+import type { ContextMember, ContextNote, ContextNoteKind, ContextRef, ContextTask, ContextTaskState, Handover } from '@durun-os/sdk/contexts';
 import type { Sender } from '@durun-os/sdk/sessions';
 
 export type ContextRow = { id: string; name: string; goal: string; state: 'open' | 'closed'; createdAt: number; updatedAt: number };
@@ -9,6 +9,7 @@ export type MemberRow = ContextMember & { context: string };
 export type RefRow = ContextRef & { context: string };
 export type TaskRow = ContextTask & { context: string };
 export type NoteRow = ContextNote & { context: string };
+export type HandoverRow = Handover & { context: string };
 
 // 会話は必ず 1 つのコンテキストに属するので、会話の id を members の主キーにする。
 const SCHEMA = `
@@ -17,7 +18,8 @@ CREATE TABLE IF NOT EXISTS contexts (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS context_members (
-  conversation TEXT PRIMARY KEY, context TEXT NOT NULL, role TEXT, started_by TEXT NOT NULL, joined_at INTEGER NOT NULL
+  conversation TEXT PRIMARY KEY, context TEXT NOT NULL, role TEXT, started_by TEXT NOT NULL, joined_at INTEGER NOT NULL,
+  replaces TEXT, replaced_by TEXT, left_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS context_refs (
   id TEXT PRIMARY KEY, context TEXT NOT NULL, kind TEXT NOT NULL, intent TEXT NOT NULL, title TEXT NOT NULL,
@@ -29,6 +31,9 @@ CREATE TABLE IF NOT EXISTS context_tasks (
 );
 CREATE TABLE IF NOT EXISTS context_notes (
   id TEXT PRIMARY KEY, context TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, written_by TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS context_handovers (
+  id TEXT PRIMARY KEY, context TEXT NOT NULL, from_conversation TEXT NOT NULL, to_conversation TEXT NOT NULL, note TEXT, started_by TEXT NOT NULL, at INTEGER NOT NULL
 );`;
 
 type Raw = Record<string, string | number | null>;
@@ -48,6 +53,9 @@ const memberOf = (r: Raw): MemberRow => ({
   ...(r.role === null ? {} : { role: String(r.role) }),
   startedBy: JSON.parse(String(r.started_by)) as Sender,
   joinedAt: Number(r.joined_at),
+  ...(r.replaces === null ? {} : { replaces: String(r.replaces) }),
+  ...(r.replaced_by === null ? {} : { replacedBy: String(r.replaced_by) }),
+  ...(r.left_at === null ? {} : { leftAt: Number(r.left_at) }),
 });
 
 const refOf = (r: Raw): RefRow => ({
@@ -72,9 +80,17 @@ const taskOf = (r: Raw): TaskRow => ({
   ...(r.assignee === null ? {} : { assignee: String(r.assignee) }),
 });
 
-// CREATE TABLE IF NOT EXISTS は今ある表に列を足さないので、担当の列が無い表にはここで足す。
-const addOwnerColumn = (db: DatabaseSync): void => {
-  if (!(db.prepare('PRAGMA table_info(context_refs)').all() as Raw[]).some((c) => c.name === 'owner')) db.exec('ALTER TABLE context_refs ADD COLUMN owner TEXT');
+// CREATE TABLE IF NOT EXISTS は今ある表に列を足さないので、後から増えた列が無い表にはここで足す。
+const ADDED_COLUMNS = [
+  ['context_refs', 'owner', 'TEXT'],
+  ['context_members', 'replaces', 'TEXT'],
+  ['context_members', 'replaced_by', 'TEXT'],
+  ['context_members', 'left_at', 'INTEGER'],
+] as const;
+const addColumns = (db: DatabaseSync): void => {
+  for (const [table, column, type] of ADDED_COLUMNS) {
+    if (!(db.prepare(`PRAGMA table_info(${table})`).all() as Raw[]).some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
 };
 const noteOf = (r: Raw): NoteRow => ({
   context: String(r.context),
@@ -85,10 +101,20 @@ const noteOf = (r: Raw): NoteRow => ({
   at: Number(r.at),
 });
 
+const handoverOf = (r: Raw): HandoverRow => ({
+  context: String(r.context),
+  id: String(r.id),
+  from: String(r.from_conversation),
+  to: String(r.to_conversation),
+  ...(r.note === null ? {} : { note: String(r.note) }),
+  startedBy: JSON.parse(String(r.started_by)) as Sender,
+  at: Number(r.at),
+});
+
 /** 会話の表（conversations）がある SQLite を受ける。 */
 export const createContextStore = (db: DatabaseSync) => {
   db.exec(SCHEMA);
-  addOwnerColumn(db);
+  addColumns(db);
   const tx = <T>(fn: () => T): T => {
     db.exec('BEGIN');
     try {
@@ -104,7 +130,7 @@ export const createContextStore = (db: DatabaseSync) => {
     db.prepare('INSERT INTO contexts VALUES (?, ?, ?, ?, ?, ?)').run(c.id, c.name, c.goal, c.state, c.createdAt, c.updatedAt);
   };
   const insertMember = (m: MemberRow): void => {
-    db.prepare('INSERT OR REPLACE INTO context_members VALUES (?, ?, ?, ?, ?)').run(m.conversation, m.context, m.role ?? null, JSON.stringify(m.startedBy), m.joinedAt);
+    db.prepare('INSERT OR REPLACE INTO context_members (conversation, context, role, started_by, joined_at, replaces) VALUES (?, ?, ?, ?, ?, ?)').run(m.conversation, m.context, m.role ?? null, JSON.stringify(m.startedBy), m.joinedAt, m.replaces ?? null);
   };
   return {
     all: (): ContextRow[] => (db.prepare('SELECT * FROM contexts ORDER BY updated_at DESC').all() as Raw[]).map(contextOf),
@@ -155,6 +181,23 @@ export const createContextStore = (db: DatabaseSync) => {
         db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(n.at, n.context);
       }),
     notes: (context: string): NoteRow[] => (db.prepare('SELECT * FROM context_notes WHERE context = ? ORDER BY rowid').all(context) as Raw[]).map(noteOf),
+    handovers: (context: string): HandoverRow[] => (db.prepare('SELECT * FROM context_handovers WHERE context = ? ORDER BY rowid').all(context) as Raw[]).map(handoverOf),
+    /**
+     * 会話の列とタスク・参照の担当を次の会話へ付け替え、記録を足す。半分だけ済んだ状態を残さないよう、1 つの取引にする。
+     * alongside は同じ取引の中で呼び、会話の表へ書かせる。付け替えた後の列を読める。
+     */
+    handOver: (h: HandoverRow, prev: MemberRow, alongside: () => void): void =>
+      tx(() => {
+        // 始めた送り手は前の会話のものを写す。前の会話を始めた会話の担当を、次の会話も代わりに進められるように。
+        insertMember({ context: h.context, conversation: h.to, ...(prev.role ? { role: prev.role } : {}), startedBy: prev.startedBy, joinedAt: h.at, replaces: h.from });
+        db.prepare('UPDATE context_members SET replaced_by = ?, left_at = ? WHERE conversation = ?').run(h.to, h.at, h.from);
+        db.prepare("UPDATE context_members SET started_by = ? WHERE context = ? AND json_extract(started_by, '$.kind') = 'agent' AND json_extract(started_by, '$.id') = ?").run(JSON.stringify({ kind: 'agent', id: h.to } satisfies Sender), h.context, h.from);
+        db.prepare('UPDATE context_tasks SET assignee = ? WHERE context = ? AND assignee = ?').run(h.to, h.context, h.from);
+        db.prepare('UPDATE context_refs SET owner = ? WHERE context = ? AND owner = ?').run(h.to, h.context, h.from);
+        db.prepare('INSERT INTO context_handovers VALUES (?, ?, ?, ?, ?, ?, ?)').run(h.id, h.context, h.from, h.to, h.note ?? null, JSON.stringify(h.startedBy), h.at);
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(h.at, h.context);
+        alongside();
+      }),
     ref: (id: string): RefRow | undefined => {
       const r = db.prepare('SELECT * FROM context_refs WHERE id = ?').get(id) as Raw | undefined;
       return r && refOf(r);

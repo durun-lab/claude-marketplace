@@ -12,7 +12,7 @@ export type ResourceWatcher<V, P> = {
 export type ConversationId = string;
 export type ItemId = string;
 export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
-export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount';
+export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'handover';
 /** その会話に今できること。できないときは理由を持つ。 */
 export type Can = Record<Op, true | { no: string }>;
 
@@ -66,8 +66,8 @@ export type Conversation = {
   claudeSessionId: string;
   cwd: string;
   title: string;
-  /** 分かれた元。fork と、別の会話として切り出した rewind で付く。 */
-  origin?: { conversation: ConversationId; at: ItemId; kind: 'fork' | 'rewind' };
+  /** 元の会話と、その中の項目。fork と、別の会話として切り出した rewind では分かれた項目、引き継ぎでは前の会話の最後の項目（無ければ空文字）。 */
+  origin?: { conversation: ConversationId; at: ItemId; kind: 'fork' | 'rewind' | 'handover' };
   /** 利用者とアプリが付けた情報。キーは「アプリの id.名前」。 */
   labels: Record<string, string>;
   pending: Pending[];

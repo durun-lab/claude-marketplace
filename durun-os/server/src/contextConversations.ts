@@ -5,7 +5,7 @@ import type { Delivery, Sender } from '@durun-os/sdk/sessions';
 import type { Command } from './commands.ts';
 import { CONTEXT_SCOPE, str, write } from './contextCommands.ts';
 import type { Contexts } from './contexts.ts';
-import { type Look, nameOf, sharingWith, summarize, type Summary, summaryText } from './contextSummary.ts';
+import { type Look, nameOf, READ_MORE, sharingWith, summarize, type Summary, summaryText } from './contextSummary.ts';
 import type { ConversationsControl } from './conversationsControl.ts';
 import { isDir } from './conversationsHttp.ts';
 
@@ -57,7 +57,7 @@ const firstMessage = (prompt: string, from: string, summary: Summary): string =>
     '---',
     `[durun-os] この依頼は、人間ではなく会話${from}のエージェントが送りました。`,
     summaryText(summary),
-    '今の中身は durun-os ツールの context show、会話の発言は context history で読めます。依頼した会話への報告や相談は context tell で送ってください。',
+    `${READ_MORE}依頼した会話への報告や相談は context tell で送ってください。`,
   ].join('\n');
 
 const start = (deps: Deps, own: Own, args: Record<string, unknown>) => {
@@ -90,7 +90,9 @@ const start = (deps: Deps, own: Own, args: Record<string, unknown>) => {
 };
 
 const tell = (deps: Deps, own: Own, args: Record<string, unknown>) => {
-  const to = str(args.conversation)?.trim();
+  const asked = str(args.conversation)?.trim();
+  // 引き継ぎ済みの会話は発言を受けないので、同じ仕事を続けている次の会話へ送る。
+  const to = asked && deps.contexts.latestOf(asked);
   const body = str(args.text)?.trim();
   if (!to || !body) throw new Error('conversation（送る先の会話の id）と text（発言）を渡してください。');
   if (to === own.conversation) throw new Error('自分の会話には送れません。');
@@ -98,7 +100,7 @@ const tell = (deps: Deps, own: Own, args: Record<string, unknown>) => {
   // 送り手を頭に添える。受け手が人間の指示と見分けられ、/ で始まる発言もスラッシュコマンドとして動かない。
   const d = deliver(deps, to, `[durun-os 会話${nameOf(deps.titleOf(own.conversation), own.conversation)}のエージェントからの発言]\n${body}`, own.conversation);
   if (d.state === 'failed') throw new Error(`会話 ${to} へ送れませんでした: ${d.reason ?? '理由は分かりません'}`);
-  return { conversation: to, title: deps.titleOf(to), ...deliveryResult(d) };
+  return { conversation: to, title: deps.titleOf(to), ...(asked === to ? {} : { notice: `会話 ${asked} は引き継ぎ済みなので、次の会話へ送りました` }), ...deliveryResult(d) };
 };
 
 export const contextConversationCommands = (deps: Deps): Command[] => [
@@ -118,7 +120,7 @@ export const contextConversationCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'tell',
-    summary: '同じコンテキストの会話へ発言を送る。作業中なら作業を止めずに渡し、止まっていれば起こす。確認待ちなら答えの後に届く（delivery: held）。人間が端末で続けている会話には送れない',
+    summary: '同じコンテキストの会話へ発言を送る。作業中なら作業を止めずに渡し、止まっていれば起こす。確認待ちなら答えの後に届く（delivery: held）。引き継ぎ済みの会話なら次の会話へ送る。人間が端末で続けている会話には送れない',
     args: { conversation: '送る先の会話の id（show で分かる）', text: '発言' },
     run: write(deps.contexts, (own, args) => tell(deps, own, args)),
   },

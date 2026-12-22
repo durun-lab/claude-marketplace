@@ -11,7 +11,7 @@ export type Look = {
   dirKey: (dir: string) => string;
 };
 
-type MemberSummary = { id: string; title?: string; role?: string; state?: ConversationState; cwd?: string; you?: true };
+type MemberSummary = { id: string; title?: string; role?: string; state?: ConversationState; cwd?: string; you?: true; replaces?: string; replacedBy?: string };
 /** 同じ作業フォルダで動く 2 つ以上の会話。 */
 export type SharedCwd = { cwd: string; conversations: string[] };
 type LinkSummary = { id: string; title: string; url: string; owner?: string };
@@ -41,7 +41,7 @@ const sharedCwdOf = (members: MemberSummary[], dirKey: Look['dirKey']): SharedCw
 export const summarize = (c: Context, look: Look, you?: string): Summary => {
   const conversations = c.members.map((m): MemberSummary => {
     const now = look.conversationOf(m.conversation);
-    return { id: m.conversation, title: look.titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(now ? { state: now.state, cwd: now.cwd } : {}), ...(m.conversation === you ? { you: true } : {}) };
+    return { id: m.conversation, title: look.titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(now ? { state: now.state, cwd: now.cwd } : {}), ...(m.conversation === you ? { you: true } : {}), ...(m.replaces ? { replaces: m.replaces } : {}), ...(m.replacedBy ? { replacedBy: m.replacedBy } : {}) };
   });
   const sharedCwd = sharedCwdOf(conversations, look.dirKey);
   const docs = c.refs.filter((r) => r.kind === 'doc').map((r) => ({ id: r.id, title: r.title }));
@@ -57,7 +57,10 @@ const MAX_LINES = 30;
 const TASK_STATE: Record<ContextTaskState, string> = { pending: '未着手', in_progress: '進行中', completed: '完了' };
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
-export const nameOf = (title: string | undefined, id: string): string => `「${oneLine(title ?? '') || '名前なし'}」（conversation: ${id}）`;
+// 題名は最初の発言の全文になることがあり、並べると要約より長くなる。
+const TITLE_CHARS = 40;
+const short = (s: string): string => (s.length > TITLE_CHARS ? `${s.slice(0, TITLE_CHARS)}…` : s);
+export const nameOf = (title: string | undefined, id: string): string => `「${short(oneLine(title ?? '')) || '名前なし'}」（conversation: ${id}）`;
 
 const section = (title: string, lines: string[]): string[] => {
   if (!lines.length) return [];
@@ -65,22 +68,32 @@ const section = (title: string, lines: string[]): string[] => {
   return [`${title}:`, ...lines.slice(0, MAX_LINES).map((l) => `- ${l}`), ...(rest > 0 ? [`- ほかに ${rest} 件（context show で読めます）`] : [])];
 };
 
-/** 要約を最初の発言に載せる文にする。中身のある列だけを並べるので、列が増えたら section を 1 つ足す。 */
+/** 新しいものほど今の仕事に効くので、多ければ古いほうを省く。並びは書いた順のまま。 */
+const latest = (title: string, lines: string[]): string[] => {
+  const rest = lines.length - MAX_LINES;
+  return rest > 0 ? [`${title}（新しい ${MAX_LINES} 件。前の ${rest} 件は context show で読めます）:`, ...lines.slice(-MAX_LINES).map((l) => `- ${l}`)] : section(title, lines);
+};
+
+/** 要約の後に添える、続きの読み方。 */
+export const READ_MORE = '今の中身は durun-os ツールの context show、会話の発言は context history で読めます。';
+
+/** 要約を最初の発言に載せる文にする。引き継ぎ済みの会話は働かないので載せない。中身のある列だけを並べるので、列が増えたら section を 1 つ足す。 */
 export const summaryText = (s: Summary): string => {
   const titles = new Map(s.conversations.map((c) => [c.id, c.title]));
   const you = s.conversations.find((c) => c.you);
   const sharing = you ? sharingWith(s, you.id) : [];
   const open = s.tasks.filter((t) => t.state !== 'completed');
+  const holder = (id: string): string => (id === you?.id ? '担当 あなた' : `担当 ${nameOf(titles.get(id), id)}`);
   return [
     `コンテキスト: ${oneLine(s.name)}`,
     ...(s.goal ? [`目的: ${s.goal}`] : []),
     ...(you?.role ? [`あなたの役割: ${you.role}`] : []),
-    ...section('会話', s.conversations.map((c) => [nameOf(c.title, c.id), ...(c.you ? ['あなた'] : []), ...(c.role ? [`役割 ${c.role}`] : []), ...(c.cwd ? [`作業フォルダ ${c.cwd}`] : [])].join('、'))),
+    ...section('会話', s.conversations.filter((c) => !c.replacedBy).map((c) => [nameOf(c.title, c.id), ...(c.you ? ['あなた'] : []), ...(c.role ? [`役割 ${c.role}`] : []), ...(c.cwd ? [`作業フォルダ ${c.cwd}`] : [])].join('、'))),
     ...(sharing.length ? [`同じ作業フォルダで動いている会話: ${sharing.map((id) => nameOf(titles.get(id), id)).join('、')}。同じファイルを同時に書くと上書きになるので、書くファイルを分けてください。`] : []),
-    ...section(`終わっていないタスク（完了 ${s.progress.completed}/${s.progress.total}）`, open.map((t) => `${oneLine(t.title)}（task: ${t.id}）、${TASK_STATE[t.state]}${t.assignee ? `、担当 ${nameOf(titles.get(t.assignee), t.assignee)}` : ''}`)),
+    ...section(`終わっていないタスク（完了 ${s.progress.completed}/${s.progress.total}）`, open.map((t) => `${oneLine(t.title)}（task: ${t.id}）、${TASK_STATE[t.state]}${t.assignee ? `、${holder(t.assignee)}` : ''}`)),
     ...section('資料', s.docs.map((d) => oneLine(d.title))),
-    ...section('外の参照', s.links.map((l) => `${oneLine(l.title)} ${l.url}${l.owner ? `、担当 ${nameOf(titles.get(l.owner), l.owner)}` : ''}`)),
-    ...section('決めたこと', s.decisions.map((n) => oneLine(n.text))),
-    ...section('メモ', s.notes.map((n) => oneLine(n.text))),
+    ...section('外の参照', s.links.map((l) => `${oneLine(l.title)} ${l.url}${l.owner ? `、${holder(l.owner)}` : ''}`)),
+    ...latest('決めたこと', s.decisions.map((n) => oneLine(n.text))),
+    ...latest('メモ', s.notes.map((n) => oneLine(n.text))),
   ].join('\n');
 };

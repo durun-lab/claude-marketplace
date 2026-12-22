@@ -1,7 +1,7 @@
 // 本物の claude で、会話の縦の 1 本を項目ごとに確かめる。人間が走らせる（認証は利用者のいつものログインを使う）。
 // サーバーを別のポートとデータで起こし、claude を haiku で何度か起動する（本物のトークンを少し使う）。
-// 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（10 件ほど）残る。要らなければ後で消す。
-// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 8〜15 分（各項目に上限がある）。
+// 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（13 件ほど）残る。要らなければ後で消す。
+// 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 10〜18 分（各項目に上限がある）。
 // 引き取りの項目では OS の端末が開く。案内が出たら、その端末で /exit を打つ（人の操作を 3 分まで待つ）。
 // durun-os の端末の項目は、サーバーが持つ端末で claude --resume を起こし、/exit もスクリプトが打つ（人の操作は要らない）。
 import { spawn } from 'node:child_process';
@@ -32,7 +32,10 @@ const PROMPTS = {
   write2: 'Write ツールで rewind.txt の中身を「二」の 1 文字だけに書き換えてください。終わったら「済み」とだけ答えてください。',
   contextOpen: 'durun-os ツールを 1 回だけ、command に "context open"、args に {"title": "確かめの資料", "body": "# 確かめ\\n会話から開いた資料です。"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。',
   contextStart: 'durun-os ツールを 1 回だけ、command に "context start"、args に {"prompt": "durun-os ツールの context tell で、依頼した会話へ「届いた」と送ってください。送ったら「済み」とだけ答えてください。", "role": "確かめ"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。後で別の会話から発言が届いたら「了解」とだけ答えてください。',
+  handoverSeed: '合言葉は「青い鯨」です。覚えて、「了解」とだけ答えてください。ツールは使わないでください。引き継ぎ書を頼まれたら、合言葉を必ず書いてください。',
+  handoverSelf: 'durun-os ツールを 1 回だけ、command に "context handover"、args に {"note": "合言葉は「青い鯨」。次の一手: 合言葉だけを答えて終わる。"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。',
 };
+const HANDOVER_WORD = '青い鯨';
 const CONTEXT_DOC_TITLE = '確かめの資料';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -214,6 +217,7 @@ const firstServer = async () => {
     await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
     await check('コンテキスト: 会話が durun-os context open を呼ぶと、資料が会話のコンテキストに載る', LIMIT.turn, () => contextOpenFlow(s, ctx));
     await check('会話を足す: 会話が durun-os context start で会話を足し、足した会話が context tell で返すと、送り手つきで履歴に載る', LIMIT.turn * 2, () => contextStartFlow(s, ctx));
+    await check('引き継ぎ: 人間が始めると会話が引き継ぎ書を書いて止まり、次の会話が続ける。次の会話が自分で始めても、ターンの終わりに切り替わる', LIMIT.turn * 5, () => contextHandoverFlow(s, ctx));
     await check('引き取り: 端末で続ける → 端末で動いている間の引き取りは断る → /exit の後に引き取ると同じ id で続く', LIMIT.handover, () => handoverFlow(s));
     await check('durun-os の端末: 端末で続ける → TUI が描かれ、送信と引き取りは断る → /exit で持つ会話に戻り、同じ id で続く', LIMIT.handover, () => durunTerminalFlow(s));
     ctx.items = (await s.call('GET', `/api/host/conversations/${ctx.c.id}/history`)).items;
@@ -417,6 +421,45 @@ const contextStartFlow = async (s, ctx) => {
   }
 };
 
+/** その会話の最初のターンが終わり、合言葉を答えるまで待つ。 */
+const answered = async (s, id) => {
+  await s.waitFor('次の会話のターンの終わり', () => failedReason(s, id) !== undefined || turnDone(s, id, 0)(), LIMIT.turn);
+  if (failedReason(s, id)) throw new Error(`次の会話が failed（${failedReason(s, id)}）`);
+  const items = await historyOf(s, id);
+  if (items[0]?.sender?.kind !== 'app' || !JSON.stringify(items[0].parts).includes(HANDOVER_WORD)) throw new Error('次の会話の最初の発言に、引き継ぎ書の合言葉がありません');
+};
+
+/** 前の会話が止まり、発言を断り、次の会話とつながっていること。 */
+const checkHandedOver = async (s, { from, to }) => {
+  const all = await s.call('GET', '/api/host/conversations');
+  const [prev, next] = [from, to].map((id) => all.find((c) => c.id === id));
+  if (prev?.state !== 'stopped') throw new Error(`前の会話が ${prev?.state}`);
+  if (next?.origin?.kind !== 'handover' || next.origin.conversation !== from) throw new Error(`origin が違います: ${JSON.stringify(next?.origin)}`);
+  const refused = await send(s, from, 'x').then(() => undefined, (e) => e.message);
+  if (!refused?.includes('引き継ぎ済み')) throw new Error(`前の会話への送信を断りませんでした: ${refused ?? '通った'}`);
+};
+
+const contextHandoverFlow = async (s, ctx) => {
+  const c = await startConversation(s, 'default');
+  await turn(s, c.id, PROMPTS.handoverSeed);
+  const first = await s.call('POST', `/api/host/conversations/${c.id}/handover`, {});
+  if (!first.note?.includes(HANDOVER_WORD)) throw new Error(`会話が書いた引き継ぎ書に合言葉がありません: ${first.note ?? '（引き継ぎ書なし）'}`);
+  await checkHandedOver(s, first);
+  await answered(s, first.to);
+  await send(s, first.to, PROMPTS.handoverSelf);
+  const until = Date.now() + LIMIT.turn;
+  let second;
+  while (!second) {
+    if (Date.now() > until) throw new Error(`会話が自分で始めた引き継ぎが起きませんでした（状態 ${s.latest.get(first.to)?.state}）`);
+    await sleep(1_000);
+    second = (await s.call('GET', `/api/host/contexts/${c.context}`)).handovers[1];
+  }
+  await checkHandedOver(s, second);
+  await answered(s, second.to);
+  ctx.handovers = { context: c.context, ids: [first.id, second.id], from: c.id };
+  return `${[c.id, first.to, second.to].map((id) => id.slice(0, 8)).join(' → ')}、引き継ぎ書 ${first.note.length} 字`;
+};
+
 const indexFiles = () => (existsSync(INDEX_DIR) ? readdirSync(INDEX_DIR) : []);
 
 const secondServer = async (ctx) => {
@@ -453,6 +496,15 @@ const secondServer = async (ctx) => {
       const [asked, replied] = [await agentSaid(s, to, from), await agentSaid(s, from, to)];
       if (!asked.length || !replied.length) throw new Error(`依頼 ${asked.length} 件、返事 ${replied.length} 件`);
       return `依頼 ${asked.length} 件、返事 ${replied.length} 件`;
+    });
+    await check('引き継ぎ: サーバーを起こし直しても記録が残り、前の会話は断り続ける', LIMIT.restart, async () => {
+      if (!ctx.handovers) throw new Error('引き継ぎの項目が通っていません');
+      const { context, ids, from } = ctx.handovers;
+      const kept = (await s.call('GET', `/api/host/contexts/${context}`)).handovers.map((h) => h.id);
+      if (kept.join() !== ids.join()) throw new Error(`記録が違います: ${kept.join(', ') || '無し'}`);
+      const can = (await s.call('GET', '/api/host/conversations')).find((x) => x.id === from)?.can.send;
+      if (can === true || !can?.no.includes('引き継ぎ済み')) throw new Error(`前の会話の can.send が ${JSON.stringify(can)}`);
+      return `記録 ${kept.length} 件`;
     });
     // 索引は会話ログを初めて読んだときに作る。起こし直して履歴を読んだので、ここでできているはず。
     ctx.index = indexFiles();

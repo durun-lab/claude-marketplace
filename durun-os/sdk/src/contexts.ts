@@ -1,5 +1,5 @@
 // コンテキスト（1 つの仕事に属する会話・資料・タスクを束ねる単位）の契約。設計は docs/context.md。
-// サーバーもこの型を読む（型だけ）。引き継ぎの記録は、その単位で足す。
+// サーバーもこの型を読む（型だけ）。
 import type { Intent } from './index.ts';
 import type { ConversationId, ResourceWatcher, Sender } from './sessions.ts';
 
@@ -12,6 +12,7 @@ export type ContextSummary = {
   id: ContextId;
   name: string;
   state: 'open' | 'closed';
+  /** 引き継ぎ済みの会話は含めない。 */
   conversations: ConversationId[];
   /** タスクの進み具合。中身の列 tasks と名前を分ける。 */
   progress: { completed: number; total: number };
@@ -19,7 +20,16 @@ export type ContextSummary = {
 };
 
 /** コンテキストに加わった会話。startedBy は会話を始めた送り手。 */
-export type ContextMember = { conversation: ConversationId; role?: string; startedBy: Sender; joinedAt: number };
+export type ContextMember = {
+  conversation: ConversationId;
+  role?: string;
+  startedBy: Sender;
+  joinedAt: number;
+  /** 引き継ぎでつながる前と次の会話。次がある会話は引き継ぎ済みで、止まっていて leftAt を持つ。 */
+  replaces?: ConversationId;
+  replacedBy?: ConversationId;
+  leftAt?: number;
+};
 
 /** 資料の葉の Intent。target は資料の id。資料を出すアプリの id が type になる。 */
 export type DocIntent = Intent & { type: 'doc'; target: ContextRefId; context: ContextId };
@@ -56,6 +66,9 @@ export type ContextNoteKind = 'note' | 'decision';
 /** メモと決めたこと。追記だけで、変えたり消したりしない。by は書いた送り手。 */
 export type ContextNote = { id: string; kind: ContextNoteKind; text: string; by: Sender; at: number };
 
+/** 引き継ぎの記録。追記だけで、変えたり消したりしない。note は前の会話が書いた引き継ぎ書で、書けなかったときは無い。 */
+export type Handover = { id: string; from: ConversationId; to: ConversationId; note?: string; startedBy: Sender; at: number };
+
 /** 資源 context/<id> の中身。 */
 export type Context = ContextSummary & {
   goal: string;
@@ -63,14 +76,15 @@ export type Context = ContextSummary & {
   refs: ContextRef[];
   tasks: ContextTask[];
   notes: ContextNote[];
+  handovers: Handover[];
 };
 
 /** id ごとに置き換える列の差分。 */
 export type ListPatch<T, K> = { upsert: T[]; remove: K[] };
 
 export type ContextsPatch = ListPatch<ContextSummary, ContextId>;
-/** 資源 context/<id> の差分。summary は名前・状態・会話の列を丸ごと置き換え、列は id ごとに置き換える。notes は追記だけなので、足した行を後ろに付ける。 */
-export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: ListPatch<ContextMember, ConversationId>; refs?: ListPatch<ContextRef, ContextRefId>; tasks?: ListPatch<ContextTask, ContextTaskId>; notes?: { append: ContextNote[] } };
+/** 資源 context/<id> の差分。summary は名前・状態・会話の列を丸ごと置き換え、列は id ごとに置き換える。notes と handovers は追記だけなので、足した行を後ろに付ける。 */
+export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: ListPatch<ContextMember, ConversationId>; refs?: ListPatch<ContextRef, ContextRefId>; tasks?: ListPatch<ContextTask, ContextTaskId>; notes?: { append: ContextNote[] }; handovers?: { append: Handover[] } };
 
 /** 資料の本文。 */
 export type ContextDoc = { ref: ContextRef; body: string };
@@ -81,6 +95,11 @@ export type ContextsControl = {
   close: (id: ContextId) => Promise<void>;
   /** しまった配置を戻す。 */
   reopen: (id: ContextId) => Promise<void>;
+  /**
+   * 新しい会話を立てて仕事を渡し、前の会話を止める。戻り値の to が次の会話。
+   * note（引き継ぎ書）を省くと、前の会話に書かせてから渡すので、解けるまでに 1 ターンかかる。できなければ理由を message に入れて reject する。
+   */
+  handover: (conversation: ConversationId, opts?: { note?: string }) => Promise<Handover>;
 };
 
 /** capability contexts。読むだけ。ほかのコンテキストも読める。 */
