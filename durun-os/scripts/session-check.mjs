@@ -28,7 +28,7 @@ const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
 
 /** 途中で替える先のモデル。MODEL と違うもの。 */
 const OTHER_MODEL = MODEL === 'sonnet' ? 'haiku' : 'sonnet';
-const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000, compact: 240_000, clear: 180_000, rewind: 300_000, human: 180_000, handover: 600_000 };
+const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000, compact: 240_000, clear: 180_000, command: 120_000, recorded: 5_000, commands: 1_200_000, rewind: 300_000, human: 180_000, handover: 600_000 };
 const PROMPTS = {
   plain: '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。',
   // AskUserQuestion は利用者の許可の設定に関わらず、必ず答えを待つ。Bash などは設定で許可済みだと確認が出ない。
@@ -672,6 +672,27 @@ const clearFlow = async (s, ctx) => {
   return `id ${before.slice(0, 8)} → ${s.latest.get(id).claudeSessionId.slice(0, 8)}、区切りは ${at} 番目`;
 };
 
+/** スラッシュコマンドの送信がどの状態まで進むか。届いた知らせが返るか、会話ログに同じ uuid が載るかは、送信の状態に出る。 */
+const commandDeliveryFlow = async (s) => {
+  const { id } = await startConversation(s, 'default');
+  const seen = [];
+  for (const name of ['cost', 'compact', 'clear']) {
+    await turn(s, id, PROMPTS.held);
+    const m = mark(s, id);
+    const { clientId } = await op(s, id, 'command', { name });
+    // 終わりの知らせが来ないコマンドもありうるので、待ち切れなくても次の発言で確かめる。
+    const ended = await s.waitFor(`/${name} の終わり`, () => failedReason(s, id) !== undefined || turnDone(s, id, m)(), LIMIT.command).then(() => true, () => false);
+    if (failedReason(s, id)) throw new Error(`/${name} で会話が failed（${failedReason(s, id)}）。ここまで: ${seen.join('、')}`);
+    // 次のターンの終わりに、会話ログともう一度照らされる。
+    await turn(s, id, PROMPTS.held);
+    await s.waitFor('recorded', () => s.deliveries.get(id)?.get(clientId)?.includes('recorded'), LIMIT.recorded).catch(() => undefined);
+    seen.push(`/${name} ${(s.deliveries.get(id)?.get(clientId) ?? []).join(' → ')}${ended ? '' : '（ターンの終わりの知らせ無し）'}`);
+  }
+  const bad = seen.filter((x) => !x.includes('accepted') || !x.includes('recorded'));
+  if (bad.length) throw new Error(`accepted か recorded にならないコマンドがあります: ${seen.join('、')}`);
+  return seen.join('、');
+};
+
 const forkFlow = async (s, ctx) => {
   const id = ctx.ops.id;
   const last = (await historyOf(s, id)).filter((i) => i.kind === 'assistant').at(-1);
@@ -722,6 +743,7 @@ const opsServer = async (ctx) => {
     await check('送信欄: 画像と文字のファイルの中身を答え、コマンドの一覧を覚え、モデルを途中で替えられる', LIMIT.turn * 2, () => composerFlow(s));
     await check('compact: 圧縮のターンが終わり、履歴に区切りが入り、id は変わらない', LIMIT.compact, () => compactFlow(s, ctx));
     await check('clear: 同じ会話に新しい id が連なり、履歴は区切りを挟んで前後が読める', LIMIT.clear, () => clearFlow(s, ctx));
+    await check('コマンドの送信の状態: /cost・/compact・/clear の送信も accepted と recorded になる', LIMIT.commands, () => commandDeliveryFlow(s));
     await check('fork: 起動せずに stopped の会話ができ、分かれ目が最後の項目で、fork 先で話せる', LIMIT.turn, () => forkFlow(s, ctx));
     await check('rewind: その場でファイルと会話を発言の前に戻し、続きは戻った先から。fork より前へのファイルの rewind は断る', LIMIT.rewind, () => rewindFlow(s, ctx));
   } finally {
