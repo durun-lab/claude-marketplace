@@ -1,12 +1,13 @@
-// コンテキストの権威。会話が加わるたびに表へ書き、資源 contexts と context/<id> の差分を流す。
+// コンテキストの権威。変わるたびに表へ書き、資源 contexts と context/<id> の差分を流す。
 // 資料の本文はデータディレクトリのファイルに置き、表には題名と開き直す Intent だけを持つ。
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Context, ContextDoc, ContextId, ContextPatch, ContextRef, ContextsPatch, ContextSummary, DocIntent } from '@durun-os/sdk/contexts';
+import type { Context, ContextDoc, ContextId, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
 import type { ConversationId, Sender } from '@durun-os/sdk/sessions';
 import { type Bus, OS_SOURCE } from './bus.ts';
-import type { ContextRow, ContextStore, MemberRow, RefRow } from './contextStore.ts';
+import type { ContextRow, ContextStore, MemberRow, RefRow, TaskRow } from './contextStore.ts';
+import { planTasks, type TaskInput } from './contextTasks.ts';
 
 export const CONTEXTS = 'contexts';
 const CONTEXT_PREFIX = 'context/';
@@ -46,11 +47,12 @@ export const createContexts = (opts: Options) => {
   const now = opts.now ?? Date.now;
   const newId = opts.newId ?? randomUUID;
 
-  const summaryOf = (row: ContextRow): ContextSummary => ({ id: row.id, name: row.name, state: row.state, conversations: store.members(row.id).map((m) => m.conversation), updatedAt: row.updatedAt });
+  const progressOf = (tasks: ContextTask[]): ContextSummary['progress'] => ({ completed: tasks.filter((t) => t.state === 'completed').length, total: tasks.length });
+  const summaryOf = (row: ContextRow): ContextSummary => ({ id: row.id, name: row.name, state: row.state, conversations: store.members(row.id).map((m) => m.conversation), progress: progressOf(store.tasks(row.id)), updatedAt: row.updatedAt });
   const read = (id: ContextId): Context | undefined => {
     const row = store.get(id);
     if (!row) return undefined;
-    return { ...summaryOf(row), goal: row.goal, members: store.members(id).map(strip), refs: store.refs(id).map(strip) };
+    return { ...summaryOf(row), goal: row.goal, members: store.members(id).map(strip), refs: store.refs(id).map(strip), tasks: store.tasks(id).map(strip) };
   };
   const list = (): ContextSummary[] => store.all().map(summaryOf);
 
@@ -119,7 +121,32 @@ export const createContexts = (opts: Options) => {
     return body === undefined ? undefined : { ref: strip(row), body };
   };
 
+  const writeTasks = (context: ContextId, rows: TaskRow[]): ContextTask[] => {
+    store.putTasks(context, rows, now());
+    const tasks = rows.map(strip);
+    publish(context, { tasks: { upsert: tasks, remove: [] } });
+    return tasks;
+  };
+
+  /** タスクを足す・変える。1 つでも断る理由があれば、どれも書かない。actor は書く会話で、人間の操作では省く。 */
+  const setTasks = (context: ContextId, inputs: TaskInput[], actor?: ConversationId): ContextTask[] => {
+    if (!store.get(context)) throw new Error(`コンテキスト ${context} はありません`);
+    const rows = planTasks({ inputs, context, current: store.tasks(context), refs: store.refs(context).map((r) => r.id), members: store.members(context).map((m) => m.conversation), actor, newId });
+    return writeTasks(context, rows);
+  };
+
+  /** 担当が空のタスクを取る。確かめてから書くまでを同期で済ませ、2 つの会話が同じタスクを取れないようにする。 */
+  const claimTask = (context: ContextId, taskId: string, conversation: ConversationId): ContextTask => {
+    const row = store.tasks(context).find((t) => t.id === taskId);
+    if (!row) throw new Error(`このコンテキストにタスク ${taskId} はありません`);
+    if (row.assignee === conversation) throw new Error(`タスク「${row.title}」は、すでにあなたが担当です`);
+    if (row.assignee) throw new Error(`タスク「${row.title}」は会話 ${row.assignee} が担当しています。取れるのは担当が空のタスクだけです`);
+    return writeTasks(context, [{ ...row, assignee: conversation }])[0] as ContextTask;
+  };
+
   return {
+    setTasks,
+    claimTask,
     list,
     read,
     attach,

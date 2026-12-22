@@ -45,4 +45,7 @@ await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clie
 await os('context help');
 await os('context show');
 await os('context open', { title: '確かめの資料', body: '# 確かめの資料\n\n会話が durun-os context open で渡した本文です。\n- 葉が会話の隣に開く\n- アプリ「コンテキスト」の「資料」に載る\n- サーバーを起こし直しても残る' });
+const [first] = JSON.parse(await os('context set-tasks', { tasks: [{ title: '確かめのタスク' }] }));
+await os('context set-tasks', { tasks: [{ title: '子のタスク', parent: first.id, state: 'completed' }] });
+await os('context claim-task', { task: first.id });
 await os('context show');

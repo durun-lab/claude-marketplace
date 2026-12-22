@@ -1,11 +1,12 @@
 // コンテキストの表。会話の表と同じ SQLite に置き、会話の id で結ぶ。資料の本文は表に入れず、ファイルに置く（docFiles）。
 import type { DatabaseSync } from 'node:sqlite';
-import type { ContextMember, ContextRef, DocIntent } from '@durun-os/sdk/contexts';
+import type { ContextMember, ContextRef, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
 import type { Sender } from '@durun-os/sdk/sessions';
 
 export type ContextRow = { id: string; name: string; goal: string; state: 'open' | 'closed'; createdAt: number; updatedAt: number };
 export type MemberRow = ContextMember & { context: string };
 export type RefRow = ContextRef & { context: string };
+export type TaskRow = ContextTask & { context: string };
 
 // 会話は必ず 1 つのコンテキストに属するので、会話の id を members の主キーにする。
 const SCHEMA = `
@@ -19,6 +20,10 @@ CREATE TABLE IF NOT EXISTS context_members (
 CREATE TABLE IF NOT EXISTS context_refs (
   id TEXT PRIMARY KEY, context TEXT NOT NULL, kind TEXT NOT NULL, intent TEXT NOT NULL, title TEXT NOT NULL,
   added_by TEXT NOT NULL, added_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS context_tasks (
+  id TEXT PRIMARY KEY, context TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL,
+  parent TEXT, blocked_by TEXT, ref TEXT, assignee TEXT
 );`;
 
 type Raw = Record<string, string | number | null>;
@@ -48,6 +53,17 @@ const refOf = (r: Raw): RefRow => ({
   title: String(r.title),
   addedBy: JSON.parse(String(r.added_by)) as Sender,
   addedAt: Number(r.added_at),
+});
+
+const taskOf = (r: Raw): TaskRow => ({
+  context: String(r.context),
+  id: String(r.id),
+  title: String(r.title),
+  state: String(r.state) as ContextTaskState,
+  ...(r.parent === null ? {} : { parent: String(r.parent) }),
+  ...(r.blocked_by === null ? {} : { blockedBy: JSON.parse(String(r.blocked_by)) as string[] }),
+  ...(r.ref === null ? {} : { ref: String(r.ref) }),
+  ...(r.assignee === null ? {} : { assignee: String(r.assignee) }),
 });
 
 /** 会話の表（conversations）がある SQLite を受ける。 */
@@ -97,6 +113,16 @@ export const createContextStore = (db: DatabaseSync) => {
         db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(r.addedAt, r.context);
       }),
     refs: (context: string): RefRow[] => (db.prepare('SELECT * FROM context_refs WHERE context = ? ORDER BY added_at, rowid').all(context) as Raw[]).map(refOf),
+    /** まとめて 1 回で確定させる。置き換えた行は元の位置に残し、並びを足した順に保つ。 */
+    putTasks: (context: string, rows: TaskRow[], updatedAt: number): void =>
+      tx(() => {
+        const put = db.prepare(
+          'INSERT INTO context_tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, state = excluded.state, parent = excluded.parent, blocked_by = excluded.blocked_by, ref = excluded.ref, assignee = excluded.assignee',
+        );
+        for (const t of rows) put.run(t.id, t.context, t.title, t.state, t.parent ?? null, t.blockedBy ? JSON.stringify(t.blockedBy) : null, t.ref ?? null, t.assignee ?? null);
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(updatedAt, context);
+      }),
+    tasks: (context: string): TaskRow[] => (db.prepare('SELECT * FROM context_tasks WHERE context = ? ORDER BY rowid').all(context) as Raw[]).map(taskOf),
     ref: (id: string): RefRow | undefined => {
       const r = db.prepare('SELECT * FROM context_refs WHERE id = ?').get(id) as Raw | undefined;
       return r && refOf(r);

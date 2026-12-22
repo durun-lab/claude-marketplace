@@ -1,10 +1,11 @@
-// コンテキスト（1 つの仕事に属する会話・資料を束ねる単位）の契約。設計は docs/context.md。
-// サーバーもこの型を読む（型だけ）。タスク・メモ・外の参照・引き継ぎの記録は、それぞれの単位で足す。
+// コンテキスト（1 つの仕事に属する会話・資料・タスクを束ねる単位）の契約。設計は docs/context.md。
+// サーバーもこの型を読む（型だけ）。メモ・外の参照・引き継ぎの記録は、それぞれの単位で足す。
 import type { Intent } from './index.ts';
 import type { ConversationId, ResourceWatcher, Sender } from './sessions.ts';
 
 export type ContextId = string;
 export type ContextRefId = string;
+export type ContextTaskId = string;
 
 /** 資源 contexts の 1 行。一覧に使う。closed は窓を片付けただけで、会話は動いている。 */
 export type ContextSummary = {
@@ -12,6 +13,8 @@ export type ContextSummary = {
   name: string;
   state: 'open' | 'closed';
   conversations: ConversationId[];
+  /** タスクの進み具合。中身の列 tasks と名前を分ける。 */
+  progress: { completed: number; total: number };
   updatedAt: number;
 };
 
@@ -24,11 +27,25 @@ export type DocIntent = Intent & { type: 'doc'; target: ContextRefId; context: C
 /** 資料。持ち主はコンテキストで、足した会話ではない。葉を閉じても残り、intent で開き直す。 */
 export type ContextRef = { id: ContextRefId; kind: 'doc'; intent: DocIntent; title: string; addedBy: Sender; addedAt: number };
 
+export type ContextTaskState = 'pending' | 'in_progress' | 'completed';
+/** 会話どうしが分け持つ仕事の 1 つ。parent で木になり、blockedBy は先に終わるのを待つタスク。 */
+export type ContextTask = {
+  id: ContextTaskId;
+  title: string;
+  state: ContextTaskState;
+  parent?: ContextTaskId;
+  blockedBy?: ContextTaskId[];
+  ref?: ContextRefId;
+  /** 担当の会話。ほかの会話は、空のときだけ取れる。 */
+  assignee?: ConversationId;
+};
+
 /** 資源 context/<id> の中身。 */
 export type Context = ContextSummary & {
   goal: string;
   members: ContextMember[];
   refs: ContextRef[];
+  tasks: ContextTask[];
 };
 
 /** id ごとに置き換える列の差分。 */
@@ -36,7 +53,7 @@ export type ListPatch<T, K> = { upsert: T[]; remove: K[] };
 
 export type ContextsPatch = ListPatch<ContextSummary, ContextId>;
 /** 資源 context/<id> の差分。summary は名前・状態・会話の列を丸ごと置き換え、列は id ごとに置き換える。 */
-export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: ListPatch<ContextMember, ConversationId>; refs?: ListPatch<ContextRef, ContextRefId> };
+export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: ListPatch<ContextMember, ConversationId>; refs?: ListPatch<ContextRef, ContextRefId>; tasks?: ListPatch<ContextTask, ContextTaskId> };
 
 /** 資料の本文。 */
 export type ContextDoc = { ref: ContextRef; body: string };
