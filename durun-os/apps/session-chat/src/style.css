@@ -17,6 +17,9 @@
 .session-chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 4px 6px; border-bottom: 1px solid var(--sep-dark); }
 /* 長い題名は 1 行で省略する。折り返しの基準を短くして、「題名の変更」と印を同じ行に残す。 */
 .session-chat-title { flex: 1 1 8em; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: bold; }
+.session-chat-tools { position: relative; }
+.session-chat-tools-measure { position: absolute; top: 0; right: 0; left: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.session-chat-tools-menu { position: absolute; z-index: 6; top: 100%; right: 2px; color: var(--text); white-space: nowrap; }
 .session-chat-chip { flex: none; padding: 0 5px; border: 1px solid var(--sep-dark); border-radius: 4px; font-size: 11px; }
 .session-chat-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-disabled); }
 .session-chat-banner { padding: 3px 6px; border-bottom: 1px solid var(--sep-dark); }
