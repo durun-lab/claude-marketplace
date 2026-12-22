@@ -8,7 +8,8 @@
     "./sessions": "./src/sessions.ts",
     "./contexts": "./src/contexts.ts",
     "./changes": "./src/changes.ts",
-    "./reviews": "./src/reviews.ts"
+    "./reviews": "./src/reviews.ts",
+    "./text": "./src/text.ts"
   },
   "dependencies": {
     "@durun-os/ui": "workspace:*"

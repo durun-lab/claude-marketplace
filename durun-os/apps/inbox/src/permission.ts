@@ -1,5 +1,6 @@
 // 許可の確認で、何を許すのかを行に出す文。要点を取り出せるツールだけを扱い、ほかは会話の葉で答える。
 import type { Conversation, Pending } from '@durun-os/sdk';
+import { visibleText } from '@durun-os/sdk/text';
 
 /** line は行に出す要点、detail は広げた所に出す入力の全部。no は今は答えられない理由。 */
 export type Ask = { id: string; tool: string; line: string; detail: string; no?: string };
@@ -20,7 +21,7 @@ const POINTS: Record<string, readonly string[]> = {
 };
 
 /** 改行を空白にすると別の 1 つのコマンドに読めるので、改行の印を残す。 */
-const oneLine = (s: string): string => s.trim().replace(/\s*\r?\n\s*/g, ' ⏎ ');
+const oneLine = (s: string): string => visibleText(s).trim().replace(/\s*\n\s*/g, ' ⏎ ');
 
 const fieldsOf = (input: unknown): Record<string, unknown> => (typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {});
 
@@ -35,7 +36,7 @@ export const describe = (tool: string, input: unknown): { line: string; detail: 
   const line = oneLine(points.filter((p): p is string => typeof p === 'string').join('  '));
   // 要点のほかの値も許すことを変えるので、広げた所には全部を出す。
   const names = [...keys.filter((k) => k in fields), ...Object.keys(fields).filter((k) => !keys.includes(k))];
-  const detail = names.map((k) => `${k}: ${textOf(fields[k])}`).join('\n');
+  const detail = visibleText(names.map((k) => `${k}: ${textOf(fields[k])}`).join('\n'));
   return { line: fields.dangerouslyDisableSandbox === true ? `（サンドボックスの外）${line}` : line, detail };
 };
 

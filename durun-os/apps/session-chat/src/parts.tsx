@@ -1,5 +1,6 @@
 // 履歴の 1 項目。本文は常に出し、思考とツールは畳み、compact と clear は区切りにする。
 import type { Item, Part } from '@durun-os/sdk';
+import { visibleText } from '@durun-os/sdk/text';
 import type { ComponentChildren } from 'preact';
 import { attachmentLabel } from './attachmentModel.ts';
 import { inputSummary } from './model.ts';
@@ -22,9 +23,9 @@ const PartView = ({ part }: { part: Part }) => {
     return (
       <details class="session-chat-fold">
         <summary>
-          <b>{part.name}</b> {inputSummary(part.input)}
+          <b>{visibleText(part.name)}</b> {inputSummary(part.input)}
         </summary>
-        <pre class="session-chat-pre">{JSON.stringify(part.input, null, 2)}</pre>
+        <pre class="session-chat-pre">{visibleText(JSON.stringify(part.input, null, 2) ?? '')}</pre>
       </details>
     );
   }

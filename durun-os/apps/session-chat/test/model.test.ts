@@ -50,6 +50,7 @@ test('できない操作は理由を返し、できる操作は undefined', () =
 test('入力は 1 行にして長ければ切る', () => {
   assert.equal(inputSummary({ a: 1 }), '{"a":1}');
   assert.equal(inputSummary('x'.repeat(200)).length, 81);
+  assert.equal(inputSummary({ command: 'a\u202Eb' }), '{"command":"a\\u202Eb"}');
 });
 
 test('フックの詳細は種類ごとに来た数と来るはずだった数を並べる', () => {

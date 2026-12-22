@@ -32,6 +32,7 @@ export const buildVendor = async (dist: string): Promise<void> => {
     build(viaPreact(VENDOR['preact/hooks'], "export * from 'preact/hooks';", true)),
     build(viaPreact(VENDOR['preact/jsx-runtime'], "export * from 'preact/jsx-runtime';", true)),
     build({ ...common, entryPoints: [join(ROOT, 'sdk/src/index.ts')], outfile: join(dist, VENDOR['@durun-os/sdk']), external: ['preact', 'preact/hooks', 'preact/jsx-runtime'], loader: { '.css': 'empty' } }),
+    build({ ...common, entryPoints: [join(ROOT, 'sdk/src/text.ts')], outfile: join(dist, VENDOR['@durun-os/sdk/text']) }),
   ]);
 };
 

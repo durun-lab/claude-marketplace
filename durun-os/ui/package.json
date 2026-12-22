@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "description": "部品",
   "exports": {
-    ".": "./src/index.tsx"
+    ".": "./src/index.tsx",
+    "./text": "./src/text.ts"
   },
   "dependencies": {
     "preact": "^10.29.8"
