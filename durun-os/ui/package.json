@@ -5,6 +5,7 @@
   "description": "部品",
   "exports": {
     ".": "./src/index.tsx",
+    "./permission": "./src/permission/index.ts",
     "./text": "./src/text.ts"
   },
   "dependencies": {

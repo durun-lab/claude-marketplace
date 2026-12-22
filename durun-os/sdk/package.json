@@ -9,6 +9,7 @@
     "./contexts": "./src/contexts.ts",
     "./changes": "./src/changes.ts",
     "./reviews": "./src/reviews.ts",
+    "./permission": "./src/permission.ts",
     "./text": "./src/text.ts"
   },
   "dependencies": {
