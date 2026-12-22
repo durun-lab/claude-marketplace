@@ -134,6 +134,8 @@ export const createConversationsControl = (deps: Deps) => {
   /** 止まった会話の理由。プロセスが無いので running には残らない。 */
   /** 起動の口で渡された model と permissionMode。再起動（resume）でも同じ値で起こす。 */
   const launchExtras = new Map<string, Pick<StartOptions, 'model' | 'permissionMode'>>();
+  /** 最後のターンが実際に使ったモデル名。 */
+  const usedModels = new Map<string, string>();
   const lastExit = new Map<string, string | undefined>();
   /** conversation_reset の理由。次に届く新しい id の init を、この理由で列に足す。 */
   const resets = new Map<string, string>();
@@ -218,6 +220,7 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
     if (e.kind === 'init') {
       followSession(id, e.claudeSessionId);
+      if (e.model) usedModels.set(id, e.model);
       // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
       return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : {});
     }
@@ -489,7 +492,27 @@ export const createConversationsControl = (deps: Deps) => {
   const liveOf = (id: string): Live | undefined => {
     const live = stateOf(id);
     const hooks = deps.hooks?.health(id);
-    return hooks && hooks.state !== 'off' ? { state: 'stopped', ...live, hooks } : live;
+    const picked = launchExtras.get(id)?.model;
+    const used = usedModels.get(id);
+    const extra: Partial<Live> = { ...(hooks && hooks.state !== 'off' ? { hooks } : {}), ...(picked || used ? { model: { ...(picked ? { picked } : {}), ...(used ? { used } : {}) } } : {}) };
+    return Object.keys(extra).length ? { state: 'stopped', ...live, ...extra } : live;
+  };
+
+  /** モデルを替える。動いていれば次の応答から、止まっていれば次の起動から使う。空文字は Claude Code の既定。 */
+  const setModel = async (id: string, model: string): Promise<void> => {
+    const row = deps.store.get(id);
+    if (!row) throw new NotFound(id);
+    if (isReleased(deps.store, row)) throw new Refused('端末で続けている会話です。引き取ると替えられます');
+    requireCan(id, 'setModel');
+    try {
+      await running.get(id)?.proc.setModel(model || undefined);
+    } catch (e) {
+      throw new Refused(`モデルを替えられませんでした: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    launchExtras.set(id, { ...launchExtras.get(id), model: model || undefined });
+    // 前のモデル名を、替えた後のものとして見せない。次のターンの init で分かる。
+    usedModels.delete(id);
+    list?.publish(id);
   };
 
   /** 人間の答えを渡す。askEnd が届いて待ちが消える。 */
@@ -823,6 +846,7 @@ export const createConversationsControl = (deps: Deps) => {
     cancelDelivery: (id: string, clientId: string): Delivery => changeUnsent(id, clientId),
     answer,
     interrupt,
+    setModel,
     command,
     commands,
     resume,

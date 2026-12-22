@@ -259,6 +259,11 @@ export const createConversations = (opts: Options) => {
       const name = str('name');
       return name ? { status: 200, body: control.command(id, name, str('args')) } : { status: 400, body: { error: 'name が要ります' } };
     }
+    if (op === 'set-model') {
+      if (typeof b.model !== 'string') return { status: 400, body: { error: 'model は文字列です（空文字で既定に戻します）' } };
+      await control.setModel(id, b.model.trim());
+      return { status: 200 };
+    }
     if (op === 'edit-delivery' || op === 'cancel-delivery') {
       const clientId = str('clientId');
       if (!clientId) return { status: 400, body: { error: 'clientId が要ります' } };

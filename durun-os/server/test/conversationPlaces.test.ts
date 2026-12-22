@@ -25,7 +25,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'places-'))) => {
     launch: (opts, on) => {
       const l: Launch = { opts, sent: [], closed: false, emit: on };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), on({ kind: 'exit' })) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), on({ kind: 'exit' })) };
     },
     fork: async () => 'forked',
   };

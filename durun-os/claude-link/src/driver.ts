@@ -70,6 +70,8 @@ export type OutgoingMessage = { uuid: string; text: string };
 export type OwnedProcess = {
   send: (m: OutgoingMessage) => void;
   interrupt: () => Promise<void>;
+  /** 次の応答から使うモデル。省くと Claude Code の既定に戻す。 */
+  setModel: (model?: string) => Promise<void>;
   /** 確認待ちに答える。その id の待ちが無ければ false。 */
   answer: (pendingId: string, answer: PendingAnswer) => boolean;
   /** ファイルを、その発言を送った時点に戻す。チェックポイントは起動のたびに有効にしている。 */
@@ -89,6 +91,7 @@ export type Driver = {
 /** SDK の query のうち、driver が使う分。テストは偽物を渡す。 */
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => AsyncIterable<SDKMessage> & {
   interrupt: () => Promise<unknown>;
+  setModel?: (model?: string) => Promise<void>;
   rewindFiles: (userMessageId: string) => Promise<RewindFilesResult>;
   close: () => void;
   accountInfo?: () => Promise<AccountInfo>;
@@ -242,7 +245,7 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
     const executable = resolveClaudeExecutable(platform, deps.exists);
     if (!executable) {
       queueMicrotask(() => on({ kind: 'exit', error: 'PATH に claude が見つかりません' }));
-      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, rewindFiles: async () => NOT_STARTED, close: () => undefined };
+      return { send: () => undefined, interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => NOT_STARTED, close: () => undefined };
     }
     const input = createInput();
     const asks = createAsks(on);
@@ -277,6 +280,7 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
     return {
       send: (m) => input.push(userMessage(m)),
       interrupt: async () => void (await q.interrupt()),
+      setModel: async (model) => void (await q.setModel?.(model)),
       answer: asks.answer,
       rewindFiles: async (userMessageId) => {
         try {

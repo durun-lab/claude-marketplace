@@ -333,3 +333,12 @@ test('コマンドの一覧は、起動のついでに聞いた分と、途中�
     { kind: 'commands', commands: [{ name: 'compact', description: 'compact の説明' }, { name: 'usage', description: 'usage の説明', aliases: ['cost'] }] },
   ]);
 });
+
+test('モデルの切り替えは setModel へそのまま渡し、省くと既定に戻す', async () => {
+  const got: (string | undefined)[] = [];
+  const query: QueryFn = (p) => Object.assign(fakeQuery().query(p), { setModel: async (m?: string) => void got.push(m) });
+  const proc = createDriver({ query, platform, exists }).launch(launchArgs, () => undefined);
+  await proc.setModel('sonnet');
+  await proc.setModel();
+  assert.deepEqual(got, ['sonnet', undefined]);
+});

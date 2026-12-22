@@ -9,15 +9,18 @@ import type { Command, Conversation } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 
-type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void };
+type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; models: (string | undefined)[]; emit: (e: DriverEvent) => void };
 
 const setup = (dir = mkdtempSync(join(tmpdir(), 'composer-'))) => {
   const launches: Launch[] = [];
   const driver: Driver = {
     launch: (opts, on) => {
-      const l: Launch = { opts, sent: [], emit: on };
+      const l: Launch = { opts, sent: [], models: [], emit: on };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async (model) => {
+        if (model === 'bad') throw new Error('知らないモデルです');
+        l.models.push(model);
+      }, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
     },
     fork: async () => 'forked',
   };
@@ -53,4 +56,37 @@ test('コマンドの一覧は起動のついでに覚え、同じ作業フォ�
   assert.equal(again.launches.length, 0);
   assert.equal((await again.post('nope', 'commands')).status, 404);
   again.service.close();
+});
+
+test('モデルの切り替え: 止まっていれば起動せずに次の起動で使い、動いていればその場で替える', async () => {
+  const s = setup();
+  const c = await s.start({ model: 'opus', permissionMode: 'plan' });
+  assert.deepEqual((await s.get(c.id)).model, { picked: 'opus' });
+  assert.equal((await s.post(c.id, 'set-model', { model: ' sonnet ' })).status, 200);
+  assert.equal(s.launches.length, 0);
+  await s.post(c.id, 'resume');
+  assert.equal(s.launches[0].opts.model, 'sonnet');
+  assert.equal(s.launches[0].opts.permissionMode, 'plan');
+
+  s.launches[0].emit({ kind: 'init', claudeSessionId: c.claudeSessionId, model: 'claude-sonnet-x' });
+  assert.deepEqual((await s.get(c.id)).model, { picked: 'sonnet', used: 'claude-sonnet-x' });
+  // 空文字は Claude Code の既定。前のターンのモデル名は、替えた後のものとして残さない。
+  await s.post(c.id, 'set-model', { model: '' });
+  assert.deepEqual(s.launches[0].models, [undefined]);
+  assert.equal((await s.get(c.id)).model, undefined);
+  s.service.close();
+});
+
+test('モデルの切り替え: 断られたら理由を返して前の指定を残し、置いた会話では断る', async () => {
+  const s = setup();
+  const c = await s.start({ model: 'opus' });
+  await s.post(c.id, 'resume');
+  const bad = await s.post(c.id, 'set-model', { model: 'bad' });
+  assert.equal(bad.status, 409);
+  assert.match((bad.body as { error: string }).error, /知らないモデルです/);
+  assert.deepEqual((await s.get(c.id)).model, { picked: 'opus' });
+  assert.equal((await s.post(c.id, 'set-model', {})).status, 400);
+  await s.post(c.id, 'archive');
+  assert.equal((await s.post(c.id, 'set-model', { model: 'sonnet' })).status, 409);
+  s.service.close();
 });

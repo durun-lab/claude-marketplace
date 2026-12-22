@@ -74,6 +74,22 @@ export const MODEL_OTHER = '*other';
 /** 選び欄の値。空は既定、別名はそのまま、ほかは「その他」。 */
 export const modelChoice = (model: string): string => (model === '' || (MODEL_ALIASES as readonly string[]).includes(model) ? model : MODEL_OTHER);
 
+/** モデルの選び欄の項目。extra は、別名に無い今のモデル名。 */
+export const modelOptions = (defaultLabel = '既定', extra?: string): { value: string; label: string }[] => [
+  { value: '', label: defaultLabel },
+  ...MODEL_ALIASES.map((m) => ({ value: m, label: m })),
+  ...(extra ? [{ value: extra, label: extra }] : []),
+  { value: MODEL_OTHER, label: 'その他' },
+];
+
+/** 送信欄のモデルの選び欄。既定で動いている会話は、実際に使ったモデル名を添える。 */
+export const conversationModel = (c: Conversation): { value: string; options: { value: string; label: string }[]; detail: string } => {
+  const value = c.model?.picked ?? '';
+  const used = c.model?.used;
+  const custom = modelChoice(value) === MODEL_OTHER ? value : undefined;
+  return { value, options: modelOptions(used && !value ? `既定（${used}）` : '既定', custom), detail: `最後のターンのモデル: ${used ?? '分からない'}` };
+};
+
 /** Agent SDK の PermissionMode が受ける値。名前は Claude Code の --permission-mode と同じ。 */
 export const PERMISSION_MODES: readonly { value: string; label: string; description: string }[] = [
   { value: 'default', label: '標準', description: '許可の無いツールは、そのつど確かめる。' },

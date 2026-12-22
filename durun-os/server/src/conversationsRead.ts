@@ -2,7 +2,7 @@
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
 import { findTranscript, type PlatformEnv, type SessionRecord } from '@durun-os/claude-link/platform';
 import { type HistoryRead, type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
-import type { Can, ContextWindow, Conversation, ConversationPlace, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, PlaceOp, Writer } from '@durun-os/sdk/sessions';
+import type { Can, ContextWindow, Conversation, ConversationModel, ConversationPlace, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, PlaceOp, Writer } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import { withPlace } from './conversationPlaces.ts';
 import type { ConversationRow, ConversationStore, OriginRow, SegmentRow } from './conversationStore.ts';
@@ -22,7 +22,7 @@ const CACHE_ITEMS = 200;
 const DEFAULT_PAGE = 100;
 
 /** 動いているプロセスから分かる状態。無ければ止まっている。 */
-export type Live = { state: ConversationState; reason?: string; pending?: Pending[]; hooks?: HookHealth; writer?: Writer; contextWindow?: ContextWindow };
+export type Live = { state: ConversationState; reason?: string; pending?: Pending[]; hooks?: HookHealth; writer?: Writer; contextWindow?: ContextWindow; model?: ConversationModel };
 
 const notYet = (unit: string) => ({ no: `まだ作っていません（単位 ${unit}）` });
 const NO_LOG = { no: 'まだ会話がありません' };
@@ -49,7 +49,7 @@ export const HANDING_OVER = '引き継ぎの途中です';
 /** 引き継ぎで断る操作。引き継ぎ済みの会話は、読むことと fork のほかを断る。途中の発言は次の会話へ届くので断らない。 */
 const handoverCan = (h: HandoverState): Partial<Can> => {
   const no = { no: 'next' in h ? handedOver(h.next) : HANDING_OVER };
-  const stopped = { command: no, compact: no, clear: no, rewind: no, resume: no, release: no, switchAccount: no, handover: no };
+  const stopped = { command: no, compact: no, clear: no, rewind: no, resume: no, release: no, switchAccount: no, setModel: no, handover: no };
   return 'next' in h ? { ...stopped, send: no } : stopped;
 };
 
@@ -79,6 +79,7 @@ export const canOf = (live: Live | undefined, facts: Facts, handover?: HandoverS
     adopt: { no: '持つセッションです' },
     release: isBusy(live?.state) ? { no: '作業中です。ターンが終わると端末で続けられます' } : true,
     switchAccount: isBusy(live?.state) ? { no: 'ターンの終わりを待つか、中断してください' } : true,
+    setModel: true,
     handover: canHandover(live?.state),
     ...(handover ? handoverCan(handover) : {}),
   };
@@ -98,7 +99,7 @@ export const AWAITING_TERMINAL = '端末の起動を待っています。端末�
 const observedCan = (rec: SessionRecord | undefined, inDurunTerminal: boolean, opening: boolean, at: { place?: ConversationPlace; inTable: boolean }): Can => {
   const no = { no: inDurunTerminal ? IN_DURUN_TERMINAL : rec ? RUNNING_IN_TERMINAL : opening ? AWAITING_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
   const adopt = inDurunTerminal ? { no: BACK_FROM_DURUN_TERMINAL } : rec ? { no: RUNNING_IN_TERMINAL } : opening ? { no: AWAITING_TERMINAL } : true;
-  const can: Omit<Can, PlaceOp> = { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' }, switchAccount: no, handover: no };
+  const can: Omit<Can, PlaceOp> = { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' }, switchAccount: no, setModel: no, handover: no };
   return withPlace(can, { ...at, ...(inDurunTerminal || rec || opening ? { stay: '端末で動いています。終了すると一覧から外せます' } : {}) });
 };
 
@@ -150,6 +151,7 @@ export const toConversation = (row: ConversationRow, live: Live | undefined, fac
   hooks: live?.hooks ?? { state: 'off', byEvent: {} },
   ...(handover && 'pending' in handover ? { reason: HANDING_OVER } : live?.reason ? { reason: live.reason } : {}),
   ...(live?.contextWindow ? { contextWindow: live.contextWindow } : {}),
+  ...(live?.model ? { model: live.model } : {}),
   updatedAt: row.updatedAt,
 });
 

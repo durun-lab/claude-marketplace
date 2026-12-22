@@ -25,6 +25,7 @@ const fakeDriver = (log: Log) => {
       return {
         send: () => undefined,
         interrupt: async () => undefined,
+        setModel: async () => undefined,
         answer: () => false,
         rewindFiles: async () => ({ ok: false }),
         close: () => {

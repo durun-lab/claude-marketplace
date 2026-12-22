@@ -27,6 +27,7 @@ const fakeDriver = (logDir: string) => {
       return {
         send: (m) => void l.sent.push(m),
         interrupt: async () => undefined,
+        setModel: async () => undefined,
         answer: () => true,
         rewindFiles: async (id) => (l.rewinds.push(id), { ok: true, filesChanged: ['a.ts'] }),
         close: () => {

@@ -92,7 +92,7 @@ const setup = () => {
     launch: (opts, on) => {
       const l = { opts, sent: [] as OutgoingMessage[], emit: on, closed: false };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), on({ kind: 'exit' })) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), on({ kind: 'exit' })) };
     },
   };
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: join(dir, 'claude') }, home: dir };

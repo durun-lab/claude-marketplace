@@ -5,7 +5,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { QuestionForm } from './ask.tsx';
 import { HANDOVER_HELP } from './handover.tsx';
 import type { Sessions } from './hooks.ts';
-import { accountLabel, hookDetail, hookLabel, MODEL_ALIASES, MODEL_OTHER, modelChoice, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
+import { accountLabel, hookDetail, hookLabel, MODEL_OTHER, modelChoice, modelOptions, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
 type Fail = (message: string) => void;
 
@@ -85,7 +85,6 @@ export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: 
   );
 };
 
-const modelOptions = [{ value: '', label: '既定' }, ...MODEL_ALIASES.map((m) => ({ value: m, label: m })), { value: MODEL_OTHER, label: 'その他' }];
 const permissionOptions = PERMISSION_MODES.map((m) => ({ value: m.value, label: `${m.label}（${m.value}）` }));
 
 const Field = ({ label, children }: { label: string; children: ComponentChildren }) => (
@@ -121,7 +120,7 @@ export const NewConversation = ({ cwd, setCwd, onStart, error, settings, account
     <div class="session-chat-new">
       <TextInput value={cwd} onInput={setCwd} onEnter={start} placeholder="作業フォルダ" />
       <Field label="モデル">
-        <Select value={other ? MODEL_OTHER : modelChoice(model)} options={modelOptions} onChange={pickModel} />
+        <Select value={other ? MODEL_OTHER : modelChoice(model)} options={modelOptions()} onChange={pickModel} />
       </Field>
       {other && <TextInput value={model} onInput={setModel} onEnter={start} placeholder="モデル名" />}
       <Field label="権限">

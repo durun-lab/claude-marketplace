@@ -53,7 +53,7 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
   discard: async (id, { confirm }) => void (await link.op(id, 'discard', { confirm })),
   adopt: link.adopt,
   release: (id, opts) => link.release(id, opts.to),
-  setModel: notYet('setModel', 'D'),
+  setModel: async (id, model) => void (await link.op(id, 'set-model', { model })),
   setPermissionMode: notYet('setPermissionMode', 'C'),
   switchAccount: (id, account, opts = {}) => link.switchAccount(id, account, opts),
   addAccount: link.addAccount,

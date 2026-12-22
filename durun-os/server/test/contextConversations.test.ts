@@ -21,7 +21,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'ctxconv-')), failLaunch: () => 
       if (failLaunch()) throw new Error('起動の失敗');
       const l: Launch = { opts, sent: [], emit: on };
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
     },
     fork: async () => 'forked',
   };

@@ -14,7 +14,7 @@ export type ItemId = string;
 export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
 /** 会話を一覧とアーカイブとゴミ箱の間で移す操作と、ゴミ箱から消す破棄。 */
 export type PlaceOp = 'archive' | 'trash' | 'restore' | 'discard';
-export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'handover' | PlaceOp;
+export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'setModel' | 'handover' | PlaceOp;
 /** その会話に今できること。できないときは理由を持つ。 */
 export type Can = Record<Op, true | { no: string }>;
 
@@ -59,6 +59,9 @@ export type ContextWindow = { used: number; size: number };
 /** 一覧の外の置き場所。archive は一覧から外しただけ、trash は破棄を待つ。どちらも戻せる。 */
 export type ConversationPlace = 'archive' | 'trash';
 
+/** picked は指定したモデル（opus などの別名かモデル名）で、無ければ Claude Code の既定。used は最後のターンが実際に使ったモデル名で、まだ分からなければ持たない。 */
+export type ConversationModel = { picked?: string; used?: string };
+
 export type Conversation = {
   id: ConversationId;
   ownership: 'owned' | 'observed';
@@ -84,6 +87,8 @@ export type Conversation = {
   context?: ContextId;
   /** 最後の応答の時点の使用量。動いている持つセッションだけが持つ。まだ応答が無い、compact の直後、自動 compact を切っているときは持たない。 */
   contextWindow?: ContextWindow;
+  /** どちらも分からなければ持たない。 */
+  model?: ConversationModel;
   /** アーカイブかゴミ箱にあるときだけ付く。その間は止まっていて、読むことと戻すことのほかはできない。 */
   place?: ConversationPlace;
   /** 止まった理由など、state だけでは伝わらないこと。 */
@@ -212,6 +217,7 @@ export type SessionsControl = {
   /** 見るだけのセッションを引き取る。release は逆向きで、durun-os の端末か OS の端末で続ける。 */
   adopt: (id: ConversationId) => Promise<Conversation>;
   release: (id: ConversationId, opts: { to: 'terminal' | 'external' }) => Promise<void>;
+  /** 次の応答から使うモデルを替える。空文字で Claude Code の既定に戻す。止まっていれば起動せず、次の起動で使う。 */
   setModel: (id: ConversationId, model: string) => Promise<void>;
   setPermissionMode: (id: ConversationId, mode: string) => Promise<void>;
   /** 別のアカウントで続ける。人間の操作でだけ呼ぶ。止まり終えてから、同じ id を別のアカウントで resume する。 */

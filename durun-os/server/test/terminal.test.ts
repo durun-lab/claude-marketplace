@@ -115,7 +115,7 @@ const fakeDriver = (log: string[]) => {
     launch: (opts, on) => {
       launches.push({ opts, emit: on });
       log.push('launch');
-      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => (log.push('close'), void setTimeout(() => (log.push('exit'), on({ kind: 'exit' })), 5)) };
+      return { send: () => undefined, interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => (log.push('close'), void setTimeout(() => (log.push('exit'), on({ kind: 'exit' })), 5)) };
     },
   };
   return { driver, launches };

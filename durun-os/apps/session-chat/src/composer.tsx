@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useCompletion } from './completion.tsx';
 import type { Sessions } from './hooks.ts';
 import { whyNot } from './model.ts';
+import { ModelPicker } from './modelPicker.tsx';
 
 const newClientId = (): string => crypto.randomUUID();
 
@@ -39,6 +40,7 @@ const Field = ({ c, sessions, draft }: Props) => {
         {completion.menu}
       </div>
       <div class="session-chat-composer-row">
+        <ModelPicker c={c} sessions={sessions} fail={setError} />
         <span class="session-chat-error">{error}</span>
         <Button primary onClick={send} disabled={!text.trim()}>
           送る
