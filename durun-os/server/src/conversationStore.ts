@@ -8,10 +8,10 @@ export type ConversationRow = { id: string; claudeSessionId: string; cwd: string
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
 
 /**
- * 分かれた元。fork 先の行は uuid が振り直されるので、分かれ目を両側で覚える。
+ * 分かれた元か、引き継いだ前の会話。fork 先の行は uuid が振り直されるので、分かれ目を両側で覚える。
  * sourcePoint は元の会話ログの行の uuid（写した最後の行）、leaf は fork 先の会話ログの最後の行の uuid。
  */
-export type OriginRow = { conversation: string; source: string; at: string; kind: 'fork' | 'rewind'; sourceSession: string; sourcePoint?: string; leaf?: string };
+export type OriginRow = { conversation: string; source: string; at: string; kind: 'fork' | 'rewind' | 'handover'; sourceSession: string; sourcePoint?: string; leaf?: string };
 /** その場の rewind で、次の起動の resumeSessionAt に渡す行。起動して続きが書かれたら消す。 */
 export type RewindRow = { conversation: string; claudeSessionId: string; at: string };
 /** 会話ログに今書いているプロセス。行が無ければ書き手は none。 */
@@ -136,7 +136,7 @@ export const createConversationStore = (target: string | DatabaseSync) => {
         conversation,
         source: String(r.source),
         at: String(r.at),
-        kind: r.kind === 'rewind' ? 'rewind' : 'fork',
+        kind: r.kind === 'rewind' || r.kind === 'handover' ? r.kind : 'fork',
         sourceSession: String(r.source_session),
         ...(r.source_point === null ? {} : { sourcePoint: String(r.source_point) }),
         ...(r.leaf === null ? {} : { leaf: String(r.leaf) }),
@@ -176,6 +176,10 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       new Map((db.prepare('SELECT uuid, sender FROM deliveries WHERE conversation = ? AND uuid IN (SELECT value FROM json_each(?))').all(conversation, JSON.stringify(uuids)) as Raw[]).map((r) => [String(r.uuid), JSON.parse(String(r.sender)) as DeliveryRow['sender']])),
     setDelivery: (clientId: string, state: DeliveryState, reason?: string): void => {
       db.prepare('UPDATE deliveries SET state = ?, reason = ? WHERE client_id = ?').run(state, reason ?? null, clientId);
+    },
+    /** まだ流していない送信を、引き継いだ次の会話の列へ移す。流している途中だったものも、流し直せるよう列に戻す。 */
+    moveDelivery: (clientId: string, to: string): void => {
+      db.prepare("UPDATE deliveries SET conversation = ?, state = 'queued', reason = NULL WHERE client_id = ?").run(to, clientId);
     },
     /** 古い順。conversation を省くと全会話。settled が偽なら、終わっていないものだけ。 */
     deliveries: (opts: { conversation?: string; settled: boolean }): DeliveryRow[] => {

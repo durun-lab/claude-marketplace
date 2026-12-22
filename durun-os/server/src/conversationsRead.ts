@@ -33,8 +33,24 @@ export const isBusy = (state: ConversationState | undefined): boolean => state =
 /** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。 */
 export type Facts = { hasLog: boolean; origin?: OriginRow };
 
+/** 引き継ぎの様子。pending は引き継ぎの途中、next は引き継ぎ済みで、その先の会話の題名。 */
+export type HandoverState = { pending: true } | { next: string };
+
+export const handedOver = (next: string): string => `引き継ぎ済みです。続きは次の会話「${next}」で話せます`;
+export const HANDING_OVER = '引き継ぎの途中です';
+
+/** 引き継ぎで断る操作。引き継ぎ済みの会話は、読むことと fork のほかを断る。途中の発言は次の会話へ届くので断らない。 */
+const handoverCan = (h: HandoverState): Partial<Can> => {
+  const no = { no: 'next' in h ? handedOver(h.next) : HANDING_OVER };
+  const stopped = { command: no, compact: no, clear: no, rewind: no, resume: no, release: no, switchAccount: no, handover: no };
+  return 'next' in h ? { ...stopped, send: no } : stopped;
+};
+
+const canHandover = (state: ConversationState | undefined): Can['handover'] =>
+  state === 'waiting' ? { no: '確認への答えを待っています。答えてターンが終わると引き継げます' } : isBusy(state) ? { no: '作業中です。ターンが終わると引き継げます' } : true;
+
 /** 操作ごとにできるかを決める。断る理由は画面がそのまま出せる文にする。 */
-export const canOf = (live: Live | undefined, facts: Facts): Can => {
+export const canOf = (live: Live | undefined, facts: Facts, handover?: HandoverState): Can => {
   const busy = live?.state === 'working' || live?.state === 'waiting';
   return {
     send: true,
@@ -49,6 +65,8 @@ export const canOf = (live: Live | undefined, facts: Facts): Can => {
     adopt: { no: '持つセッションです' },
     release: isBusy(live?.state) ? { no: '作業中です。ターンが終わると端末で続けられます' } : true,
     switchAccount: isBusy(live?.state) ? { no: 'ターンの終わりを待つか、中断してください' } : true,
+    handover: canHandover(live?.state),
+    ...(handover ? handoverCan(handover) : {}),
   };
 };
 
@@ -64,7 +82,7 @@ export const AWAITING_TERMINAL = '端末の起動を待っています。端末�
 const observedCan = (rec: SessionRecord | undefined, inDurunTerminal: boolean, opening = false): Can => {
   const no = { no: inDurunTerminal ? IN_DURUN_TERMINAL : rec ? RUNNING_IN_TERMINAL : opening ? AWAITING_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
   const adopt = inDurunTerminal ? { no: BACK_FROM_DURUN_TERMINAL } : rec ? { no: RUNNING_IN_TERMINAL } : opening ? { no: AWAITING_TERMINAL } : true;
-  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' }, switchAccount: no };
+  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' }, switchAccount: no, handover: no };
 };
 
 /** セッション記録の status から状態を出す。知らない値は unknown にする。 */
@@ -96,7 +114,7 @@ export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined,
 /** 端末で続けるために手放した会話か。今の id の区切りに release の終わりが書いてある。 */
 export const isReleased = (store: ConversationStore, row: ConversationRow): boolean => store.segments(row.id).find((s) => s.claudeSessionId === row.claudeSessionId)?.endedBy === 'release';
 
-export const toConversation = (row: ConversationRow, live: Live | undefined, facts: Facts, account = 'default', context?: string): Conversation => ({
+export const toConversation = (row: ConversationRow, live: Live | undefined, facts: Facts, account = 'default', context?: string, handover?: HandoverState): Conversation => ({
   id: row.id,
   ownership: 'owned',
   account,
@@ -109,9 +127,9 @@ export const toConversation = (row: ConversationRow, live: Live | undefined, fac
   ...(facts.origin ? { origin: { conversation: facts.origin.source, at: facts.origin.at, kind: facts.origin.kind } } : {}),
   labels: row.labels,
   pending: live?.pending ?? [],
-  can: canOf(live, facts),
+  can: canOf(live, facts, handover),
   hooks: live?.hooks ?? { state: 'off', byEvent: {} },
-  ...(live?.reason ? { reason: live.reason } : {}),
+  ...(handover && 'pending' in handover ? { reason: HANDING_OVER } : live?.reason ? { reason: live.reason } : {}),
   ...(live?.contextWindow ? { contextWindow: live.contextWindow } : {}),
   updatedAt: row.updatedAt,
 });
@@ -199,10 +217,11 @@ export const createConversationList = ({
   observed,
   accountOf,
   contextOf,
+  handoverOf = () => undefined,
   terminalOf = () => undefined,
   openingTerminal = () => false,
-}: Deps & { contextOf: (id: string) => string | undefined; terminalOf?: (id: string) => string | undefined; openingTerminal?: (id: string) => boolean }) => {
-  const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row), accountOf(row.id), contextOf(row.id));
+}: Deps & { contextOf: (id: string) => string | undefined; handoverOf?: (id: string) => HandoverState | undefined; terminalOf?: (id: string) => string | undefined; openingTerminal?: (id: string) => boolean }) => {
+  const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row), accountOf(row.id), contextOf(row.id), handoverOf(row.id));
   const fromRow = (row: ConversationRow): Conversation => {
     if (!isReleased(store, row)) return one(row);
     const terminal = terminalOf(row.id);

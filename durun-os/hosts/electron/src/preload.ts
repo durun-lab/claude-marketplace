@@ -33,6 +33,7 @@ const api: ShellApi = {
     doc: (id, ref) => ipcRenderer.invoke('contexts:doc', id, ref),
     close: (id) => ipcRenderer.invoke('contexts:close', id),
     reopen: (id) => ipcRenderer.invoke('contexts:reopen', id),
+    handover: (conversation, opts) => ipcRenderer.invoke('contexts:handover', conversation, opts),
   },
   changes: {
     list: (id, base) => ipcRenderer.invoke('changes:list', id, base),

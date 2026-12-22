@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { Marks } from './attention.ts';
 import type { CommandOutcome } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
@@ -180,6 +180,8 @@ export type ContextsLink = {
   doc: (id: string, ref: string) => Promise<ContextDoc>;
   close: (id: string) => Promise<void>;
   reopen: (id: string) => Promise<void>;
+  /** 会話の仕事を次の会話へ渡す。前の会話が引き継ぎ書を書き終えてから解ける。 */
+  handover: (conversation: string, opts: { note?: string }) => Promise<Handover>;
 };
 
 /** 会話の作業フォルダの差分の HTTP の口。読むだけで、アプリの ChangesHost と同じ形。 */

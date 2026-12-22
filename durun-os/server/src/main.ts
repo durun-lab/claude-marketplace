@@ -15,6 +15,7 @@ import { appCommands, OS_COMMANDS, setAppCommands } from './appCommands.ts';
 import { type Caller, DURUN_OS_TOOL } from './commands.ts';
 import { contextCommands } from './contextCommands.ts';
 import { contextConversationCommands } from './contextConversations.ts';
+import { contextHandoverCommand } from './contextHandover.ts';
 import { answerCall, callHost, onHostClosed, streamHost } from './hostLink.ts';
 import { createOscReceiver, parseOscListen } from './osc.ts';
 import { BROWSER_COMMANDS, setLeases } from './panes.ts';
@@ -66,7 +67,7 @@ const terminals = createTerminals({ bus, spawn: spawnPty });
 const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'http' as const, url: mcpUrl(PORT, conversation) } }, allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`] });
 const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
 const contextLook = { contexts: conversations.contexts, titleOf: conversations.titleOf, conversationOf: conversations.conversationOf, dirKey: (dir: string) => dirKey(currentPlatform(), dir) };
-const contextCmds = [...contextCommands({ ...contextLook, open: (intent, by) => callHost({ type: 'open', intent, by }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control })];
+const contextCmds = [...contextCommands({ ...contextLook, open: (intent, by) => callHost({ type: 'open', intent, by }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
 const mcp = createMcp(() => [...OS_COMMANDS, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => (terminals.closeAll(), conversations.close()));

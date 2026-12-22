@@ -12,4 +12,4 @@ export const contextsHost = (link: ContextsLink, resources: Resources): Contexts
   doc: link.doc,
 });
 
-export const contextsControl = (link: ContextsLink): ContextsControl => ({ close: link.close, reopen: link.reopen });
+export const contextsControl = (link: ContextsLink): ContextsControl => ({ close: link.close, reopen: link.reopen, handover: (conversation, opts = {}) => link.handover(conversation, opts) });

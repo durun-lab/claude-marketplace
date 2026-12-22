@@ -3,11 +3,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Context, ContextDoc, ContextId, ContextNote, ContextNoteKind, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
+import type { Context, ContextDoc, ContextId, ContextNote, ContextNoteKind, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, DocIntent, Handover } from '@durun-os/sdk/contexts';
 import type { ConversationId, Sender } from '@durun-os/sdk/sessions';
 import { type Bus, OS_SOURCE } from './bus.ts';
 import { createContextLinks, ownedElsewhere } from './contextLinks.ts';
-import type { ContextRow, ContextStore, MemberRow, RefRow, TaskRow } from './contextStore.ts';
+import type { ContextRow, ContextStore, HandoverRow, MemberRow, RefRow, TaskRow } from './contextStore.ts';
 import { planTasks, type TaskInput } from './contextTasks.ts';
 
 export const CONTEXTS = 'contexts';
@@ -49,11 +49,11 @@ export const createContexts = (opts: Options) => {
   const newId = opts.newId ?? randomUUID;
 
   const progressOf = (tasks: ContextTask[]): ContextSummary['progress'] => ({ completed: tasks.filter((t) => t.state === 'completed').length, total: tasks.length });
-  const summaryOf = (row: ContextRow): ContextSummary => ({ id: row.id, name: row.name, state: row.state, conversations: store.members(row.id).map((m) => m.conversation), progress: progressOf(store.tasks(row.id)), updatedAt: row.updatedAt });
+  const summaryOf = (row: ContextRow): ContextSummary => ({ id: row.id, name: row.name, state: row.state, conversations: store.members(row.id).filter((m) => !m.replacedBy).map((m) => m.conversation), progress: progressOf(store.tasks(row.id)), updatedAt: row.updatedAt });
   const read = (id: ContextId): Context | undefined => {
     const row = store.get(id);
     if (!row) return undefined;
-    return { ...summaryOf(row), goal: row.goal, members: store.members(id).map(strip), refs: store.refs(id).map(strip), tasks: store.tasks(id).map(strip), notes: store.notes(id).map(strip) };
+    return { ...summaryOf(row), goal: row.goal, members: store.members(id).map(strip), refs: store.refs(id).map(strip), tasks: store.tasks(id).map(strip), notes: store.notes(id).map(strip), handovers: store.handovers(id).map(strip) };
   };
   const list = (): ContextSummary[] => store.all().map(summaryOf);
 
@@ -140,9 +140,36 @@ export const createContexts = (opts: Options) => {
     return tasks;
   };
 
+  /** 引き継いだ先の、今の会話。引き継いでいなければその会話のまま。 */
+  const latestOf = (conversation: ConversationId): ConversationId => {
+    let id = conversation;
+    for (let next = store.memberOf(id)?.replacedBy; next; next = store.memberOf(id)?.replacedBy) id = next;
+    return id;
+  };
+
+  /** 会話の列と担当を from から to へ付け替え、引き継ぎの記録を足す。alongside は同じ取引の中で会話の表へ書く。 */
+  const handOver = (h: { from: ConversationId; to: ConversationId; note?: string; startedBy: Sender }, alongside: () => void): Handover => {
+    const prev = store.memberOf(h.from);
+    if (!prev || prev.replacedBy) throw new Error(`会話 ${h.from} は引き継げません`);
+    const { context } = prev;
+    const tasks = new Set(store.tasks(context).filter((t) => t.assignee === h.from).map((t) => t.id));
+    const refs = new Set(store.refs(context).filter((r) => r.owner === h.from).map((r) => r.id));
+    const row: HandoverRow = { context, id: newId(), from: h.from, to: h.to, ...(h.note ? { note: h.note } : {}), startedBy: h.startedBy, at: now() };
+    store.handOver(row, prev, alongside);
+    publish(context, {
+      members: { upsert: store.members(context).map(strip), remove: [] },
+      ...(tasks.size ? { tasks: { upsert: store.tasks(context).filter((t) => tasks.has(t.id)).map(strip), remove: [] } } : {}),
+      ...(refs.size ? { refs: { upsert: store.refs(context).filter((r) => refs.has(r.id)).map(strip), remove: [] } } : {}),
+      handovers: { append: [strip(row)] },
+    });
+    return strip(row);
+  };
+
   /** タスクを足す・変える。1 つでも断る理由があれば、どれも書かない。actor は書く会話で、人間の操作では省く。 */
-  const setTasks = (context: ContextId, inputs: TaskInput[], actor?: ConversationId): ContextTask[] => {
+  const setTasks = (context: ContextId, given: TaskInput[], actor?: ConversationId): ContextTask[] => {
     if (!store.get(context)) throw new Error(`コンテキスト ${context} はありません`);
+    // 引き継ぎ済みの会話は働かないので、担当に指されたら引き継ぎ先を担当にする。
+    const inputs = given.map((t) => (t.assignee ? { ...t, assignee: latestOf(t.assignee) } : t));
     const refs = store.refs(context);
     const members = store.members(context);
     const rows = planTasks({ inputs, context, current: store.tasks(context), refs: refs.map((r) => r.id), members: members.map((m) => m.conversation), actor, newId, heldBy: ownedElsewhere(refs, members, actor) });
@@ -178,6 +205,10 @@ export const createContexts = (opts: Options) => {
     addDoc,
     setState,
     doc,
+    handOver,
+    latestOf,
+    /** 会話の列の 1 行。引き継ぎの前と次の会話をたどるのに読む。 */
+    memberOf: (conversation: ConversationId): MemberRow | undefined => store.memberOf(conversation),
     contextOf: (conversation: ConversationId): ContextId | undefined => store.memberOf(conversation)?.context,
   };
 };

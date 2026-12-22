@@ -32,7 +32,7 @@ export type PaneView = {
 /**
  * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
  * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
- * contexts はコンテキストを読むだけ、contexts.control は閉じる・開き直すを足す。open は Intent を出して葉を開く。changes は会話の作業フォルダの git の差分を読むだけ。
+ * contexts はコンテキストを読むだけ、contexts.control は閉じる・開き直す・引き継ぐを足す。open は Intent を出して葉を開く。changes は会話の作業フォルダの git の差分を読むだけ。
  * files はこの PC のフォルダの一覧を読み、ファイルを既定のアプリで開く。
  */
 export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'contexts.control' | 'open' | 'changes' | 'files';

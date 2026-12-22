@@ -46,7 +46,8 @@ export const createConversationOps = (deps: Deps) => {
   /** fork した会話は undo の履歴を持たない。写してきた行（fork 先の最後の行の祖先）へのファイルの rewind は断る。 */
   const filesRefusal = async (row: ConversationRow, to: ItemPoint): Promise<string | undefined> => {
     const origin = store.origin(row.id);
-    if (!origin) return undefined;
+    // 引き継いだ会話は会話ログを写していないので、どの発言も自分のチェックポイントを持つ。
+    if (!origin || origin.kind === 'handover') return undefined;
     if (!origin.leaf) return FILES_BEFORE_FORK;
     const copied = await locateItem(transcriptOf(store, platform, row), to.item, origin.leaf);
     return copied ? FILES_BEFORE_FORK : undefined;

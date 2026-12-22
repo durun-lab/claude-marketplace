@@ -71,7 +71,8 @@ const history =
     const read = contexts.contextOf(id) ? await page(id, { limit: Math.min(limit ?? HISTORY_LIMIT, HISTORY_MAX), ...(before === undefined ? {} : { before }) }) : undefined;
     if (!read) return text(`会話 ${id} はありません。`, true);
     const next = read.hasMore ? read.items[0]?.seq : undefined;
-    return text(JSON.stringify({ conversation: id, title: titleOf(id), messages: messagesOf(read.items), ...(next === undefined ? {} : { before: next }) }, null, 2));
+    const m = contexts.memberOf(id);
+    return text(JSON.stringify({ conversation: id, title: titleOf(id), ...(m?.replaces ? { replaces: m.replaces } : {}), ...(m?.replacedBy ? { replacedBy: m.replacedBy } : {}), messages: messagesOf(read.items), ...(next === undefined ? {} : { before: next }) }, null, 2));
   };
 
 const show =
@@ -148,7 +149,7 @@ export const contextCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'history',
-    summary: '会話の発言（誰か、本文、時刻）を古い順の JSON で返す。ほかのコンテキストの会話も読める。ツールの呼び出しと結果は省く',
+    summary: '会話の発言（誰か、本文、時刻）を古い順の JSON で返す。ほかのコンテキストの会話も読める。引き継いだ会話なら前の会話の id（replaces）、引き継ぎ済みの会話なら次の会話の id（replacedBy）も返し、その id で続けて読める。ツールの呼び出しと結果は省く',
     args: {
       conversation: '会話の id（list か show で分かる）。省くと自分の会話',
       limit: `読む項目の数の上限。省くと ${HISTORY_LIMIT}、最大 ${HISTORY_MAX}。省く項目も数える`,

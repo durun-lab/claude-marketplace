@@ -14,8 +14,8 @@ import { createWriters, WriterBusy } from './writers.ts';
 import type { Hooks } from './hooks.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
-import { createDeliveryQueue, toDelivery } from './deliveryQueue.ts';
-import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, type History, isBusy, isReleased, type Live, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
+import { createDeliveryQueue, opens, toDelivery } from './deliveryQueue.ts';
+import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, handedOver, HANDING_OVER, type HandoverState, type History, isBusy, isReleased, type Live, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
 /** 止まり終えを待つ上限。端末で /exit した直後の引き取りも、この間に止まり終えれば通す。 */
@@ -57,6 +57,14 @@ export const defaultHandover = (platform: PlatformEnv, liveness: LivenessJudge =
   terminalCommand: (opts) => osTerminalCommand(platform, opts),
 });
 
+/** 次の会話への引き継ぎの手続き（contextHandover.ts）。会話の出来事を受けて進む。 */
+export type HandoverFlow = {
+  /** 引き継ぎの途中の会話か。 */
+  pending: (id: string) => boolean;
+  /** ターンが終わったか、プロセスが止まった。途中の会話なら次の会話へ切り替える。 */
+  turnEnded: (id: string) => void;
+};
+
 /** 会話を既にあるコンテキストに加えて始めるときの値。sender は始めた送り手。 */
 export type JoinOptions = { context: string; sender: Sender; title: string; role?: string };
 
@@ -71,7 +79,7 @@ type Deps = {
   platform: PlatformEnv;
   accounts: Accounts;
   /** 会話を表に書いたら、コンテキストに加える。 */
-  contexts: Pick<Contexts, 'attach' | 'contextOf'>;
+  contexts: Pick<Contexts, 'attach' | 'contextOf' | 'latestOf'>;
   /** 持つセッションに起動の引数で渡す MCP サーバーと、確認なしで使わせるそのツール。会話ごとに URL を変え、呼び手をその会話に決める。 */
   mcp?: (conversation: string) => Pick<LaunchOptions, 'mcpServers' | 'allowedTools'>;
   /** フックの照合。無ければ数えない。 */
@@ -144,13 +152,29 @@ export const createConversationsControl = (deps: Deps) => {
 
   /** 確認待ちのある会話か。確認待ちに自由文を流すと、答えとして使われてしまう。 */
   const isAwaitingAnswer = (id: string): boolean => (running.get(id)?.pending?.length ?? 0) > 0;
-  const holdReason =
+  const blockedBy =
     deps.holdReason ??
     ((id: string) => {
       if (isAwaitingAnswer(id)) return '確認への答えを待っています';
       if (mismatched.has(id)) return 'アカウントの身元が覚えているものと違います';
       return deps.accounts.holdReason(deps.accounts.accountOf(id));
     });
+
+  /** 組み立ての後に結ぶ。結ぶまでは引き継ぎの途中の会話は無い。 */
+  let flow: HandoverFlow = { pending: () => false, turnEnded: () => undefined };
+  // 止める会話へ流すと次の会話に渡らないので、引き継ぎの途中の発言は列で待たせ、次の会話の列へ移す。
+  const holdReason = (id: string): string | undefined => (flow.pending(id) ? `${HANDING_OVER}。次の会話に届きます` : blockedBy(id));
+
+  const handoverOf = (id: string): HandoverState | undefined => {
+    const next = deps.contexts.latestOf(id);
+    if (next !== id) return { next: deps.store.get(next)?.title ?? next };
+    return flow.pending(id) ? { pending: true } : undefined;
+  };
+  /** 引き継ぎの途中か引き継ぎ済みなら、断る理由。 */
+  const handoverRefusal = (id: string): string | undefined => {
+    const h = handoverOf(id);
+    return h && ('next' in h ? handedOver(h.next) : HANDING_OVER);
+  };
 
   const changed = (id: string, live?: Partial<Live>): void => {
     const r = running.get(id);
@@ -213,9 +237,12 @@ export const createConversationsControl = (deps: Deps) => {
       // 戻った先からの続きが会話ログに書かれたので、次からは今の葉で読めばよい。
       if (running.get(id)?.resumedAt) deps.store.clearRewind(id);
       const finish = (): void => {
-        changed(id, { state: 'idle', ...(e.error ? { reason: e.error } : {}) });
+        const handing = flow.pending(id);
+        // 引き継ぎの途中のターンの終わりは仕事の終わりではないので、待機に戻さず、終わった知らせも出させない。
+        changed(id, { ...(handing ? {} : { state: 'idle' as const }), ...(e.error ? { reason: e.error } : {}) });
         void queue.verify(id).catch(() => undefined);
         void refreshTitle(id);
+        if (handing) flow.turnEnded(id);
       };
       // compact の境界と要約はストリームの項目にならず、会話ログにだけ載る。入力待ちを知らせる前に、手元の履歴を会話ログから読み直す。
       if (compacted.delete(id)) return void deps.history.reload(id).catch(() => undefined).then(finish);
@@ -224,9 +251,12 @@ export const createConversationsControl = (deps: Deps) => {
     running.delete(id);
     // exit はプロセスが止まり終えた知らせなので、ここで書き手を none に戻す。
     writers.release(id, 'sdk');
-    lastExit.set(id, e.error);
+    const handing = flow.pending(id);
+    lastExit.set(id, handing ? undefined : e.error);
     changed(id);
     exited(id);
+    // 流している途中だった発言は、引き継ぎの手続きが次の会話へ移すので、ここで failed にしない。
+    if (handing) return flow.turnEnded(id);
     // サーバーを止めるときの exit は送信の失敗ではない。次の起動の突き合わせが拾う。
     if (!closing) void settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
   };
@@ -270,6 +300,9 @@ export const createConversationsControl = (deps: Deps) => {
     if (r) return r.proc;
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
+    // 起こすと同じ仕事を持つ会話が 2 つになる。起こし直しの突き合わせなど、can を見ない道もここで止める。
+    const next = handoverOf(id);
+    if (next && 'next' in next) throw new Refused(handedOver(next.next));
     const account = deps.accounts.launchEnv(deps.accounts.accountOf(id));
     // 選んだアカウントで起動できなければ失敗として返し、既定のアカウントで代わりに起動しない。
     if ('error' in account) throw new BadAccount(account.error);
@@ -313,7 +346,8 @@ export const createConversationsControl = (deps: Deps) => {
   /** 列の先頭から流す。答え待ちなら held のまま待たせ、止まっていれば起こす。起動に失敗したら failed にして本文は表に残す。 */
   const flush = (id: string): void => {
     const hold = holdReason(id);
-    for (const row of queue.unsent(id)) {
+    const rows = queue.unsent(id);
+    for (const [i, row] of rows.entries()) {
       if (hold) {
         queue.set(row, 'held', hold);
         continue;
@@ -322,7 +356,14 @@ export const createConversationsControl = (deps: Deps) => {
         queue.set(row, 'writing');
         ensureRunning(id).send({ uuid: row.uuid, text: row.text });
       } catch (e) {
-        queue.set(row, 'failed', e instanceof Error ? e.message : String(e));
+        const reason = e instanceof Error ? e.message : String(e);
+        if (opens(row)) {
+          // 引き継ぎを受け取っていない会話に後の発言だけを届けないよう、全部を列に残し、次の起動で流し直す。
+          for (const r of rows.slice(i)) queue.set(r, 'held', reason);
+          lastExit.set(id, reason);
+          return changed(id);
+        }
+        queue.set(row, 'failed', reason);
         continue;
       }
       changed(id, { state: 'working' });
@@ -334,6 +375,8 @@ export const createConversationsControl = (deps: Deps) => {
     if (!conv && deps.observed?.get(id)) throw new Refused('見るだけのセッションです。引き取ると送れます');
     if (!conv) throw new NotFound(id);
     if (isReleased(deps.store, conv)) throw new Refused('端末で続けている会話です。引き取ると送れます');
+    const next = handoverOf(id);
+    if (next && 'next' in next) throw new Refused(handedOver(next.next));
     const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender);
     if (!fresh) return toDelivery(row);
     deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: [{ type: 'text', text: msg.text }] });
@@ -370,7 +413,7 @@ export const createConversationsControl = (deps: Deps) => {
   const conversation = (id: string): Conversation => {
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
-    return toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id), deps.contexts.contextOf(id));
+    return toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id), deps.contexts.contextOf(id), handoverOf(id));
   };
 
   /** join を渡すと、会話 1 つだけのコンテキストを作らず、そのコンテキストに加える。 */
@@ -403,6 +446,8 @@ export const createConversationsControl = (deps: Deps) => {
     requireCan(id, 'resume');
     ensureRunning(id);
     changed(id);
+    // 起動できずに列に残った、引き継ぎの最初の発言を流し直す。
+    flush(id);
   };
 
   const stateOf = (id: string): Live | undefined => {
@@ -437,6 +482,8 @@ export const createConversationsControl = (deps: Deps) => {
    */
   const switchAccount = async (id: string, account: string, opts: { confirm?: boolean } = {}): Promise<SwitchAccountResult> => {
     if (!deps.store.get(id)) throw new NotFound(id);
+    const refusal = handoverRefusal(id);
+    if (refusal) return { ok: false, reason: refusal };
     const to = deps.accounts.get(account);
     if (!to) return { ok: false, reason: 'そのアカウントはありません' };
     const currentId = deps.accounts.accountOf(id);
@@ -667,6 +714,8 @@ export const createConversationsControl = (deps: Deps) => {
       if (!row && deps.observed?.get(id)) throw new Refused('持つセッションではありません');
       if (!row) throw new NotFound(id);
       if (isReleased(deps.store, row)) throw new Refused('もう端末で続けています');
+      const refusal = handoverRefusal(id);
+      if (refusal) throw new Refused(refusal);
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
       if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
       if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId, id))) throw new Refused('プロセスが止まり終えませんでした');
@@ -746,6 +795,8 @@ export const createConversationsControl = (deps: Deps) => {
     /** 止める。動いていなければ何もしない。 */
     stop: (id: string): void => {
       if (!deps.store.get(id)) throw new NotFound(id);
+      // 引き継ぎの途中なら、ターンの終わりを待たずに切り替える。
+      if (flow.pending(id)) return flow.turnEnded(id);
       stopProcess(id);
     },
     insert,
@@ -759,6 +810,30 @@ export const createConversationsControl = (deps: Deps) => {
     adopt,
     release,
     isAwaitingAnswer,
+    handoverOf,
+    bindHandover: (f: HandoverFlow): void => {
+      flow = f;
+    },
+    /** 引き取りか端末への受け渡しの途中か。 */
+    isMoving: (id: string): boolean => handing.has(id),
+    isBusy: (id: string): boolean => isBusy(running.get(id)?.state),
+    /** 発言を今流せない理由。 */
+    holdReason,
+    stopOwned,
+    /** 流した送信を会話ログと照らす。 */
+    verify: queue.verify,
+    /** 流したまま届かなかった送信を片付ける。 */
+    settle: settleAfterExit,
+    /** 起動の口で渡された値を、次の会話に写す。 */
+    copyLaunch: (from: string, to: string): void => {
+      const extras = launchExtras.get(from);
+      if (extras) launchExtras.set(to, extras);
+    },
+    /** 起こして入力待ちにする。発言は送らない。 */
+    wake: (id: string): void => {
+      ensureRunning(id);
+      changed(id, { state: 'idle' });
+    },
     reconcile,
     /** 答え待ちが済んだときなど、止めていた送信を流し直す。 */
     flush,

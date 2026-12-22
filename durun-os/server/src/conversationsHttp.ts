@@ -3,13 +3,14 @@ import { statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Driver, LaunchOptions, TerminalCommand, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
-import { isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
+import { dirKey, isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
 import type { AddAccountOptions, PageOptions, PendingAnswer, PtyInfo, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Caller } from './commands.ts';
 import { createChanges } from './changes.ts';
 import { handleChanges } from './changesHttp.ts';
+import { createContextHandover } from './contextHandover.ts';
 import { createContexts, docFilesIn, memoryDocFiles } from './contexts.ts';
 import { handleContexts } from './contextsHttp.ts';
 import { createContextStore } from './contextStore.ts';
@@ -105,6 +106,8 @@ type Options = {
   rescanMs?: number;
   /** セッション記録が変わったら呼ぶ口を登録し、外す関数を返す。省くと、一覧を読むときだけ読み直す。 */
   watchRecords?: (onChange: () => void) => () => void;
+  /** 前の会話が引き継ぎ書を書くのを待つ上限（ミリ秒）。テストは縮める。 */
+  handoverNoteMs?: number;
   /** durun-os の端末。省くと「durun-os の端末で続ける」と端末の道を断る。 */
   terminals?: Terminals;
   terminalCommand?: (opts: TerminalLaunchOptions) => TerminalCommand | undefined;
@@ -134,8 +137,10 @@ export const createConversations = (opts: Options) => {
   const changes = createChanges({ cwdOf: (id) => (store.get(id) ?? observed.get(id))?.cwd });
   const history = createHistory({ store, bus: opts.bus, platform: opts.platform, rowOf: (id) => store.get(id) ?? observed.get(id), observed: isObservedId });
   const control = createConversationsControl({ store, bus: opts.bus, driver: opts.driver, history, platform: opts.platform, accounts, contexts, ...(opts.mcp ? { mcp: opts.mcp } : {}), hooks, observed, ...(opts.terminals ? { terminals: opts.terminals } : {}), ...(opts.terminalCommand ? { terminalCommand: opts.terminalCommand } : {}), handover, ...(opts.terminalStartMs === undefined ? {} : { terminalStartMs: opts.terminalStartMs }), ...(opts.rescanMs === undefined ? {} : { rescanMs: opts.rescanMs }), ...(opts.titleOf ? { titleOf: opts.titleOf } : {}), ...(opts.holdReason ? { holdReason: opts.holdReason } : {}) });
-  const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, contextOf: contexts.contextOf, terminalOf: control.terminalOf, openingTerminal: control.openingTerminal });
+  const list = createConversationList({ store, bus: opts.bus, platform: opts.platform, liveOf: control.liveOf, observed, accountOf: accounts.accountOf, contextOf: contexts.contextOf, handoverOf: control.handoverOf, terminalOf: control.terminalOf, openingTerminal: control.openingTerminal });
   control.bindList(list);
+  const contextHandover = createContextHandover({ store, contexts, accounts, history, control, look: { titleOf: (id) => store.get(id)?.title, conversationOf: list.conversationOf, dirKey: (dir) => dirKey(opts.platform, dir) }, ...(opts.handoverNoteMs === undefined ? {} : { noteMs: opts.handoverNoteMs }) });
+  control.bindHandover(contextHandover);
   const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf });
   // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
   const reconciled = control
@@ -251,6 +256,10 @@ export const createConversations = (opts: Options) => {
       const name = str('name');
       return name ? { status: 200, body: control.command(id, name, str('args')) } : { status: 400, body: { error: 'name が要ります' } };
     }
+    if (op === 'handover') {
+      const note = str('note')?.trim();
+      return { status: 200, body: await contextHandover.begin(id, note ? { note } : {}) };
+    }
     const simple: Record<string, () => void> = {
       compact: () => ops.compact(id, str('instructions')),
       clear: () => ops.clear(id),
@@ -288,6 +297,8 @@ export const createConversations = (opts: Options) => {
     conversationOf: list.conversationOf,
     /** 会話を足して送る口。MCP の命令 context の start と tell が使う。 */
     control: { start: control.start, send: control.send, deliveryOf: control.deliveryOf, launchOf: control.launchOf },
+    /** 会話が自分の引き継ぎを始める口。MCP の命令 context の handover が使う。 */
+    requestHandover: contextHandover.request,
     /** 会話の履歴の 1 ページ。MCP の命令 context が使う。 */
     historyPage: history.page,
     /** MCP の URL に入った会話の id から呼び手を決める。表に無い会話なら undefined。 */
@@ -315,6 +326,7 @@ export const createConversations = (opts: Options) => {
     },
     close: (): void => {
       unwatch?.();
+      contextHandover.close();
       control.closeAll();
       store.close();
       accounts.close();

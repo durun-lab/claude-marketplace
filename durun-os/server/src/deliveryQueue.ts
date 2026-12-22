@@ -12,6 +12,10 @@ export const deliveriesIdOf = (resource: string): string | undefined => (resourc
 
 const SNAPSHOT_LIMIT = 50;
 
+/** 引き継ぎで次の会話に送る最初の発言の clientId の頭。前の会話から移した発言より先に流し、起動できなくても失わないために見分ける。 */
+export const HANDOVER_MESSAGE = 'handover:';
+export const opens = (d: DeliveryRow): boolean => d.clientId.startsWith(HANDOVER_MESSAGE);
+
 export const toDelivery = (r: DeliveryRow): Delivery => ({ clientId: r.clientId, state: r.state, item: r.uuid, ...(r.reason ? { reason: r.reason } : {}) });
 
 type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number };
@@ -74,16 +78,22 @@ export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
       bus.publish(deliveriesResource(id), { upsert: [toDelivery(row)] } satisfies DeliveriesPatch);
       return { row, fresh: true };
     },
-    /** まだ流していない送信。人間の発言を先に、同じ送り手の中は保存した順。 */
+    /** まだ流していない送信。引き継ぎの最初の発言、人間の発言、ほかの順で、同じ送り手の中は保存した順。 */
     unsent: (id: string): DeliveryRow[] => {
       const rows = store.deliveries({ conversation: id, settled: false }).filter((d) => d.state === 'queued' || d.state === 'held');
-      return [...rows.filter((d) => d.sender.kind === 'human'), ...rows.filter((d) => d.sender.kind !== 'human')];
+      const human = (d: DeliveryRow): boolean => d.sender.kind === 'human';
+      return [...rows.filter(opens), ...rows.filter((d) => human(d) && !opens(d)), ...rows.filter((d) => !human(d) && !opens(d))];
     },
     open: (): DeliveryRow[] => store.deliveries({ settled: false }),
     find: (id: string, uuid: string): DeliveryRow | undefined => store.deliveries({ conversation: id, settled: false }).find((d) => d.uuid === uuid),
-    /** 流している最中にプロセスが終わった送信を failed にする。本文は表に残る。 */
+    /**
+     * 流している最中にプロセスが終わった送信を failed にする。本文は表に残る。
+     * 引き継ぎの最初の発言が届いていない会話は、まだ仕事を受け取っていないので、列に残して次の起動で流し直す。
+     */
     failWriting: (id: string, reason: string): void => {
-      for (const d of store.deliveries({ conversation: id, settled: false })) if (d.state === 'writing') set(d, 'failed', reason);
+      const rows = store.deliveries({ conversation: id, settled: false });
+      const state = rows.some(opens) ? 'held' : 'failed';
+      for (const d of rows) if (d.state === 'writing') set(d, state, reason);
     },
   };
 };

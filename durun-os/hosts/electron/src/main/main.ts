@@ -5,7 +5,7 @@ import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session, shell } from 'electron';
 import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, Context, ContextSummary, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
-import { ACCOUNT_PATHS, type AppCommands, CHANGES_PATHS, CONTEXT_PATHS, type ContextOp, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { ACCOUNT_PATHS, type AppCommands, CHANGES_PATHS, CONTEXT_PATHS, type ContextOp, CONVERSATION_OPS, CONVERSATION_PATHS, HANDOVER_TIMEOUT_MS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
@@ -313,6 +313,7 @@ const registerIpc = (): void => {
   ipcMain.handle('contexts:doc', (_e, id: string, ref: string) => link.conversations('GET', contextPath(id, `/docs/${encodeURIComponent(ref)}`)));
   ipcMain.handle('contexts:close', (_e, id: string) => contexts.close(id));
   ipcMain.handle('contexts:reopen', (_e, id: string) => contexts.reopen(id));
+  ipcMain.handle('contexts:handover', (_e, id: string, opts: { note?: string }) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/handover`, opts, HANDOVER_TIMEOUT_MS));
   const changesPath = (id: string, sub: string, q: Record<string, string>): string => `${CHANGES_PATHS.prefix}${encodeURIComponent(id)}${sub}?${new URLSearchParams(q)}`;
   ipcMain.handle('changes:list', (_e, id: string, base: string) => link.conversations('GET', changesPath(id, '', { base })));
   ipcMain.handle('changes:file', (_e, id: string, base: string, path: string) => link.conversations('GET', changesPath(id, '/file', { base, path })));
