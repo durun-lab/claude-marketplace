@@ -35,13 +35,20 @@ export const Head = ({ c, accounts, title }: { c: Conversation; accounts: Accoun
   );
 };
 
-export const Ops = ({ c, sessions, fail, review, handover }: { c: Conversation; sessions: Sessions; fail: Fail; review: () => void; handover: () => Promise<unknown> }) => {
+/** source は、返答を原文で出しているか。 */
+type OpsProps = { c: Conversation; sessions: Sessions; fail: Fail; review: () => void; handover: () => Promise<unknown>; source: boolean; setSource: (v: boolean) => void };
+
+export const Ops = ({ c, sessions, fail, review, handover, source, setSource }: OpsProps) => {
   const op = (id: string, label: string, name: Parameters<typeof whyNot>[1], run: () => Promise<unknown>, help = label): ToolItem => {
     const no = whyNot(c, name);
     return { id, label, title: no ?? help, disabled: no !== undefined, onClick: () => guarded(fail, run) };
   };
   return (
     <OverflowToolbar
+      menu={[
+        { label: '整形', title: '返答の Markdown を整形した表示', radio: true, checked: !source, onSelect: () => setSource(false) },
+        { label: '原文', title: '返答の Markdown の文字のままの表示', radio: true, checked: source, onSelect: () => setSource(true) },
+      ]}
       items={[
         // 狭い葉では後ろから順にメニューへ回るので、よく使うものを前に置く。
         { id: 'review', label: '差分', title: '作業フォルダの差分を隣に開く', onClick: review },

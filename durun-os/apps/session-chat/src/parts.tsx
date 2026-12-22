@@ -1,7 +1,8 @@
-// 履歴の 1 項目。本文は常に出し、思考とツールは畳み、compact と clear は区切りにする。
-import type { Item, Part } from '@durun-os/sdk';
+// 履歴の 1 項目。本文は常に出し、Claude の返答だけは Markdown を整形する。思考とツールは畳み、compact と clear は区切りにする。
+import { type Item, MarkdownView, type Part } from '@durun-os/sdk';
 import { visibleText } from '@durun-os/sdk/text';
-import type { ComponentChildren } from 'preact';
+import { Component, type ComponentChildren, createContext } from 'preact';
+import { useContext } from 'preact/hooks';
 import { attachmentLabel } from './attachmentModel.ts';
 import { inputSummary } from './model.ts';
 
@@ -9,7 +10,24 @@ const WHO: Record<Item['kind'], string> = { user: 'あなた', assistant: 'Claud
 
 const SENDER: Record<string, string> = { app: 'アプリ', agent: 'エージェント', workflow: 'ワークフロー' };
 
-const PartView = ({ part }: { part: Part }) => {
+/** 返答の出し方と、返答の中のリンクを押したときに開く口。 */
+export type ReplyView = { source: boolean; open: (url: string) => void };
+export const ReplyContext = createContext<ReplyView>({ source: true, open: () => undefined });
+
+const Reply = ({ text, draft }: { text: string; draft: boolean }) => {
+  const { source, open } = useContext(ReplyContext);
+  if (source) return <div class="session-chat-text">{text}</div>;
+  return (
+    <div class="session-chat-reply">
+      <MarkdownView body={text} open={open} live={draft} compact />
+    </div>
+  );
+};
+
+type PartProps = { part: Part; item: Item };
+
+const PartBody = ({ part, item }: PartProps) => {
+  if (part.type === 'text' && item.kind === 'assistant') return <Reply text={part.text} draft={item.draft === true} />;
   if (part.type === 'text') return <div class="session-chat-text">{part.text}</div>;
   if (part.type === 'thinking') {
     return (
@@ -47,12 +65,23 @@ const PartView = ({ part }: { part: Part }) => {
   return <div class="session-chat-unreadable">{part.label}</div>;
 };
 
+/** 返答が 1 語ずつ届くたびに履歴の全部を描き直さないよう、項目が変わった所だけを描く。 */
+class PartView extends Component<PartProps> {
+  shouldComponentUpdate(next: PartProps): boolean {
+    return next.part !== this.props.part || next.item.draft !== this.props.item.draft;
+  }
+
+  render(props: PartProps) {
+    return <PartBody {...props} />;
+  }
+}
+
 /** 区切りの項目。要約は中身を開いて読める。 */
 const Divider = ({ item }: { item: Item }) => (
   <details class="session-chat-divider">
     <summary>{WHO[item.kind]}</summary>
     {item.parts.map((p, i) => (
-      <PartView key={i} part={p} />
+      <PartView key={i} part={p} item={item} />
     ))}
   </details>
 );
@@ -73,7 +102,7 @@ export const ItemView = ({ item, action, children }: { item: Item; action?: Comp
       </div>
       <div class="session-chat-body">
         {item.parts.map((p, i) => (
-          <PartView key={i} part={p} />
+          <PartView key={i} part={p} item={item} />
         ))}
       </div>
       {children}

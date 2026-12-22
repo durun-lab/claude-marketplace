@@ -4,17 +4,23 @@ import type { Attachment } from '@durun-os/sdk';
 /** 添付の中身は大きいので保存せず、名前だけを残して、付け直しを促す。 */
 export type SavedDraft = { text: string; files?: string[] };
 
-/** cwd は新しい会話の作業フォルダ。live は、引き継ぐ前からこの葉が出していた会話。drafts は会話の id ごとの書きかけ。 */
-export type ChatState = { cwd: string; live?: string; drafts?: Record<string, SavedDraft> };
+/** cwd は新しい会話の作業フォルダ。live は、引き継ぐ前からこの葉が出していた会話。drafts は会話の id ごとの書きかけ。replies は返答の出し方で、無ければ整形。 */
+export type ChatState = { cwd: string; live?: string; drafts?: Record<string, SavedDraft>; replies?: 'rendered' | 'source' };
 
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;
 
-/** 版 1 は保存値を持たず、版 2 は cwd だけ、版 3 は cwd と live を持つ。形が違えば捨てて、初期状態で開く。 */
+const isDraft = (v: unknown): v is SavedDraft => {
+  const { text, files } = (v ?? {}) as { text?: unknown; files?: unknown };
+  return typeof text === 'string' && (files === undefined || (Array.isArray(files) && files.every((f) => typeof f === 'string')));
+};
+const draftsIn = (v: unknown): Record<string, SavedDraft> => Object.fromEntries(Object.entries(v ?? {}).filter((e): e is [string, SavedDraft] => isDraft(e[1])));
+
+/** 版 1 は保存値を持たず、版 2 は cwd だけ、版 3 は cwd と live、版 4 は drafts も持つ。形が違えば捨てて、初期状態で開く。 */
 export const migrateState = (old: unknown, from: number): ChatState | undefined => {
-  if (from !== 2 && from !== 3) return undefined;
-  const { cwd, live } = (old ?? {}) as { cwd?: unknown; live?: unknown };
+  if (![2, 3, 4].includes(from)) return undefined;
+  const { cwd, live, drafts } = (old ?? {}) as { cwd?: unknown; live?: unknown; drafts?: unknown };
   if (typeof cwd !== 'string') return undefined;
-  return { cwd, ...(typeof live === 'string' && live ? { live } : {}) };
+  return { cwd, ...(typeof live === 'string' && live ? { live } : {}), ...(from === 4 && drafts ? { drafts: draftsIn(drafts) } : {}) };
 };
 
 const isEmpty = (d: SavedDraft): boolean => !d.text.trim() && !d.files?.length;

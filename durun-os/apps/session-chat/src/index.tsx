@@ -1,6 +1,6 @@
 // セッションのチャット。会話の一覧、履歴、送信欄を、ctx.host.sessions の契約だけで描く。
 import { render } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
 import { type ChatState, type ChatStore, createChatStore, migrateState, STATE_VERSION } from './chatState.ts';
 import { Composer } from './composer.tsx';
@@ -11,7 +11,7 @@ import { useAccounts, useConversations, useHistory } from './hooks.ts';
 import { IdentityCheck } from './identity.tsx';
 import { heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel, unseenItems } from './model.ts';
 import { Head, NewConversation, Ops, PendingList } from './panels.tsx';
-import { ItemView } from './parts.tsx';
+import { ItemView, ReplyContext, type ReplyView } from './parts.tsx';
 import { Placed, PlaceOps, ViewSelect } from './places.tsx';
 import { inView, type View } from './placesModel.ts';
 import { Title } from './rename.tsx';
@@ -46,7 +46,7 @@ const ConversationList = ({ list, view, selected, onSelect }: { list: Conversati
 );
 
 /** waiting はまだ届いていない送信の項目。履歴ではなく送信欄の上に出す。 */
-const Log = ({ ctx, c, waiting, rewound }: { ctx: Ctx; c: Conversation; waiting: Set<string | undefined>; rewound: Rewound }) => {
+const Log = ({ ctx, c, waiting, rewound, reply }: { ctx: Ctx; c: Conversation; waiting: Set<string | undefined>; rewound: Rewound; reply: ReplyView }) => {
   const { id } = c;
   const h = useHistory(ctx.host.sessions, id);
   const rewind = useRewind({ c, sessions: ctx.host.sessions, items: h.items, hasMore: h.hasMore, done: rewound });
@@ -59,13 +59,27 @@ const Log = ({ ctx, c, waiting, rewound }: { ctx: Ctx; c: Conversation; waiting:
     if (pinned.current) el.scrollTo({ top: el.scrollHeight });
     else el.scrollTop += el.scrollHeight - height.current;
     height.current = el.scrollHeight;
-  }, [h.items]);
+  }, [h.items, reply.source]);
   useEffect(() => {
     pinned.current = true;
   }, [id]);
+  // 返答のリンクを押すと隣に葉が開き、組み替えで DOM ごと移って送った位置が 0 に戻る。読んでいた位置を割合で覚え、大きさが変わったときに戻す。
+  const reading = useRef(0);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el) return undefined;
+    const watch = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTo({ top: el.scrollHeight });
+      else if (el.scrollTop === 0 && reading.current > 0) el.scrollTop = reading.current * el.scrollHeight;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   const onScroll = (): void => {
     const el = log.current;
-    if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    if (!el) return;
+    pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    reading.current = el.scrollTop / el.scrollHeight;
   };
   const older = (): void => {
     pinned.current = false;
@@ -81,9 +95,11 @@ const Log = ({ ctx, c, waiting, rewound }: { ctx: Ctx; c: Conversation; waiting:
         </div>
       )}
       {h.error && <div class="session-chat-error">{h.error}</div>}
-      {h.items.filter((i) => !waiting.has(i.id)).map((i) => (
-        <ItemView key={i.id} item={i} {...rewind(i)} />
-      ))}
+      <ReplyContext.Provider value={reply}>
+        {h.items.filter((i) => !waiting.has(i.id)).map((i) => (
+          <ItemView key={i.id} item={i} {...rewind(i)} />
+        ))}
+      </ReplyContext.Provider>
     </div>
   );
 };
@@ -100,13 +116,19 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
     setComposer((n) => n + 1);
   };
   const rewound: Rewound = (to, as, text) => (as === 'fork' ? choose(to, text) : fill(text));
+  const [source, setSource] = useState(store.get().replies === 'source');
+  const showSource = (v: boolean): void => {
+    setSource(v);
+    store.patch({ replies: v ? 'source' : 'rendered' });
+  };
+  const reply = useMemo<ReplyView>(() => ({ source, open: (url) => ctx.host.open({ action: 'view', type: 'browser', target: url, ...(c.context ? { context: c.context } : {}) }) }), [source, c.context]);
   const deliveries = useDeliveries(ctx.host.sessions, c.id);
   return (
     <>
       <Head c={c} accounts={accounts} title={<Title key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} />} />
-      <Ops key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} />
+      <Ops key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} source={source} setSource={showSource} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
-      <Log ctx={ctx} c={c} waiting={unseenItems(deliveries)} rewound={rewound} />
+      <Log ctx={ctx} c={c} waiting={unseenItems(deliveries)} rewound={rewound} reply={reply} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
       {!c.place && <FailedList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
       {!next && !c.place && c.unverifiedIdentity && <IdentityCheck c={c} seen={c.unverifiedIdentity} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
