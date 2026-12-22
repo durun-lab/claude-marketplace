@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS context_members (
 );
 CREATE TABLE IF NOT EXISTS context_refs (
   id TEXT PRIMARY KEY, context TEXT NOT NULL, kind TEXT NOT NULL, intent TEXT NOT NULL, title TEXT NOT NULL,
-  added_by TEXT NOT NULL, added_at INTEGER NOT NULL, owner TEXT
+  added_by TEXT NOT NULL, added_at INTEGER NOT NULL, owner TEXT, hidden INTEGER, position INTEGER
 );
 CREATE TABLE IF NOT EXISTS context_tasks (
   id TEXT PRIMARY KEY, context TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL,
@@ -67,6 +67,8 @@ const refOf = (r: Raw): RefRow => ({
   addedBy: JSON.parse(String(r.added_by)) as Sender,
   addedAt: Number(r.added_at),
   ...(r.owner === null ? {} : { owner: String(r.owner) }),
+  ...(r.hidden ? { hidden: true } : {}),
+  ...(r.position === null ? {} : { position: Number(r.position) }),
 });
 
 const taskOf = (r: Raw): TaskRow => ({
@@ -83,6 +85,8 @@ const taskOf = (r: Raw): TaskRow => ({
 // CREATE TABLE IF NOT EXISTS は今ある表に列を足さないので、後から増えた列が無い表にはここで足す。
 const ADDED_COLUMNS = [
   ['context_refs', 'owner', 'TEXT'],
+  ['context_refs', 'hidden', 'INTEGER'],
+  ['context_refs', 'position', 'INTEGER'],
   ['context_members', 'replaces', 'TEXT'],
   ['context_members', 'replaced_by', 'TEXT'],
   ['context_members', 'left_at', 'INTEGER'],
@@ -156,10 +160,22 @@ export const createContextStore = (db: DatabaseSync) => {
       (db.prepare('SELECT id, title, created_at FROM conversations WHERE id NOT IN (SELECT conversation FROM context_members) ORDER BY created_at, rowid').all() as Raw[]).map((r) => ({ id: String(r.id), title: String(r.title), createdAt: Number(r.created_at) })),
     addRef: (r: RefRow): void =>
       tx(() => {
-        db.prepare('INSERT INTO context_refs VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(r.id, r.context, r.kind, JSON.stringify(r.intent), r.title, JSON.stringify(r.addedBy), r.addedAt, r.owner ?? null);
+        db.prepare('INSERT INTO context_refs (id, context, kind, intent, title, added_by, added_at, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(r.id, r.context, r.kind, JSON.stringify(r.intent), r.title, JSON.stringify(r.addedBy), r.addedAt, r.owner ?? null);
         db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(r.addedAt, r.context);
       }),
-    refs: (context: string): RefRow[] => (db.prepare('SELECT * FROM context_refs WHERE context = ? ORDER BY added_at, rowid').all(context) as Raw[]).map(refOf),
+    /** 並べ替えた行は position の順。並べ替えた後に足した行は position を持たず、足した順で後ろに付く。 */
+    refs: (context: string): RefRow[] => (db.prepare('SELECT * FROM context_refs WHERE context = ? ORDER BY position IS NULL, position, added_at, rowid').all(context) as Raw[]).map(refOf),
+    setDoc: (context: string, id: string, title: string, hidden: boolean, updatedAt: number): void =>
+      tx(() => {
+        db.prepare('UPDATE context_refs SET title = ?, hidden = ? WHERE id = ? AND context = ?').run(title, hidden ? 1 : null, id, context);
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(updatedAt, context);
+      }),
+    setOrder: (context: string, ids: string[], updatedAt: number): void =>
+      tx(() => {
+        const put = db.prepare('UPDATE context_refs SET position = ? WHERE id = ? AND context = ?');
+        ids.forEach((id, i) => put.run(i, id, context));
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(updatedAt, context);
+      }),
     setOwner: (context: string, id: string, owner: string | undefined, updatedAt: number): void =>
       tx(() => {
         db.prepare('UPDATE context_refs SET owner = ? WHERE id = ? AND context = ?').run(owner ?? null, id, context);

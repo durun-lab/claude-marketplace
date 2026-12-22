@@ -1,4 +1,4 @@
-// コンテキストの HTTP の口。読む道と、閉じる・開き直すの道。中身を足すのは会話の MCP の命令（contextCommands.ts）。
+// コンテキストの HTTP の口。読む道と、人間の操作の道。中身を足すのは会話の MCP の命令（contextCommands.ts）。
 import type { Contexts } from './contexts.ts';
 import { CONTEXT_OPS, CONTEXT_PATHS, type ContextOp } from './protocol.ts';
 
@@ -8,18 +8,28 @@ const NOT_FOUND: Reply = { status: 404, body: { error: 'not found' } };
 
 const STATE_OF: Record<ContextOp, 'open' | 'closed'> = { close: 'closed', reopen: 'open' };
 
-const handleOp = (contexts: Contexts, path: string): Reply | undefined => {
+const handleDoc = (contexts: Contexts, id: string, ref: string, args: unknown): Reply => {
+  try {
+    return { status: 200, body: contexts.updateDoc(id, ref, (args ?? {}) as Record<string, unknown>) };
+  } catch (e) {
+    return { status: 400, body: { error: (e as Error).message } };
+  }
+};
+
+const handleOp = (contexts: Contexts, path: string, body: () => Promise<unknown>): Reply | Promise<Reply> | undefined => {
   if (!path.startsWith(CONTEXT_PATHS.prefix)) return undefined;
   const [id, op, ...rest] = path.slice(CONTEXT_PATHS.prefix.length).split('/').map(decodeURIComponent);
+  const [ref, sub] = rest;
+  if (id && op === 'docs' && ref && sub === 'update' && rest.length === 2) return body().then((args) => handleDoc(contexts, id, ref, args));
   const known = CONTEXT_OPS.find((o) => o === op);
   if (!id || !known || rest.length) return NOT_FOUND;
   const summary = contexts.setState(id, STATE_OF[known]);
   return summary ? { status: 200, body: summary } : NOT_FOUND;
 };
 
-/** コンテキストの道でなければ undefined。 */
-export const handleContexts = (contexts: Contexts, method: string, path: string): Reply | undefined => {
-  if (method === 'POST') return handleOp(contexts, path);
+/** コンテキストの道でなければ undefined。待つのは本文を読むときだけにして、ほかの道の処理を遅らせない。 */
+export const handleContexts = (contexts: Contexts, method: string, path: string, body: () => Promise<unknown>): Reply | Promise<Reply> | undefined => {
+  if (method === 'POST') return handleOp(contexts, path, body);
   if (method !== 'GET') return undefined;
   if (path === CONTEXT_PATHS.root) return { status: 200, body: contexts.list() };
   if (!path.startsWith(CONTEXT_PATHS.prefix)) return undefined;

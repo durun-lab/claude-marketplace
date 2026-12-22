@@ -45,6 +45,10 @@ export type ContextRef = {
   title: string;
   /** 外の参照の担当の会話。ほかの会話は、空のときだけ取れる。 */
   owner?: ConversationId;
+  /** 人間が一覧から外した資料。本文は残り、id を指せば読める。 */
+  hidden?: boolean;
+  /** 人間が並べ替えた順。無い行は、足した順で後ろに並べる。 */
+  position?: number;
   addedBy: Sender;
   addedAt: number;
 };
@@ -89,8 +93,13 @@ export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: 
 /** 資料の本文。 */
 export type ContextDoc = { ref: ContextRef; body: string };
 
+/** 資料の整理。渡した項目だけを変える。move は、出ている隣の資料と順を入れ替える。 */
+export type ContextDocChange = { title?: string; hidden?: boolean; move?: 'up' | 'down' };
+
 /** capability contexts.control。書く操作を足す。 */
 export type ContextsControl = {
+  /** 資料の整理。断る理由は message に入れて reject する。 */
+  updateDoc: (id: ContextId, ref: ContextRefId, change: ContextDocChange) => Promise<void>;
   /** 窓を片付けて配置をしまう。会話は止めない。 */
   close: (id: ContextId) => Promise<void>;
   /** しまった配置を戻す。 */

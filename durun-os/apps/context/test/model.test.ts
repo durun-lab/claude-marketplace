@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Context, ContextNote, ContextRef, ContextSummary, ContextTask } from '@durun-os/sdk';
-import { applyContext, applyContexts, contextOptions, orderNotes, type TaskBranch, taskTree } from '../src/model.ts';
+import { applyContext, applyContexts, contextOptions, docsOf, orderNotes, type TaskBranch, taskTree } from '../src/model.ts';
 
 const summary = (id: string, updatedAt: number, name = id): ContextSummary => ({ id, name, state: 'open', conversations: [], progress: { completed: 0, total: 0 }, updatedAt });
 const ref = (id: string, title = id): ContextRef => ({ id, kind: 'doc', intent: { action: 'view', type: 'doc', target: id, context: 'k' }, title, addedBy: { kind: 'human' }, addedAt: 0 });
@@ -50,4 +50,12 @@ test('メモの差分は後ろに足し、欄は決めたことを先に並べ�
   assert.deepEqual(next.notes.map((n) => n.id), ['n1', 'd1', 'n2', 'd2']);
   assert.deepEqual(orderNotes(next.notes).map((n) => n.id), ['d1', 'd2', 'n1', 'n2']);
   assert.equal(applyContext(c, {}).notes, c.notes);
+});
+
+test('資料は並べ替えた順に出し、順の無い行は後ろに置き、隠したものは分ける', () => {
+  const r = (id: string, extra: Partial<ContextRef> = {}): ContextRef => ({ ...ref(id), ...extra });
+  const link = r('l', { kind: 'link' });
+  const { shown, hidden } = docsOf([r('a', { position: 1 }), r('new'), r('b', { position: 0 }), r('h', { position: 2, hidden: true }), link]);
+  assert.deepEqual(shown.map((x) => x.id), ['b', 'a', 'new']);
+  assert.deepEqual(hidden.map((x) => x.id), ['h']);
 });

@@ -16,6 +16,12 @@
 .context-links .ui-list-item { height: auto; min-height: 16px; white-space: normal; }
 .context-links .ui-list-item > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .context-empty { padding: 4px; color: var(--text-disabled); }
+.context-docs-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+/* 操作が多いので、狭い欄では題名の下に折り返す。 */
+.context-doc-rows { max-height: var(--context-list-max); overflow-y: auto; border: 1px solid var(--sep-dark); background: var(--window); }
+.context-doc-row { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; padding: 2px 4px; }
+.context-doc-title { flex: 1; min-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-doc-row input { flex: 1; min-width: 8em; }
 .context-note { display: flex; gap: 4px; padding: 1px 3px; }
 .context-note-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .context-table-scroll { overflow: auto; border: 1px solid var(--sep-dark); background: var(--window); }

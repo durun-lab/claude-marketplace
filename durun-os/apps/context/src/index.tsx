@@ -2,7 +2,8 @@
 // 範囲 context の MCP の命令はサーバーが答えるので、このアプリは commands を持たない。
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, ListBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
+import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
+import { Docs } from './docs.tsx';
 import { Links } from './links.tsx';
 import { applyContext, applyContexts, contextOptions, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
 import { Notes } from './notes.tsx';
@@ -74,19 +75,6 @@ const Tasks = ({ context, titles }: { context: Context; titles: Map<string, stri
   );
 };
 
-const Docs = ({ ctx, context }: { ctx: Ctx; context: Context }) => {
-  const docs = context.refs.filter((r) => r.kind === 'doc');
-  const open = (id: string): void => {
-    const ref = docs.find((r) => r.id === id);
-    if (ref) ctx.host.open(ref.intent);
-  };
-  return (
-    <GroupBox label="資料">
-      {docs.length ? <ListBox items={docs.map((r) => ({ id: r.id, label: r.title, icon: '📄' }))} onSelect={open} /> : <div class="context-empty">なし</div>}
-    </GroupBox>
-  );
-};
-
 const View = ({ ctx }: { ctx: Ctx }) => {
   const list = useContexts(ctx);
   const [selected, setSelected] = useState(ctx.intent.context ?? '');
@@ -116,7 +104,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
         <div class="context-body">
           <Conversations ctx={ctx} members={context.members} fail={setError} />
           <Tasks context={context} titles={titles} />
-          <Docs ctx={ctx} context={context} />
+          <Docs key={context.id} ctx={ctx} context={context} fail={setError} />
           <Links context={context} titles={titles} open={ctx.host.open} />
           <Notes context={context} titles={titles} />
         </div>

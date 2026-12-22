@@ -38,6 +38,7 @@ const api: ShellApi = {
     list: () => invoke('contexts:list'),
     read: (id) => invoke('contexts:read', id),
     doc: (id, ref) => invoke('contexts:doc', id, ref),
+    updateDoc: (id, ref, change) => invoke('contexts:updateDoc', id, ref, change),
     close: (id) => invoke('contexts:close', id),
     reopen: (id) => invoke('contexts:reopen', id),
     handover: (conversation, opts) => invoke('contexts:handover', conversation, opts),
