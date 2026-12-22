@@ -6,6 +6,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { QuestionForm } from './ask.tsx';
 import { HANDOVER_HELP } from './handover.tsx';
 import type { Sessions } from './hooks.ts';
+import { accountOption } from './identityModel.ts';
 import { OverflowToolbar } from './overflow.tsx';
 import { accountLabel, hookDetail, hookLabel, MODEL_OTHER, modelChoice, modelOptions, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
@@ -17,14 +18,23 @@ const guarded = (fail: Fail, run: () => Promise<unknown>): void => {
   run().catch((e: Error) => fail(e.message));
 };
 
-export const Head = ({ c, accounts, title }: { c: Conversation; accounts: Account[]; title: ComponentChildren }) => {
+/** toggle は、アカウントを替える欄の開け閉め。「アカウントの確認」の欄が出ている間は、替えるのもそちらに任せるので省く。 */
+type HeadProps = { c: Conversation; accounts: Account[]; title: ComponentChildren; open: boolean; toggle?: () => void };
+
+export const Head = ({ c, accounts, title, open, toggle }: HeadProps) => {
   const account = accountLabel(c, accounts);
   return (
     <div class="session-chat-head">
       {title}
-      <span class="session-chat-chip" title={account.detail}>
-        {account.text}
-      </span>
+      {toggle ? (
+        <button type="button" class="session-chat-chip session-chat-accountchip" aria-expanded={open} title={`${account.detail}\n押すとアカウントを替える欄を開く`} onClick={toggle}>
+          {account.text} ▾
+        </button>
+      ) : (
+        <span class="session-chat-chip" title={account.detail}>
+          {account.text}
+        </span>
+      )}
       <span class="session-chat-chip">{stateLabel(c)}</span>
       <span class="session-chat-chip">{ownerLabel(c)}</span>
       <span class="session-chat-chip" title={hookDetail(c.hooks)}>
@@ -119,7 +129,7 @@ export const NewConversation = ({ cwd, setCwd, onStart, error, settings, account
       }),
     [settings],
   );
-  const accountOptions = accounts.length ? accounts.map((a) => ({ value: a.id, label: a.label })) : [{ value: 'default', label: '既定' }];
+  const accountOptions = accounts.length ? accounts.map(accountOption) : [{ value: 'default', label: '既定' }];
   const start = (): void => onStart(startOptions({ cwd, model, permissionMode, account }));
   const pickModel = (v: string): void => {
     setOther(v === MODEL_OTHER);

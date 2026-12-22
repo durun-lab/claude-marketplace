@@ -73,6 +73,7 @@ test('見出しのアカウント: utilization は 1 が上限の小数で、超
 test('アカウントの差分は同じ id を置き換え、消えたものを除く', () => {
   const a = (id: string, label = id): Account => ({ id, label, kind: 'profile' });
   assert.deepEqual(applyAccounts([a('x'), a('y')], { upsert: [a('y', 'Y')], remove: ['x'] }), [a('y', 'Y')]);
+  assert.deepEqual(applyAccounts([a('x'), a('y')], { upsert: [a('x', 'X'), a('z')], remove: [] }), [a('x', 'X'), a('y'), a('z')]);
 });
 
 test('質問の答え: 単一選択は置き換え、複数選択は入れ替え、「その他」は ", " でつなぐ', () => {
