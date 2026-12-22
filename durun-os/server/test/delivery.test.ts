@@ -445,3 +445,45 @@ test('起動のとき、これから流す送信のどれにも属さない添�
   assert.equal(again.launches[0].sent[0].attachments?.length, 1);
   again.service.close();
 });
+
+test('その場で起動できない送信は failed と理由を返し、呼び手に返した分は届かなかった送信に残さない', async () => {
+  const s = setup();
+  const c = await s.start();
+  s.driver.launch = () => {
+    throw new Error('起動の失敗');
+  };
+  await s.call('POST', `/api/host/conversations/${c.id}/stop`);
+  const d = await s.send(c.id, 'k1', '消えない本文');
+  assert.deepEqual(d, { clientId: 'k1', state: 'failed', item: d.item, reason: '起動の失敗' });
+  assert.equal(undelivered(s, c.id), undefined);
+  await s.service.prepareResource(`deliveries/${c.id}`);
+  assert.deepEqual(lostOf(s, c.id), [undefined]);
+  // 画面が 1 度も「届かなかった」を見ないので、通知も出ない。
+  const told = s.got.flatMap((m) => (m.kind === 'delta' && m.resource === 'conversations' ? (m.patch as { upsert: Conversation[] }).upsert : []));
+  assert.deepEqual(told.filter((x) => x.undelivered?.length), []);
+  s.service.close();
+});
+
+test('会話を始めるときの依頼がその場で失敗したら、答えで伝わらないので、届かなかった送信に残す', async () => {
+  const s = setup();
+  s.driver.launch = () => {
+    throw new Error('起動の失敗');
+  };
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir, prompt: '最初の依頼' })).body as Conversation;
+  assert.deepEqual(undelivered(s, c.id)?.map((u) => u.reason), ['起動の失敗']);
+  s.service.close();
+});
+
+test('compact がその場で失敗したら、理由つきで断る', async () => {
+  const s = setup();
+  const c = await s.start();
+  await s.call('POST', `/api/host/conversations/${c.id}/stop`);
+  writeLog(s, c, ['u1']);
+  s.driver.launch = () => {
+    throw new Error('起動の失敗');
+  };
+  const r = await s.call('POST', `/api/host/conversations/${c.id}/compact`, {});
+  assert.deepEqual(r, { status: 409, body: { error: '起動の失敗' } });
+  assert.equal(undelivered(s, c.id), undefined);
+  s.service.close();
+});
