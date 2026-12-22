@@ -13,7 +13,7 @@
 .review-compare-side { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .review-compare-side .ui-select { width: 16em; min-width: 0; }
 .review-compare-side .ui-input { width: 12em; }
-.review-body { display: flex; flex: 1; gap: 4px; min-height: 0; padding: 4px; }
+.review-body { display: flex; flex: 1; gap: 4px; min-height: 0; padding: 4px; container: review-body / inline-size; }
 .review-files { display: flex; flex: 0 0 28%; flex-direction: column; min-width: 120px; max-width: 320px; }
 .review-files .ui-list { flex: 1; overflow-x: hidden; }
 .review-files .ui-list-item > span { display: flex; flex: 1; min-width: 0; }
@@ -27,6 +27,15 @@
 .review-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-count { flex: none; color: var(--text-disabled); }
 .review-badge { flex: none; padding: 0 4px; border: 1px solid var(--sep-dark); border-radius: 6px; font-size: 10px; line-height: 12px; }
+/* 狭い葉では行数を 2 行目に回し、1 行目をファイル名に使う。 */
+@container review-body (max-width: 500px) {
+  .review-files { flex-basis: 36%; }
+  .review-files .ui-list-item { height: auto; }
+  .review-file { flex-wrap: wrap; row-gap: 0; }
+  .review-path { flex-basis: calc(100% - 1em - 4px); }
+  .review-dir { display: none; }
+  .review-count { margin-left: calc(1em + 4px); }
+}
 .review-diff { flex: 1; min-width: 0; overflow: auto; border: 1px solid var(--sep-dark); background: var(--window); }
 /* 長い行や指摘の欄で表が葉より広がらないよう、列の幅を固定して本文の列だけを折り返す。 */
 .review-table { width: 100%; table-layout: fixed; border-collapse: collapse; font: 11px/1.45 Consolas, 'MS Gothic', monospace; }

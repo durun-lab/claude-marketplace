@@ -46,7 +46,7 @@ export const About = ({ ctx, context, fail }: Props) => {
   if (editing) return <Editor ctx={ctx} context={context} fail={fail} close={() => setEditing(false)} />;
   return (
     <div class="context-about">
-      {context.goal && <div class="context-goal" title="目的">{context.goal}</div>}
+      {context.goal && <div class="context-goal" title={context.goal}>{context.goal}</div>}
       <LinkButton onClick={() => setEditing(true)}>名前と目的の変更</LinkButton>
     </div>
   );

@@ -2,9 +2,9 @@
 .context-head { display: flex; flex: none; gap: 6px; }
 .context-head .ui-select { flex: 1; min-width: 0; }
 .context-head .ui-button { flex: none; }
-/* 目的が長くても欄を押し出さないように、数行で流す。 */
+/* 目的が長くても欄を押し出さないように、行の区切りで省略する。全文は title と変更の欄で読める。 */
 .context-about { display: flex; flex: none; gap: 8px; align-items: baseline; justify-content: space-between; padding: 0 3px; }
-.context-goal { min-width: 0; max-height: 4.5em; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.context-goal { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; min-width: 0; overflow: hidden; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .context-about > :last-child { flex: none; margin-left: auto; }
 .context-about-edit { display: flex; flex: none; flex-direction: column; gap: 4px; }
 .context-about-edit label { display: flex; flex-direction: column; gap: 2px; }
@@ -19,9 +19,10 @@
 .context-error { padding: 4px; color: var(--text); }
 .context-task-meta, .context-link-meta { margin-left: 8px; color: var(--text-disabled); }
 .ui-tree .context-task-meta, .context-link-meta { display: inline-block; max-width: var(--context-meta-max); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
-/* 長いリンクは行の中で折り返し、担当を横スクロールの先に置かない。 */
-.context-links .ui-list-item { height: auto; min-height: 16px; white-space: normal; }
-.context-links .ui-list-item > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+/* 長い題名は行の中で折り返し、続きと担当を横スクロールの先に置かない。 */
+.context-body .ui-list-item { height: auto; min-height: 16px; white-space: normal; }
+.context-body .ui-tree-row { height: auto; min-height: 17px; white-space: normal; }
+.context-body .ui-list-item > span:last-child, .context-body .ui-tree-label { min-width: 0; overflow-wrap: anywhere; }
 .context-empty { padding: 4px; color: var(--text-disabled); }
 .context-docs-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 /* 操作が多いので、狭い欄では題名の下に折り返す。 */
