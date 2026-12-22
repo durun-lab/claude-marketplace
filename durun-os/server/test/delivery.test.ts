@@ -183,6 +183,33 @@ test('届かなかった送信は会話の値に出て、起こし直しても�
   s.service.close();
 });
 
+test('片付けた印の表が無い前からの DB では、過去の失敗を片付けたものとして始め、その後の失敗だけを数える', async () => {
+  const first = setup();
+  const c = await first.start();
+  await first.send(c.id, 'old');
+  first.launches[0].emit({ kind: 'exit', error: '落ちた' });
+  await first.until(() => deliveryStates(first.got, c.id).at(-1) === 'failed');
+  first.service.close();
+  const db = new DatabaseSync(join(first.dir, 'data', 'conversations.db'));
+  db.exec('DROP TABLE delivery_dismissed');
+  db.close();
+
+  const s = setup(first.dir);
+  await s.service.reconciled;
+  assert.equal(undelivered(s, c.id), undefined);
+  await s.send(c.id, 'new');
+  s.launches[0].emit({ kind: 'exit', error: 'また落ちた' });
+  await s.until(() => undelivered(s, c.id) !== undefined);
+  assert.deepEqual(undelivered(s, c.id), [{ clientId: 'new', reason: 'また落ちた' }]);
+  s.service.close();
+
+  // 表ができた後の失敗は、次の起動で片付けない。
+  const again = setup(first.dir);
+  await again.service.reconciled;
+  assert.deepEqual(undelivered(again, c.id), [{ clientId: 'new', reason: 'また落ちた' }]);
+  again.service.close();
+});
+
 test('届かなかった送信は、後に送信が重なっても片付くまで画面に配る', async () => {
   const s = setup();
   const c = await s.start();
