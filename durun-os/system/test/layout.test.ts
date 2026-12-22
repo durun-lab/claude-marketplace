@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultDoc, frontLeaves, migrate, reduce, restore, validate } from '../src/layout.ts';
+import { defaultDoc, frontLeaves, migrate, reduce, replacedLeaves, restore, validate } from '../src/layout.ts';
 import { parentOf } from '../src/tree.ts';
 import type { ContainerNode, FreeProps, LayoutAction, LayoutDoc, SplitProps, TabsProps } from '../src/types.ts';
 
@@ -266,4 +266,14 @@ test('Intent を出した会話の「差分」の葉が手前にあっても、�
   const d = run(base, { type: 'openIntent', intent: { action: 'view', type: 'doc', target: 'r1', context }, by: 'c1' });
   assert.equal(box(d, 'work').children.length, 3);
   assert.equal(parentOf(d, 'notes')?.id, 'desk');
+});
+
+test('アプリの替わった葉は、替えたときも元に戻したときも分かる。増えた葉と閉じた葉は数えない', () => {
+  const before = defaultDoc();
+  const after = run(before, { type: 'setApp', leaf: 'notes', app: 'session-chat', intent: { action: 'view', type: 'session-chat' } });
+  assert.deepEqual(replacedLeaves(before, after), ['notes']);
+  assert.deepEqual(replacedLeaves(after, restore(before, after)), ['notes']);
+  const closed = run(before, { type: 'close', node: 'notes' });
+  assert.deepEqual(replacedLeaves(before, closed), []);
+  assert.deepEqual(replacedLeaves(closed, before), []);
 });

@@ -362,6 +362,13 @@ export const restore = (past: LayoutDoc, now: LayoutDoc): LayoutDoc => {
   return { ...withCurrentIntents(past, now), outer, windows: windows.map((w, i) => ({ ...w, bounds: now.windows[i]?.bounds ?? w.bounds })) };
 };
 
+/** 両方の木にあって、アプリの替わった葉。保存値の形はアプリごとに違うので、前のアプリの分を捨てる相手を選ぶのに使う。 */
+export const replacedLeaves = (before: LayoutDoc, after: LayoutDoc): string[] =>
+  Object.values(after.nodes).flatMap((n) => {
+    const old = before.nodes[n.id];
+    return n.kind === 'leaf' && old?.kind === 'leaf' && old.app !== n.app ? [n.id] : [];
+  });
+
 /** 木に含まれる、ある種類のアプリの葉。 */
 export const leavesOf = (doc: LayoutDoc, app?: string): string[] => Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && (!app || n.app === app) ? [n.id] : []));
 

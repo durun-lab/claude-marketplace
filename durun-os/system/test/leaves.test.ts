@@ -431,3 +431,17 @@ test('AppModule の無いビルドは捨てて、動いている版を残す', a
   assert.deepEqual(log, []);
   assert.equal(sys.isLeafAwake('h'), true);
 });
+
+test('アプリを替えた葉は、前のアプリの保存値を書かず、次のアプリへも渡さない。遅れた書き込みも捨てる', () => {
+  const b = boot();
+  const s = slot();
+  b.states.sw = { version: 1, value: { n: 3 } };
+  delete saved.sw;
+  show(s, 'sw', 'counter', b);
+  const old = lastCtx;
+  show(s, 'sw', 'term', b);
+  assert.deepEqual(log.slice(-2), ['dispose counter', 'mount term state=undefined']);
+  (old?.host as unknown as { storage: { save: (v: Counter) => void } }).storage.save({ n: 9 });
+  assert.equal(saved.sw, undefined);
+  assert.equal(b.states.sw, undefined);
+});

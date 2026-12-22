@@ -217,7 +217,10 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
   const register = (d: () => void): void => void disposers.push(d);
   const visibleFns = new Set<(visible: boolean) => void>();
   const caps = new Set(mod.manifest.capabilities);
+  let closed = false;
   const save = (value: unknown): void => {
+    // 葉のアプリを替えた後に、前のアプリの遅れた書き込みが次のアプリの保存値にならないように。
+    if (closed) return;
     boot.states[leafId] = { version: mod.manifest.stateVersion, value };
     window.shell.saveState(leafId, mod.manifest.stateVersion, value);
   };
@@ -262,6 +265,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
           if (s !== undefined && host.storage) save(s);
         });
       }
+      closed = true;
       attempt(() => mounted.dispose?.());
       for (const d of disposers.splice(0)) attempt(d);
     },
@@ -543,7 +547,9 @@ const reloadLeaf = (leafId: string): void => {
 export const showLeaf = (slot: HTMLElement, leafId: string, appId: string, intent: Intent, boot: Boot, dispatch: (a: LayoutAction) => void): void => {
   let p = pool.get(leafId);
   if (p && p.app !== appId) {
-    p.handle?.dispose();
+    // 保存値の形はアプリごとに違うので、前のアプリの分は書かず、起動時に読んだ分も次のアプリへ渡さない。
+    p.handle?.dispose(false);
+    delete boot.states[leafId];
     clearFailure(p);
     p.el.remove();
     pool.delete(leafId);

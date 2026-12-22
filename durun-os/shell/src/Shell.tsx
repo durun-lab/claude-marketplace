@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startAttention, startBindings, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, replacedLeaves, type ServerStatus, schedulePanes, setFailureView, setting, startAttention, startBindings, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
 import { startContextNames } from './contextNames.ts';
 import { ConfirmLayer, startAgentConfirm } from './Confirm.tsx';
 import { handleKey, startAgentCommands, startMouseNav } from './commands.ts';
@@ -27,6 +27,8 @@ const Shell = () => {
   useEffect(() => {
     onPreview(setPreviewState);
     window.shell.onLayout((d, h) => {
+      // 別の画面でアプリを替えた葉がこの画面へ移ってきたとき、前のアプリの保存値で開かないように。
+      for (const leaf of replacedLeaves(shellState.doc, d)) delete shellState.boot.states[leaf];
       shellState.doc = d;
       if (shellState.view !== previewRef.current) shellState.view = d;
       setDoc(d);
