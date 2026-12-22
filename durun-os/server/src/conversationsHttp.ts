@@ -284,6 +284,8 @@ export const createConversations = (opts: Options) => {
     /** コンテキストの権威。MCP の命令 context が使う。 */
     contexts,
     titleOf: (conversation: string): string | undefined => store.get(conversation)?.title,
+    /** 会話の履歴の 1 ページ。MCP の命令 context が使う。 */
+    historyPage: history.page,
     /** MCP の URL に入った会話の id から呼び手を決める。表に無い会話なら undefined。 */
     callerOf: (conversation: string): Caller | undefined => {
       const row = store.get(conversation);
