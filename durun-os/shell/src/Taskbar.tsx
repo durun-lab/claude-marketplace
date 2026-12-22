@@ -9,6 +9,7 @@ import { onContext, openMenu } from './Menu.tsx';
 import { run } from './commands.ts';
 import { frameMenu, workspaceMenu } from './menus.ts';
 import { StartPanel } from './StartPanel.tsx';
+import { UsageTray } from './UsageTray.tsx';
 
 const SERVER_LABEL: Record<ServerStatus['state'], string> = { connected: 'サーバー: 貸し出し可', 'no-token': 'サーバー: トークン無し', unsupported: 'サーバー: 貸し出しに未対応', offline: 'サーバー: 未接続' };
 const MINUTE_MS = 60_000;
@@ -151,6 +152,7 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
           <span>
             {metrics.memoryMb}MB / {metrics.processes}
           </span>
+          <UsageTray />
           <Clock />
         </Tray>
       </TaskbarBar>

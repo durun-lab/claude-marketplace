@@ -1,7 +1,7 @@
 // 持つセッションのストリーム（SDKMessage）を、会話ログと同じ Item に揃える。
 // assistant は API のメッセージの id を項目の id にするので、会話ログから読み直しても同じ項目に重なる。
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { Part } from '@durun-os/sdk/sessions';
+import type { Part, UsageWindowName } from '@durun-os/sdk/sessions';
 import { type ItemBody, itemOfLine, partOf, partsOf } from './transcript.ts';
 
 /** ストリームから分かったこと。driver がそのまま利用者へ渡す。 */
@@ -13,13 +13,15 @@ export type StreamEvent =
   /** 自分で uuid を付けて流した発言が、ストリームに返ってきた。 */
   | { kind: 'accepted'; uuid: string }
   | { kind: 'result'; ok: boolean; error?: string }
-  /** 上限の知らせ（rate_limit_event）。resetsAt は epoch ms に揃える。 */
-  | { kind: 'rateLimit'; status: 'allowed' | 'allowed_warning' | 'rejected'; utilization?: number; resetsAt?: number; rateLimitType?: string }
+  /** 上限の知らせ（rate_limit_event）。utilization は使った割合（1 が上限）、resetsAt は epoch ms に揃える。window は 5 時間か 7 日の知らせだけが持つ。 */
+  | { kind: 'rateLimit'; status: 'allowed' | 'allowed_warning' | 'rejected'; utilization?: number; resetsAt?: number; rateLimitType?: string; window?: UsageWindowName }
   /** 認証の失敗。身元を聞き直す合図にする。 */
   | { kind: 'authFailed'; error: string };
 
 // resetsAt は秒で届く。ミリ秒の値が来ても二重に掛けないよう、桁で見分ける。
 const toMs = (t: number): number => (t < 1e12 ? t * 1000 : t);
+// モデルごとの 7 日の区分や追加の利用は、全体の 7 日とは別の枠なので写さない。
+const WINDOWS: Partial<Record<string, UsageWindowName>> = { five_hour: 'fiveHour', seven_day: 'sevenDay' };
 const AUTH_ERRORS: readonly string[] = ['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold'];
 
 type Message = { id: string; at: number; final: Part[]; live: Map<number, Part>; stopped: boolean };
@@ -70,7 +72,8 @@ export const createStreamAssembler = (now: () => number = Date.now) => {
     if (msg.type === 'stream_event') return onStreamEvent(msg.event as RawEvent);
     if (msg.type === 'rate_limit_event') {
       const r = msg.rate_limit_info;
-      return [{ kind: 'rateLimit', status: r.status, ...(r.utilization === undefined ? {} : { utilization: r.utilization }), ...(r.resetsAt === undefined ? {} : { resetsAt: toMs(r.resetsAt) }), ...(r.rateLimitType ? { rateLimitType: r.rateLimitType } : {}) }];
+      const window = WINDOWS[r.rateLimitType ?? ''];
+      return [{ kind: 'rateLimit', ...(window ? { window } : {}), status: r.status, ...(r.utilization === undefined ? {} : { utilization: r.utilization }), ...(r.resetsAt === undefined ? {} : { resetsAt: toMs(r.resetsAt) }), ...(r.rateLimitType ? { rateLimitType: r.rateLimitType } : {}) }];
     }
     if (msg.type === 'assistant') {
       const m = messageOf(msg.message.id);

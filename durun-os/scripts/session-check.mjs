@@ -236,7 +236,8 @@ const firstServer = async () => {
       const def = (await s.call('GET', '/api/host/accounts')).find((a) => a.id === 'default');
       if (!def?.identity?.email && !def?.identity?.organization) throw new Error(`身元がありません: ${JSON.stringify(def)}`);
       const limit = def.limit ? `、上限 ${def.limit.state}` : '、上限の知らせはまだ無し';
-      return `${def.identity.email ?? '?'}（${def.identity.plan ?? 'プラン不明'}）${limit}`;
+      // 使用量は知らせに載った分だけを覚えるので、実物で何が届くかを出して見る。
+      return `${def.identity.email ?? '?'}（${def.identity.plan ?? 'プラン不明'}）${limit}、使用量 ${JSON.stringify(def.usage ?? null)}`;
     });
     if (ACCOUNTS) await check('別のアカウントで続ける: 既定で始めた会話を、別にサインインしたアカウントで同じ id のまま resume できる', LIMIT.turn + 600_000, () => switchFlow(s, ctx.c));
     await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));

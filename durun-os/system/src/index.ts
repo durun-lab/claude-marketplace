@@ -4,6 +4,7 @@ export { type AttentionView, type LeafMark, type Marks, markUnder } from './atte
 export { attentionView, onAttention, startAttention } from './attentionClient.ts';
 export * from './apps.ts';
 export { hasConversation, taskOrder, windowContext } from './taskbar.ts';
+export { type AccountUsage, usageOf, type UsageRow, usedPercent } from './usage.ts';
 export { type DevDeps, loadDevApps, startDevReload } from './devReload.ts';
 export { DEFAULT_SUSPEND_AFTER_MS } from './lifecycle.ts';
 export * from './commands.ts';

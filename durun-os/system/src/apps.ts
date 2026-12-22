@@ -9,6 +9,7 @@ import { contextsControl, contextsHost, followContextNames } from './contexts.ts
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
 import { PTY_APP, ptyHost } from './pty.ts';
 import { sessionsControl, sessionsHost } from './sessions.ts';
+import { followAccounts } from './usage.ts';
 import { settingsHost } from './settingsClient.ts';
 import type { SystemCtx } from './systemCommands.ts';
 import type { AppStateRow, Boot, LayoutAction, LeafCounts, ShellApi } from './types.ts';
@@ -48,6 +49,7 @@ export const startBus = (): void => {
 };
 
 export const watchContextNames = (onNames: Parameters<typeof followContextNames>[1]): void => followContextNames(busClient(), onNames);
+export const watchAccounts = (onList: Parameters<typeof followAccounts>[1]): void => followAccounts(busClient(), onList);
 
 // ─── ブラウザペイン ───────────────────────────────────────────────────────
 

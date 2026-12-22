@@ -24,6 +24,13 @@ export type AccountId = string;
 export type AccountIdentity = { email?: string; organization?: string; plan?: string; seenAt: number };
 /** ストリームに出た上限の知らせ。動いていないアカウントは最後に見た値。resetsAt は epoch ms。 */
 export type AccountLimit = { state: 'ok' | 'warning' | 'reached'; utilization?: number; resetsAt?: number; kind?: string; seenAt: number };
+/** 使用量を持つ上限の区分。5 時間と 7 日。 */
+export type UsageWindowName = 'fiveHour' | 'sevenDay';
+/**
+ * 区分ごとに最後に聞けた使用量。utilization は使った割合（1 が上限で、超えることもある）、resetsAt は epoch ms。
+ * 聞けていない値は持たない。seenAt は、utilization があればそれを聞いた時刻。
+ */
+export type UsageWindow = { utilization?: number; resetsAt?: number; reached?: true; seenAt: number };
 /** durun-os が持つアカウントの表の 1 行。トークンも置き場所のパスも持たない。 */
 export type Account = {
   id: AccountId;
@@ -34,6 +41,8 @@ export type Account = {
   group?: string;
   identity?: AccountIdentity;
   limit?: AccountLimit;
+  /** 上限の知らせが届いた区分だけを持つ。起動せずに覚えた値を返すので、古いことがある。 */
+  usage?: Partial<Record<UsageWindowName, UsageWindow>>;
 };
 export type AccountsPatch = { upsert: Account[]; remove: AccountId[] };
 export type AddAccountOptions = { label: string; kind: 'profile'; group?: string };
