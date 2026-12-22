@@ -14,7 +14,12 @@ export const PATHS = {
   osc: '/api/host/osc',
   /** 本文は { to: 'ホスト:ポート', states: { address, value }[] }。割り当てた OSC のアドレスへ送り返す状態の全量で、to が空なら送らない。 */
   oscStates: '/api/host/osc/states',
+  /** 本文は ContextLimits。 */
+  contextLimits: '/api/host/context-limits',
 } as const;
+
+/** 会話が context start で会話を足すときの上限。maxDepth は足せる深さ、maxRunning はコンテキストで同時に動く会話の数。 */
+export type ContextLimits = { maxDepth: number; maxRunning: number };
 
 export const AUTH_PATHS = {
   /** POST。メインが持つ秘密と許可の全量を置き換える。サーバーはメモリにだけ持つ。 */

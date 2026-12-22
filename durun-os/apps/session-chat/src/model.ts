@@ -37,7 +37,7 @@ export const accountLabel = (c: Conversation, accounts: Account[]): { text: stri
   const a = accounts.find((x) => x.id === c.account);
   if (!a) return { text: c.account === 'default' ? '既定' : '不明', detail: '身元 分からない' };
   const limit = a.limit && LIMIT_LABEL[a.limit.state];
-  const pct = a.limit?.utilization === undefined ? '' : ` ${Math.round(a.limit.utilization * (a.limit.utilization <= 1 ? 100 : 1))}%`;
+  const pct = a.limit?.utilization === undefined ? '' : ` ${Math.round(a.limit.utilization * 100)}%`;
   const text = [a.label, a.group ? `（${a.group}）` : '', limit ? ` ${limit}${pct}` : ''].join('');
   const who = a.identity ? [a.identity.email, a.identity.plan].filter(Boolean).join(' ') || '分からない' : '分からない';
   return { text, detail: `身元 ${who}` };
