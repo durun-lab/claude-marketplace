@@ -28,7 +28,7 @@ const ASK_NOTE = [
   '資料、タスク、決めたこと、メモは次の会話も読めるので、書き写さなくてかまいません。',
 ].join('\n');
 
-type Control = Pick<ConversationsControl, 'send' | 'deliveryOf' | 'isBusy' | 'isRunning' | 'isMoving' | 'holdReason' | 'stopOwned' | 'verify' | 'settle' | 'copyLaunch' | 'wake' | 'flush' | 'publish'>;
+type Control = Pick<ConversationsControl, 'send' | 'deliveryOf' | 'isBusy' | 'isRunning' | 'isMoving' | 'holdReason' | 'stopOwned' | 'verify' | 'settle' | 'wake' | 'flush' | 'publish'>;
 type Deps = {
   store: ConversationStore;
   contexts: Pick<Contexts, 'handOver' | 'latestOf' | 'contextOf' | 'read'>;
@@ -98,6 +98,7 @@ export const createContextHandover = (deps: Deps) => {
     return contexts.handOver({ from, to, startedBy: p.startedBy, ...(p.note ? { note: p.note } : {}) }, () => {
       const claudeSessionId = newId();
       store.insert({ id: to, claudeSessionId, cwd: prev.cwd, title: prev.title, createdAt: at, updatedAt: at, labels: prev.labels });
+      store.setLaunch(to, store.launch(from));
       store.addSegment({ conversation: to, claudeSessionId, startedBy: 'handover', startedAt: at });
       store.setOrigin({ conversation: to, source: from, at: lastItem, kind: 'handover', sourceSession: prev.claudeSessionId });
       const context = contexts.read(contexts.contextOf(to) ?? '');
@@ -146,7 +147,6 @@ export const createContextHandover = (deps: Deps) => {
       if (closed) return;
       const h = commit(id, p, last);
       pendings.delete(id);
-      control.copyLaunch(id, h.to);
       control.publish(h.to);
       control.publish(id);
       control.flush(h.to);
