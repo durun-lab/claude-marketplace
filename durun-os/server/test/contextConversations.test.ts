@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
 import { dirKey, type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
-import type { Conversation, HistoryPage } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, HistoryPage } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { createRegistry } from '../src/commands.ts';
 import { contextCommands } from '../src/contextCommands.ts';
@@ -213,6 +213,13 @@ const loseTell = async (s: ReturnType<typeof setup>) => {
   await s.ok(a.id, 'tell', { conversation: b, text: '調べて' });
   return { a, b };
 };
+const stop = (s: ReturnType<typeof setup>, id: string) => s.call('POST', `/api/host/conversations/${id}/stop`);
+/** 会話に流れた、届かなかった知らせの本文。 */
+const reports = (s: ReturnType<typeof setup>, id: string): string[] => s.launchOf(id).sent.map((m) => m.text).filter((t) => t.includes('届きませんでした'));
+/** 会話の列で待っている送信。 */
+const waiting = (s: ReturnType<typeof setup>, id: string): Delivery[] => {
+  return (s.bus.snapshot(`deliveries/${id}`)?.value as Delivery[]).filter((d) => d.state === 'held');
+};
 /** 落ちた後の片付けは会話ログを読むので、条件が成り立つまで積まれた処理を回す。 */
 const settled = async (done: () => boolean): Promise<void> => {
   for (let i = 0; i < 1000 && !done(); i++) await tick();
@@ -231,19 +238,73 @@ test('tell の後から届かなかった発言は、送り手の会話へ返し
   s.service.close();
 });
 
-test('送り手へ返せないときと、返す発言も届かないときは、人間の要対応に残す', async () => {
-  let fail = false;
-  const s = setup(undefined, () => fail);
+test('返す発言も届かないときは、人間の要対応に残す', async () => {
+  const s = setup();
   const { a, b } = await loseTell(s);
-  await s.call('POST', `/api/host/conversations/${a.id}/stop`);
-  fail = true;
   s.launchOf(b).emit({ kind: 'exit', error: '落ちた' });
-  await settled(() => lost(s, b).length > 0);
-  await tick();
+  await settled(() => reports(s, a.id).length === 2);
+  s.launchOf(a.id).emit({ kind: 'exit', error: '送り手も落ちた' });
   // start の依頼と tell の 2 通とも流している途中だったので、両方が残る。
-  assert.equal(lost(s, b).length, 2);
-  // 返す発言は数えない。送り手の側に残るのは、止めたときに流している途中だった人間の発言だけ。
-  assert.deepEqual(lost(s, a.id).map((u) => u.reason), ['止めました']);
+  await settled(() => lost(s, b).length === 2);
+  // 返す発言は数えない。送り手の側に残るのは、流している途中だった人間の発言だけ。
+  await settled(() => lost(s, a.id).length === 1);
+  assert.equal(s.launches.length, 2);
+  s.service.close();
+});
+
+test('送り手が発言を受けない会話なら、届かなかった発言を人間の要対応に残す', async () => {
+  const s = setup();
+  const { a, b } = await loseTell(s);
+  s.launchOf(a.id).emit({ kind: 'result', ok: true });
+  assert.equal((await s.call('POST', `/api/host/conversations/${a.id}/release`, { to: 'external' })).status, 200);
+  s.launchOf(b).emit({ kind: 'exit', error: '落ちた' });
+  await settled(() => lost(s, b).length === 2);
+  s.service.close();
+});
+
+test('送り手と相手を続けて止めても、知らせは送り手を起こさずに待ち、人間が次に送ったときに届く', async () => {
+  const first = setup();
+  const { a, b } = await loseTell(first);
+  await stop(first, a.id);
+  await stop(first, b);
+  await settled(() => waiting(first, a.id).length === 2);
+  assert.deepEqual([first.launches.length, first.service.conversationOf(a.id)?.state], [2, 'stopped']);
+  assert.match(waiting(first, a.id)[0]?.reason ?? '', /次に動いたときに届きます/);
+  // 待っている知らせは会話を起こさないので、動いている会話の数に入れない。
+  assert.equal(first.service.control.willWake(a.id), false);
+  first.service.close();
+
+  // サーバーの起こし直しでも、知らせだけでは起こさない。
+  const s = setup(first.dir);
+  await s.service.reconciled;
+  assert.equal(s.launches.length, 0);
+  await s.call('POST', `/api/host/conversations/${a.id}/send`, { clientId: 'k', text: '続けて' });
+  assert.equal(s.launches.length, 1);
+  assert.equal(s.launchOf(a.id).sent[0]?.text, '続けて');
+  assert.equal(reports(s, a.id).length, 2);
+  s.service.close();
+});
+
+test('止めた送り手を再開すると、待っていた知らせが届く', async () => {
+  const s = setup();
+  const { a, b } = await loseTell(s);
+  await stop(s, a.id);
+  await stop(s, b);
+  await settled(() => waiting(s, a.id).length === 2);
+  assert.equal((await s.call('POST', `/api/host/conversations/${a.id}/resume`)).status, 200);
+  assert.equal(reports(s, a.id).length, 2);
+  s.service.close();
+});
+
+test('人間が相手だけを止めると、動いている送り手へ 1 度ずつ知らせ、止めた会話は起こさない。その後に送り手を止めても、どちらも起きない', async () => {
+  const s = setup();
+  const { a, b } = await loseTell(s);
+  await stop(s, b);
+  await settled(() => reports(s, a.id).length === 2);
+  assert.match(reports(s, a.id)[0] ?? '', /理由: 止めました\n同じ発言をそのまま送り直さないでください。/);
+  await stop(s, a.id);
+  await settled(() => lost(s, b).length === 2);
+  assert.deepEqual([s.launches.length, waiting(s, a.id), waiting(s, b)], [2, [], []]);
   s.service.close();
 });
 
