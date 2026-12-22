@@ -2,6 +2,7 @@
 // 読む命令はほかのコンテキストにも効き、書く命令は呼び手の会話のコンテキストにだけ効く（docs/context.md の「共有するもの」）。
 import type { Conversation, HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { type Caller, type Command, text, type ToolResult } from './commands.ts';
+import { DOC_TITLE_MAX } from './contextDocs.ts';
 import { parseLink } from './contextLinks.ts';
 import { type Contexts, GOAL_MAX, NAME_MAX } from './contexts.ts';
 import { parseNote } from './contextNotes.ts';
@@ -165,6 +166,13 @@ const rename = ({ contexts }: Deps) =>
     const c = contexts.read(own.context);
     return { id: own.context, name: c?.name, goal: c?.goal };
   });
+const renameDoc = ({ contexts }: Deps) =>
+  write(contexts, (own, args) => {
+    const doc = str(args.doc);
+    if (!doc || args.title === undefined) throw new Error('doc（資料の id）と title を渡してください。');
+    const ref = contexts.updateDoc(own.context, doc, { title: args.title });
+    return { doc: ref.id, title: ref.title };
+  });
 const note = ({ contexts }: Deps) => write(contexts, (own, args) => contexts.addNote(own.context, { ...parseNote(args), by: { kind: 'agent', id: own.conversation } }));
 
 export const contextCommands = (deps: Deps): Command[] => [
@@ -220,6 +228,13 @@ export const contextCommands = (deps: Deps): Command[] => [
       goal: `目的。${GOAL_MAX} 文字まで。省くと変えない。空文字で消す`,
     },
     run: rename(deps),
+  },
+  {
+    scope: CONTEXT_SCOPE,
+    verb: 'rename-doc',
+    summary: '自分のコンテキストの資料の題名を変える。変えた後の値を JSON で返す',
+    args: { doc: '資料の id（show の docs で分かる）', title: `題名。${DOC_TITLE_MAX} 文字まで` },
+    run: renameDoc(deps),
   },
   {
     scope: CONTEXT_SCOPE,

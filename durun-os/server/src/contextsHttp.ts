@@ -18,10 +18,20 @@ const handleUpdate = (contexts: Contexts, id: string, args: unknown): Reply => {
   }
 };
 
+const handleDoc = (contexts: Contexts, id: string, ref: string, args: unknown): Reply => {
+  try {
+    return { status: 200, body: contexts.updateDoc(id, ref, (args ?? {}) as Record<string, unknown>) };
+  } catch (e) {
+    return { status: 400, body: { error: (e as Error).message } };
+  }
+};
+
 const handleOp = (contexts: Contexts, path: string, body: () => Promise<unknown>): Reply | Promise<Reply> | undefined => {
   if (!path.startsWith(CONTEXT_PATHS.prefix)) return undefined;
   const [id, op, ...rest] = path.slice(CONTEXT_PATHS.prefix.length).split('/').map(decodeURIComponent);
   if (id && op === 'update' && !rest.length) return body().then((args) => handleUpdate(contexts, id, args));
+  const [ref, sub] = rest;
+  if (id && op === 'docs' && ref && sub === 'update' && rest.length === 2) return body().then((args) => handleDoc(contexts, id, ref, args));
   const known = CONTEXT_OPS.find((o) => o === op);
   if (!id || !known || rest.length) return NOT_FOUND;
   return found(contexts.setState(id, STATE_OF[known]));

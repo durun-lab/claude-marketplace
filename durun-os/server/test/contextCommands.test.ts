@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import type { Intent } from '@durun-os/sdk';
+import type { Context, Intent } from '@durun-os/sdk';
 import type { HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { type Caller, createRegistry } from '../src/commands.ts';
 import { contextCommands } from '../src/contextCommands.ts';
+import { summarize, summaryText } from '../src/contextSummary.ts';
 import { createContexts, memoryDocFiles } from '../src/contexts.ts';
 import { createContextStore } from '../src/contextStore.ts';
 import { createConversationStore } from '../src/conversationStore.ts';
@@ -374,4 +375,25 @@ test('rename は空の名前、長すぎる値、ほかのコンテキストを�
   assert.equal(s.contexts.read(s.a)?.name, '仕事 A');
   assert.equal(s.contexts.read(s.a)?.goal, '');
   assert.equal((await s.run(c1, 'context rename', { name: 'あ'.repeat(100), goal: 'あ'.repeat(1000) })).error, false);
+});
+
+test('rename-doc は自分のコンテキストの資料の題名だけを変え、隠すと消すは持たない', async () => {
+  const s = setup();
+  await s.run(c1, 'context open', { title: '下書き', body: 'b' });
+  const id = s.contexts.read(s.a)?.refs[0]?.id as string;
+  const r = await s.run(c1, 'context rename-doc', { doc: id, title: ' 設計の\n案 ' });
+  assert.deepEqual(JSON.parse(r.text), { doc: id, title: '設計の 案' });
+  for (const args of [{ doc: id }, { doc: id, title: ' ' }, { doc: id, title: 'あ'.repeat(101) }, { doc: 'none', title: 't' }, { title: 't' }]) assert.equal((await s.run(c1, 'context rename-doc', args)).error, true);
+  assert.equal((await s.run({ sessionId: 'x', conversation: 'c2' }, 'context rename-doc', { doc: id, title: 't' })).error, true);
+  assert.equal(s.contexts.read(s.a)?.refs[0]?.title, '設計の 案');
+});
+
+test('隠した資料は show の docs に出ず、id を指せば read-doc で読める', async () => {
+  const s = setup();
+  await s.run(c1, 'context open', { title: '古い案', body: '本文' });
+  const id = s.contexts.read(s.a)?.refs[0]?.id as string;
+  s.contexts.updateDoc(s.a, id, { hidden: true });
+  assert.deepEqual(JSON.parse((await s.run(c1, 'context show')).text).docs, []);
+  assert.equal(JSON.parse((await s.run(c1, 'context read-doc', { doc: id })).text).text, '本文');
+  assert.doesNotMatch(summaryText(summarize(s.contexts.read(s.a) as Context, { titleOf: () => undefined, conversationOf: () => undefined, dirKey: (d) => d }, 'c1')), /古い案/);
 });

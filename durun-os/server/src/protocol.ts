@@ -147,6 +147,7 @@ export const normalizeOrigin = (raw: unknown): string | undefined => {
  * コンテキスト。GET で一覧（ContextSummary[]）、GET <id> で中身（Context）、GET <id>/docs/<資料の id> で資料の本文（ContextDoc）。差分は資源 contexts と context/<id>。
  * POST <id>/close と <id>/reopen は状態だけを変え、変えた後の ContextSummary を返す。窓を片付けて戻すのはホスト。
  * POST <id>/update（本文は ContextAbout）は名前と目的を変え、変えた後の ContextSummary を返す。断る理由は error に入れて 400。
+ * POST <id>/docs/<資料の id>/update（本文は ContextDocChange）は資料の題名・隠す・順を変え、変えた後の ContextRef を返す。
  */
 export const CONTEXT_PATHS = {
   root: '/api/host/contexts',

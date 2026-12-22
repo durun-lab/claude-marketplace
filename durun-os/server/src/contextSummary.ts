@@ -44,7 +44,7 @@ export const summarize = (c: Context, look: Look, you?: string): Summary => {
     return { id: m.conversation, title: look.titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(now ? { state: now.state, cwd: now.cwd } : {}), ...(now?.place ? { place: now.place } : {}), ...(m.conversation === you ? { you: true } : {}), ...(m.replaces ? { replaces: m.replaces } : {}), ...(m.replacedBy ? { replacedBy: m.replacedBy } : {}) };
   });
   const sharedCwd = sharedCwdOf(conversations, look.dirKey);
-  const docs = c.refs.filter((r) => r.kind === 'doc').map((r) => ({ id: r.id, title: r.title }));
+  const docs = c.refs.filter((r) => r.kind === 'doc' && !r.hidden).map((r) => ({ id: r.id, title: r.title }));
   const links = c.refs.filter((r) => r.kind === 'link').map((r): LinkSummary => ({ id: r.id, title: r.title, url: String(r.intent.target), ...(r.owner ? { owner: r.owner } : {}) }));
   return { id: c.id, name: c.name, goal: c.goal, state: c.state, conversations, ...(sharedCwd.length ? { sharedCwd } : {}), docs, links, progress: c.progress, tasks: c.tasks, ...notesSummary(c.notes) };
 };

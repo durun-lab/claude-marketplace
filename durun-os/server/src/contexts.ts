@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Context, ContextDoc, ContextId, ContextNote, ContextNoteKind, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, DocIntent, Handover } from '@durun-os/sdk/contexts';
 import type { ConversationId, Sender } from '@durun-os/sdk/sessions';
 import { type Bus, OS_SOURCE } from './bus.ts';
+import { createContextDocs } from './contextDocs.ts';
 import { createContextLinks, ownedElsewhere } from './contextLinks.ts';
 import type { ContextRow, ContextStore, HandoverRow, MemberRow, RefRow, TaskRow } from './contextStore.ts';
 import { planTasks, type TaskInput } from './contextTasks.ts';
@@ -246,6 +247,7 @@ export const createContexts = (opts: Options) => {
 
   return {
     ...createContextLinks({ store, publish, now, newId, isAway }),
+    ...createContextDocs({ store, publish, now }),
     addNote,
     setTasks,
     claimTask,

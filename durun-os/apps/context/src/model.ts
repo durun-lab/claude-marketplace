@@ -1,5 +1,5 @@
 // 資源 contexts と context/<id> の差分の当て方。素の TS で書き、画面から分けて試す。
-import type { Context, ContextAbout, ContextNote, ContextNoteKind, ContextPatch, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
+import type { Context, ContextAbout, ContextNote, ContextNoteKind, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
 
 /** 今ある行はその場で置き換え、新しい行は後ろに足す。並びは足された順のまま。 */
 const applyRows = <T, K>(rows: T[], p: ListPatch<T, K> | undefined, key: (t: T) => K): T[] => {
@@ -39,6 +39,12 @@ export const contextOptions = (list: ContextSummary[], selected: string): { valu
   ...list.filter((c) => c.state === 'open').map((c) => ({ value: c.id, label: c.name })),
   ...list.filter((c) => c.state === 'closed').map((c) => ({ value: c.id, label: `${c.name}（閉じています）` })),
 ];
+/** 資料を、出すものと隠したものに分ける。差分は行をその場で置き換えるので、人間が並べ替えた順はここで当てる。 */
+export const docsOf = (refs: ContextRef[]): { shown: ContextRef[]; hidden: ContextRef[] } => {
+  const docs = refs.filter((r) => r.kind === 'doc').sort((a, b) => (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER));
+  return { shown: docs.filter((r) => !r.hidden), hidden: docs.filter((r) => r.hidden) };
+};
+
 export const NOTE_KINDS: Record<ContextNoteKind, { label: string; icon: string }> = {
   decision: { label: '決めたこと', icon: '📌' },
   note: { label: 'メモ', icon: '📝' },

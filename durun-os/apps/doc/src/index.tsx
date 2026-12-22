@@ -2,7 +2,7 @@
 // 本文の Markdown は整形して描き、元の文字の表示にも切り替えられる。
 import { type ComponentChildren, render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, type ContextDoc, defineApp, Toolbar } from '@durun-os/sdk';
+import { AppBoundary, type AppContext, type AppModule, type ContextDoc, type ContextRef, defineApp, Toolbar } from '@durun-os/sdk';
 import { type DocState, type DocView, viewOf } from './model.ts';
 import { MarkdownView } from './view.tsx';
 import './style.css';
@@ -47,6 +47,14 @@ const View = ({ ctx, initial, save }: Props) => {
     if (!context || !target) return setError('開く資料が決まっていません');
     ctx.host.contexts.doc(context, target).then(setDoc, (e: Error) => setError(e.message));
   }, [context, target]);
+  // 題名は人間と会話が変えるので、コンテキストを追って、本文の上と窓の見出しに出す。
+  const [title, setTitle] = useState('');
+  useEffect(() => {
+    if (!context || !target) return undefined;
+    const learn = (refs: ContextRef[] = []): void => setTitle((now) => refs.find((r) => r.id === target)?.title ?? now);
+    return ctx.host.contexts.watchOne(context, { snapshot: (c) => learn(c.refs), delta: (p) => learn(p.refs?.upsert) });
+  }, [context, target]);
+  useEffect(() => void (title && ctx.setIntent({ ...ctx.intent, title })), [title]);
   if (error) return <div class="doc-main doc-error">{error}</div>;
   if (!doc) return <div class="doc-main doc-error">読み込み中</div>;
   const show = (next: DocView) => (): void => {
@@ -57,8 +65,8 @@ const View = ({ ctx, initial, save }: Props) => {
   return (
     <div class="doc-main">
       <div class="doc-head">
-        <div class="doc-title" title={doc.ref.title}>
-          {doc.ref.title}
+        <div class="doc-title" title={title || doc.ref.title}>
+          {title || doc.ref.title}
         </div>
         <Toolbar
           items={[
