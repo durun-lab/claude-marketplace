@@ -22,7 +22,7 @@ export const ModelPicker = ({ c, sessions, fail }: { c: Conversation; sessions: 
   const disabled = busy || no !== undefined;
   if (typing !== undefined) {
     return (
-      <div class="session-chat-model" title="Enter で替え、Esc でやめる" onKeyDown={(e) => e.key === 'Escape' && !e.isComposing && setTyping(undefined)}>
+      <div class="session-chat-model" title="Enter で替え、Esc でやめる" onKeyDownCapture={(e) => e.isComposing && e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && !e.isComposing && setTyping(undefined)}>
         <span class="session-chat-fieldname">モデル</span>
         <TextInput value={typing} onInput={setTyping} onEnter={(v) => (v.trim() ? pick(v.trim()) : setTyping(undefined))} placeholder="モデル名" width={130} />
       </div>

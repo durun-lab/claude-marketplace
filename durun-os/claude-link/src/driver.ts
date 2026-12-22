@@ -13,13 +13,15 @@ import {
   type SDKUserMessage,
   type SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
+import type { Attachment, ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
+import { contentOf } from './attachments.ts';
 import { type CommandsFact, commandsFact, commandsOfMessage } from './commandList.ts';
 import { createWindowTracker, type UsageReport, type WindowFact } from './contextWindow.ts';
 import { claudeEnvValue, currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv } from './platform.ts';
 import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
 import { createStreamAssembler, type StreamEvent } from './stream.ts';
 
+export { isAttachable, sentParts } from './attachments.ts';
 export type { StreamEvent } from './stream.ts';
 
 /** ストリームから分かったことと、プロセスの終わり。どれも JSON にできる値だけで、別プロセスへも運べる。 */
@@ -65,7 +67,7 @@ export type LaunchOptions = {
 export type RewindFilesOutcome = { ok: boolean; error?: string; filesChanged?: string[] };
 
 /** 発言は自分で振った uuid を付けて流す。届いたかはストリームの accepted と会話ログで決める。 */
-export type OutgoingMessage = { uuid: string; text: string };
+export type OutgoingMessage = { uuid: string; text: string; attachments?: Attachment[] };
 
 export type OwnedProcess = {
   send: (m: OutgoingMessage) => void;
@@ -173,7 +175,7 @@ export const terminalCommand = (opts: TerminalLaunchOptions, deps: { platform?: 
   return { file, args, cwd: opts.cwd, env: claudeEnv(platform, opts.conversation, opts.account) };
 };
 
-const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: m.text }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
+const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: contentOf(m.text, m.attachments) }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
 
 /** AskUserQuestion の入力から質問を取る。形が違えば空にする。 */
 const questionsOf = (input: Record<string, unknown>): Question[] => (Array.isArray(input.questions) ? (input.questions as Question[]) : []);

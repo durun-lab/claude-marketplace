@@ -1,7 +1,7 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
@@ -366,7 +366,8 @@ export const createConversationsControl = (deps: Deps) => {
       }
       try {
         queue.set(row, 'writing');
-        ensureRunning(id).send({ uuid: row.uuid, text: row.text });
+        const attachments = row.files ? deps.store.attachments(row.clientId) : [];
+        ensureRunning(id).send({ uuid: row.uuid, text: row.text, ...(attachments.length ? { attachments } : {}) });
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
         if (opens(row)) {
@@ -391,9 +392,9 @@ export const createConversationsControl = (deps: Deps) => {
     if (isReleased(deps.store, conv)) throw new Refused('端末で続けている会話です。引き取ると送れます');
     const next = handoverOf(id);
     if (next && 'next' in next) throw new Refused(handedOver(next.next));
-    const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender);
+    const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender, msg.attachments);
     if (!fresh) return toDelivery(row);
-    deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: [{ type: 'text', text: msg.text }] });
+    deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: sentParts(msg.text, msg.attachments) });
     flush(id);
     return { ...toDelivery(row), ...(row.state === 'failed' ? {} : { state: 'queued' as const }) };
   };

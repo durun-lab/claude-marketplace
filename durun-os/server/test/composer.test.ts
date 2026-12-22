@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
-import type { Command, Conversation } from '@durun-os/sdk/sessions';
+import type { Command, Conversation, Delivery, HistoryPage } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
-import { createConversations } from '../src/conversationsHttp.ts';
+import { bodyLimitOf, createConversations } from '../src/conversationsHttp.ts';
 
 type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; models: (string | undefined)[]; emit: (e: DriverEvent) => void };
 
@@ -88,5 +88,59 @@ test('モデルの切り替え: 断られたら理由を返して前の指定を
   assert.equal((await s.post(c.id, 'set-model', {})).status, 400);
   await s.post(c.id, 'archive');
   assert.equal((await s.post(c.id, 'set-model', { model: 'sonnet' })).status, 409);
+  s.service.close();
+});
+
+const PNG = { name: 'a.png', mediaType: 'image/png', data: 'AA==' };
+const deliveriesOf = async (s: ReturnType<typeof setup>, id: string): Promise<Delivery[]> => {
+  await s.service.prepareResource(`deliveries/${id}`);
+  return s.bus.snapshot(`deliveries/${id}`)?.value as Delivery[];
+};
+
+test('添付: 待たせている間も中身を保ち、サーバーを起こし直してから流す。取り消すと捨てる', async () => {
+  const s = setup();
+  const c = await s.start();
+  await s.post(c.id, 'resume');
+  s.launches[0].emit({ kind: 'ask', pending: { id: 't1', kind: 'permission', tool: 'Bash', input: {} } });
+  assert.equal((await s.post(c.id, 'send', { clientId: 'k1', text: '', attachments: [PNG] })).status, 200);
+  await s.post(c.id, 'send', { clientId: 'k2', text: '見て', attachments: [PNG] });
+  await s.post(c.id, 'edit-delivery', { clientId: 'k2', text: '直した' });
+  const [first, second] = await deliveriesOf(s, c.id);
+  assert.deepEqual(first.unsent?.files, [{ name: 'a.png', mediaType: 'image/png' }]);
+  assert.equal(second.state, 'held');
+  await s.post(c.id, 'cancel-delivery', { clientId: 'k1' });
+  assert.equal(s.launches[0].sent.length, 0);
+  s.service.close();
+
+  const again = setup(s.dir);
+  await again.service.reconciled;
+  assert.deepEqual(again.launches[0].sent.map(({ text, attachments }) => ({ text, attachments })), [{ text: '直した', attachments: [PNG] }]);
+  again.service.close();
+});
+
+test('添付: 開いている履歴には添付の印つきで載り、本文を直しても印は残る', async () => {
+  const s = setup();
+  const c = await s.start();
+  await s.service.prepareResource(`conversation/${c.id}`);
+  await s.post(c.id, 'resume');
+  s.launches[0].emit({ kind: 'ask', pending: { id: 't1', kind: 'permission', tool: 'Bash', input: {} } });
+  await s.post(c.id, 'send', { clientId: 'k1', text: '見て', attachments: [PNG] });
+  await s.post(c.id, 'edit-delivery', { clientId: 'k1', text: '直した' });
+  const page = s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage;
+  assert.deepEqual(page.items.at(-1)?.parts, [{ type: 'attachment', mediaType: 'image/png' }, { type: 'text', text: '直した' }]);
+  s.service.close();
+});
+
+test('添付: 読めない種類、形の違うもの、本文も添付も無い送信は断る', async () => {
+  const s = setup();
+  const c = await s.start();
+  const bad = await s.post(c.id, 'send', { clientId: 'k1', text: 'あ', attachments: [{ ...PNG, name: 'a.zip', mediaType: 'application/zip' }] });
+  assert.equal(bad.status, 400);
+  assert.match((bad.body as { error: string }).error, /a\.zip は添付できません/);
+  assert.equal((await s.post(c.id, 'send', { clientId: 'k1', text: 'あ', attachments: [null] })).status, 400);
+  assert.equal((await s.post(c.id, 'send', { clientId: 'k1', text: ' ' })).status, 400);
+  assert.equal(s.launches.length, 0);
+  assert.ok((bodyLimitOf(`/api/host/conversations/${c.id}/send`) ?? 0) > 20 * 1024 * 1024);
+  assert.equal(bodyLimitOf(`/api/host/conversations/${c.id}/label`), undefined);
   s.service.close();
 });

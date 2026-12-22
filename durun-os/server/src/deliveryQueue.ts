@@ -1,7 +1,7 @@
 // 送信の列の保存と、届いたかの照合。送信は conversations.db に書いてから流し、会話ログに同じ uuid の行が出たときだけ recorded にする。
 import { readFile } from 'node:fs/promises';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
-import type { DeliveriesPatch, Delivery, Sender, UnsentDelivery } from '@durun-os/sdk/sessions';
+import type { Attachment, DeliveriesPatch, Delivery, Sender, UnsentDelivery } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import type { ConversationStore, DeliveryRow, DeliveryState } from './conversationStore.ts';
 import { transcriptOf } from './conversationsRead.ts';
@@ -31,7 +31,7 @@ export const toDelivery = (r: DeliveryRow): Delivery => ({
   state: r.state,
   item: r.uuid,
   ...(r.reason ? { reason: r.reason } : {}),
-  ...(isUnsent(r) ? { unsent: { text: r.text, sender: r.sender, can: unsentCan(r) } } : {}),
+  ...(isUnsent(r) ? { unsent: { text: r.text, sender: r.sender, ...(r.files ? { files: r.files } : {}), can: unsentCan(r) } } : {}),
 });
 
 type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number };
@@ -57,6 +57,7 @@ export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
     row.state = state;
     if (reason) row.reason = reason;
     else delete row.reason;
+    if (row.files && (state === 'recorded' || state === 'cancelled')) store.dropAttachments(row.clientId);
     publish(row);
   };
 
@@ -97,11 +98,11 @@ export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
     inTranscript,
     set,
     /** 同じ clientId が既にあればその行を返し、無ければ queued で保存する。 */
-    enqueue: (id: string, clientId: string, uuid: string, text: string, sender: Sender): { row: DeliveryRow; fresh: boolean } => {
+    enqueue: (id: string, clientId: string, uuid: string, text: string, sender: Sender, attachments: Attachment[] = []): { row: DeliveryRow; fresh: boolean } => {
       const known = store.delivery(clientId);
       if (known) return { row: known, fresh: false };
-      const row: DeliveryRow = { clientId, uuid, conversation: id, text, sender, state: 'queued', createdAt: now() };
-      store.putDelivery(row);
+      const row: DeliveryRow = { clientId, uuid, conversation: id, text, sender, state: 'queued', createdAt: now(), ...(attachments.length ? { files: attachments.map(({ name, mediaType }) => ({ name, mediaType })) } : {}) };
+      store.putDelivery(row, attachments);
       publish(row);
       return { row, fresh: true };
     },

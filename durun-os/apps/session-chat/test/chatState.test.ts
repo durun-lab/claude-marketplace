@@ -47,3 +47,24 @@ test('戻した本文は書きかけの前に置き、引き継いだ会話へ�
   assert.equal(s.store.draftOf('a').text, '');
   assert.equal(s.store.draftOf('b').text, '戻した文\n書きかけ');
 });
+
+test('添付は名前だけを保存し、開き直すと付け直しを促す。文を直しても知らせは残り、添え直すと消える', () => {
+  const png = { name: 'a.png', mediaType: 'image/png', data: 'AA==' };
+  const s = setup();
+  s.store.setDraft('a', { text: '見て' }, [png]);
+  s.store.setDraft('a', { text: '見てね' });
+  assert.deepEqual(s.store.attachmentsOf('a'), [png]);
+  assert.deepEqual(s.store.lostOf('a'), []);
+  const kept = s.store.close();
+  assert.deepEqual(kept, { cwd: '', drafts: { a: { text: '見てね', files: ['a.png'] } } });
+
+  const again = setup(kept).store;
+  assert.deepEqual(again.attachmentsOf('a'), []);
+  again.setDraft('a', { text: '見て！' });
+  assert.deepEqual(again.lostOf('a'), ['a.png']);
+  again.setDraft('a', { text: '見て！' }, [png]);
+  assert.deepEqual(again.lostOf('a'), []);
+  again.moveDraft('a', 'b');
+  assert.deepEqual(again.attachmentsOf('b'), [png]);
+  assert.deepEqual(again.attachmentsOf('a'), []);
+});

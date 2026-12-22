@@ -354,12 +354,12 @@ export const createHistory = ({ store, bus, platform, rowOf = store.get, observe
       cache.drafts.delete(body.id);
       put(id, cache, body);
     },
-    /** まだ流していない発言の本文を替える。text を省くと項目を消す。手元に無ければ会話ログにも無いので、何もしない。 */
+    /** まだ流していない発言の本文を替え、添付は残す。text を省くと項目を消す。手元に無ければ会話ログにも無いので、何もしない。 */
     reviseUnsent: (id: string, item: string, text?: string): void => {
       const cache = caches.get(id);
       const prev = cache?.items.find((i) => i.id === item);
       if (!cache || !prev) return;
-      if (text !== undefined) return put(id, cache, { ...prev, parts: [{ type: 'text', text }] });
+      if (text !== undefined) return put(id, cache, { ...prev, parts: [...prev.parts.filter((p) => p.type !== 'text'), { type: 'text', text }] });
       cache.items.splice(cache.items.indexOf(prev), 1);
       publish(id, cache, { remove: [item] });
     },

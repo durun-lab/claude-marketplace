@@ -111,7 +111,7 @@ test('rewind の行き先は、会話の可否、クリアより前、最初の�
 });
 
 test('戻した発言の本文は送信欄に入り、書きかけは後ろに残る', () => {
-  const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'unknown', label: 'image' }, { type: 'text', text: 'い' }] });
+  const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'attachment', mediaType: 'image/png' }, { type: 'text', text: 'い' }] });
   assert.equal(textOfItem(said), 'あ\nい');
 });
 

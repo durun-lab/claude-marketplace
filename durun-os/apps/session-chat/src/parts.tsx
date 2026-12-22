@@ -1,6 +1,7 @@
 // 履歴の 1 項目。本文は常に出し、思考とツールは畳み、compact と clear は区切りにする。
 import type { Item, Part } from '@durun-os/sdk';
 import type { ComponentChildren } from 'preact';
+import { attachmentLabel } from './attachmentModel.ts';
 import { inputSummary } from './model.ts';
 
 const WHO: Record<Item['kind'], string> = { user: 'あなた', assistant: 'Claude', tool: 'ツール', compact: '要約', clear: '区切り', notice: '知らせ', account: 'アカウント', unknown: '読めない行' };
@@ -33,6 +34,13 @@ const PartView = ({ part }: { part: Part }) => {
         <summary>{part.isError ? '結果（失敗）' : '結果'}</summary>
         <pre class="session-chat-pre">{part.text}</pre>
       </details>
+    );
+  }
+  if (part.type === 'attachment') {
+    return (
+      <span class="session-chat-chip session-chat-sent" title={part.mediaType}>
+        添付 {attachmentLabel(part)}
+      </span>
     );
   }
   return <div class="session-chat-unreadable">{part.label}</div>;

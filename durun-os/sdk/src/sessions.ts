@@ -102,8 +102,11 @@ export type Part =
   | { type: 'thinking'; text: string }
   | { type: 'toolUse'; id: string; name: string; input: unknown }
   | { type: 'toolResult'; toolUseId: string; text: string; isError?: boolean }
+  /** 発言に添えた画像かファイル。中身は持たない。画像の名前は会話ログに残らないので持たない。 */
+  | { type: 'attachment'; mediaType: string; name?: string }
   | { type: 'unknown'; label: string };
 
+/** 発言に添えるもの。data は中身の base64。mediaType は画像（PNG・JPEG・GIF・WebP）、application/pdf、text/plain（UTF-8）のどれか。 */
 export type Attachment = { name: string; mediaType: string; data: string };
 export type Sender = { kind: 'human' | 'app' | 'agent' | 'workflow'; id?: string };
 
@@ -126,7 +129,7 @@ export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
 export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
 export type ConversationsPatch = { upsert: Conversation[]; remove: ConversationId[] };
 /** まだ流していない送信の中身と、人間ができること。できないときは理由を持つ。 */
-export type UnsentDelivery = { text: string; sender: Sender; can: Record<'edit' | 'cancel', true | { no: string }> };
+export type UnsentDelivery = { text: string; sender: Sender; files?: { name: string; mediaType: string }[]; can: Record<'edit' | 'cancel', true | { no: string }> };
 /** unsent は queued と held の間だけ付く。cancelled は、流す前に人間が取り消したもの。 */
 export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery };
 /** 送信の状態の変わったものだけを、clientId ごとに置き換える差分。 */
@@ -185,7 +188,7 @@ export type PtyHost = {
 /** capability sessions.control。起動を伴う操作はこちらにだけ置く。 */
 export type SessionsControl = {
   start: (opts: StartOptions) => Promise<Conversation>;
-  /** ユーザーの発言として送る。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
+  /** ユーザーの発言として送る。添付があれば text は空でもよい。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
   send: (id: ConversationId, msg: SendMessage) => Promise<Delivery>;
   onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
   /** まだ流していない送信の本文を直す・取り消す。もう流していれば、理由を message に入れて reject する。 */

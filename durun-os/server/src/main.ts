@@ -9,7 +9,7 @@ import { BrokerError, createBroker, parseAuthState } from './authBroker.ts';
 import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
-import { createConversations, replyJson } from './conversationsHttp.ts';
+import { bodyLimitOf, createConversations, replyJson } from './conversationsHttp.ts';
 import { conversationInPath, createMcp, mcpUrl } from './mcp.ts';
 import { osWindowCommands } from './osCommands.ts';
 import { appCommands, hostApps, OS_COMMANDS, setAppCommands } from './appCommands.ts';
@@ -82,12 +82,12 @@ const allowed = (req: IncomingMessage): boolean => {
   return LOCAL_HOSTS.includes(host) && (origin === undefined || URL.parse(origin)?.host === host);
 };
 
-const readBody = async (req: IncomingMessage): Promise<unknown> => {
+const readBody = async (req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> => {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'body too large');
+    if (size > limit) throw new HttpError(413, 'body too large');
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8');
@@ -129,7 +129,7 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
   }
   if (req.method === 'GET' && path === PATHS.sessions) return json(res, liveSessions(CLAUDE_DIR));
   const url = new URL(req.url ?? '/', 'http://localhost');
-  const conv = await conversations.handle(req.method ?? 'GET', url, () => readBody(req));
+  const conv = await conversations.handle(req.method ?? 'GET', url, () => readBody(req, bodyLimitOf(url.pathname)));
   if (conv) return replyJson(res, conv);
   if (req.method !== 'POST') throw new HttpError(404, 'not found');
   const body = await readBody(req);

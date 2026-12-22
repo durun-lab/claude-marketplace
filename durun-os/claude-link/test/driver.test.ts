@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { claudeEnv, createDriver, type DriverEvent, launchEnv, type QueryFn, terminalCommand } from '../src/driver.ts';
+import { claudeEnv, createDriver, type DriverEvent, launchEnv, type QueryFn, sentParts, terminalCommand } from '../src/driver.ts';
 import type { PlatformEnv } from '../src/platform.ts';
 
 const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', HOME: '/h' }, home: '/h' };
@@ -341,4 +341,33 @@ test('モデルの切り替えは setModel へそのまま渡し、省くと既�
   await proc.setModel('sonnet');
   await proc.setModel();
   assert.deepEqual(got, ['sonnet', undefined]);
+});
+
+test('添付は画像と文書の block にして本文の前に置き、返ってきた発言と同じ項目の形になる', async () => {
+  const { query, seen } = fakeQuery();
+  const events: DriverEvent[] = [];
+  const answered = new Promise<void>((r) => {
+    const proc = createDriver({ query, platform, exists }).launch(launchArgs, (e) => (events.push(e), e.kind === 'result' && r()));
+    const attachments = [
+      { name: 'a.png', mediaType: 'image/png', data: 'AA==' },
+      { name: 'メモ.txt', mediaType: 'text/plain', data: Buffer.from('あ').toString('base64') },
+      { name: 'b.pdf', mediaType: 'application/pdf', data: 'BB==' },
+    ];
+    proc.send({ uuid: 'u-1', text: '見て', attachments });
+  });
+  await answered;
+  assert.deepEqual(seen.inputs[0].message.content, [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA==' } },
+    { type: 'document', title: 'メモ.txt', source: { type: 'text', media_type: 'text/plain', data: 'あ' } },
+    { type: 'document', title: 'b.pdf', source: { type: 'base64', media_type: 'application/pdf', data: 'BB==' } },
+    { type: 'text', text: '見て' },
+  ]);
+  const said = events.flatMap((e) => (e.kind === 'item' && e.item.kind === 'user' ? [e.item] : []))[0];
+  assert.deepEqual(said?.parts, [
+    { type: 'attachment', mediaType: 'image/png' },
+    { type: 'attachment', mediaType: 'text/plain', name: 'メモ.txt' },
+    { type: 'attachment', mediaType: 'application/pdf', name: 'b.pdf' },
+    { type: 'text', text: '見て' },
+  ]);
+  assert.deepEqual(sentParts('', [{ name: 'a.png', mediaType: 'image/png', data: 'AA==' }]), [{ type: 'attachment', mediaType: 'image/png' }]);
 });
