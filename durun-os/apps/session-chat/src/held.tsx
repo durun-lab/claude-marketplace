@@ -2,7 +2,7 @@
 import { Button, type Conversation, type Delivery, TextArea } from '@durun-os/sdk';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Sessions } from './hooks.ts';
-import { applyDelivery, heldOf, type HeldDelivery, holdReasons, lostEdit, senderLabel } from './model.ts';
+import { applyDelivery, heldOf, type HeldDelivery, holdReasons, lostEdit, reasonOf, senderLabel } from './model.ts';
 
 /** 会話の送信の今の状態。購読は外せないので、会話を替えたら前の会話の分は捨てる。 */
 export const useDeliveries = (sessions: Sessions, id: string): Delivery[] => {
@@ -24,7 +24,9 @@ const Row = ({ d, from, busy, edit, cancel }: RowProps) => {
   return (
     <div class="session-chat-heldrow">
       <div class="session-chat-heldtext">
-        <span class="session-chat-who">{from}</span>
+        <div class="session-chat-who session-chat-heldfrom" title={from}>
+          {from}
+        </div>
         <div class="session-chat-text">{text}</div>
       </div>
       <Button compact disabled={busy || can.edit !== true} title={can.edit === true ? '待たせている本文を直す。待つ順番は変わらない' : can.edit.no} onClick={edit}>
@@ -71,7 +73,7 @@ export const HeldList = ({ c, all, list, sessions, fill }: HeldListProps) => {
     setBusy(true);
     setError('');
     op()
-      .then(then, (e: Error) => setError(e.message))
+      .then(then, (e: Error) => setError(reasonOf(e)))
       .finally(() => setBusy(false));
   };
   const close = (): void => setEditing(undefined);

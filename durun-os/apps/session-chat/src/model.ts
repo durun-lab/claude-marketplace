@@ -117,6 +117,9 @@ export const whyNot = (c: Conversation, op: Op): string | undefined => {
   return v === true ? undefined : v.no;
 };
 
+/** 断られた理由。ホストの IPC が message の頭に付ける英語の前置きを外す。 */
+export const reasonOf = (e: Error): string => e.message.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
+
 const SUMMARY_MAX = 80;
 
 /** ツールの入力を 1 行にする。長ければ切る。 */
