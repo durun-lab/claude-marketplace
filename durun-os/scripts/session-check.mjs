@@ -11,13 +11,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { currentPlatform, killProcessTree } from '../claude-link/src/platform.ts';
-import { cleanupRun } from './sessionCheckCleanup.ts';
+import { cleanupRun, WORK_PREFIX } from './sessionCheckCleanup.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = process.env.DURUN_OS_PORT ?? '7362';
 const BASE = `http://127.0.0.1:${PORT}`;
 // Claude Code が記録に書く cwd は実体のパスなので、片付けで比べられるように揃える。
-const WORK = realpathSync.native(mkdtempSync(join(tmpdir(), 'durun-os-session-check-')));
+const WORK = realpathSync.native(mkdtempSync(join(tmpdir(), WORK_PREFIX)));
 const DATA = join(WORK, 'data');
 const INDEX_DIR = join(DATA, 'transcript-index');
 const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
