@@ -2,7 +2,7 @@
 .explorer-address { display: flex; flex: none; align-items: center; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--sep-dark); }
 .explorer-address .ui-input { flex: 1; min-width: 0; }
 .explorer-body { position: relative; display: flex; flex: 1; min-height: 0; }
-.explorer-body .ui-splitview { flex: 1; min-width: 0; }
+.explorer-body .ui-splitview { flex: 1 1 0; min-width: calc(var(--explorer-side) + 120px); }
 .explorer-body .ui-taskpane { flex-basis: var(--explorer-side); box-sizing: border-box; }
 .explorer-splitter { position: absolute; top: 0; bottom: 0; left: calc(var(--explorer-side) - 3px); width: 6px; cursor: col-resize; }
 .explorer-list { flex: 1; min-width: 0; overflow: auto; background: var(--window); }
@@ -23,3 +23,10 @@
 .explorer-error { padding: 8px; color: #c00; }
 .explorer-modal { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; }
 .explorer-options { display: flex; flex-direction: column; gap: 6px; }
+.explorer-preview-splitter { flex: none; width: 4px; border-left: 1px solid var(--sep-dark); cursor: col-resize; }
+.explorer-preview { display: flex; flex: 0 1 var(--explorer-preview); flex-direction: column; min-width: 120px; min-height: 0; background: var(--window); }
+.explorer-preview-head { flex: none; padding: 6px 8px; border-bottom: 1px solid var(--sep-dark); overflow-wrap: anywhere; }
+.explorer-preview-name { font-weight: bold; }
+.explorer-preview-body { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.explorer-preview-body pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.explorer-preview-body img { display: block; max-width: 100%; margin: 0 auto; }

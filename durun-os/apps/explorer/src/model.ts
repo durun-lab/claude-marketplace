@@ -6,11 +6,14 @@ export type Sort = { key: SortKey; desc: boolean };
 
 /** 葉の保存値。いまのフォルダは Intent の target にも入れるが、戻る・進むの履歴と並べ方はここで持つ。 */
 export type ColumnWidths = Record<SortKey, number>;
-export type ExplorerState = { path: string; back: string[]; forward: string[]; sort: Sort; /** 左の「場所」の欄の幅。 */ side: number; widths: ColumnWidths };
+export type ExplorerState = { path: string; back: string[]; forward: string[]; sort: Sort; /** 左の「場所」の欄の幅。 */ side: number; widths: ColumnWidths; /** 右のプレビューの欄の幅。 */ preview: number };
 
 const HISTORY_LIMIT = 100;
 export const DEFAULT_SORT: Sort = { key: 'name', desc: false };
 export const DEFAULT_SIDE = 160;
+export const DEFAULT_PREVIEW = 260;
+const MIN_PREVIEW = 120;
+const MAX_PREVIEW = 1200;
 export const DEFAULT_WIDTHS: ColumnWidths = { name: 200, size: 70, kind: 120, mtime: 130 };
 const MIN_COLUMN = 40;
 const MAX_COLUMN = 1200;
@@ -20,8 +23,9 @@ const MAX_SIDE = 480;
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, Math.round(n)));
 export const clampColumn = (n: number): number => clamp(n, MIN_COLUMN, MAX_COLUMN);
 export const clampSide = (n: number): number => clamp(n, MIN_SIDE, MAX_SIDE);
+export const clampPreview = (n: number): number => clamp(n, MIN_PREVIEW, MAX_PREVIEW);
 
-export const initialState = (path: string): ExplorerState => ({ path, back: [], forward: [], sort: DEFAULT_SORT, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS });
+export const initialState = (path: string): ExplorerState => ({ path, back: [], forward: [], sort: DEFAULT_SORT, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS, preview: DEFAULT_PREVIEW });
 
 const isWindows = (path: string): boolean => /^[A-Za-z]:/.test(path) || path.startsWith('\\\\') || path.includes('\\');
 const separatorOf = (path: string): string => (isWindows(path) ? '\\' : '/');
@@ -133,12 +137,14 @@ export const folderTitle = (path: string): string => {
   return p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1) || p;
 };
 
-/** 保存値を読み替える。版 1 は幅を持たないので既定の幅を足す。読めなければ undefined にして初期状態で開く。 */
+/** 保存値を読み替える。版 1 は列と欄の幅、版 2 はプレビューの幅を持たないので既定を足す。読めなければ undefined にして初期状態で開く。 */
 export const migrateState = (old: unknown, from: number): ExplorerState | undefined => {
   const s = old as Partial<ExplorerState> | undefined;
   if (typeof s?.path !== 'string' || !Array.isArray(s.back) || !Array.isArray(s.forward) || !s.sort) return undefined;
-  if (from === 1) return { path: s.path, back: s.back, forward: s.forward, sort: s.sort, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS };
-  return from === 2 ? (s as ExplorerState) : undefined;
+  const { path, back, forward, sort } = s;
+  if (from === 1) return { path, back, forward, sort, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS, preview: DEFAULT_PREVIEW };
+  if (from === 2) return { ...(s as ExplorerState), preview: DEFAULT_PREVIEW };
+  return from === 3 ? (s as ExplorerState) : undefined;
 };
 
 /** フォルダ オプションの表示の値。 */
@@ -205,6 +211,40 @@ export const statusFields = (entries: readonly FileEntry[], sel: Selection): { c
   return { count: `${chosen.length} 個のオブジェクトを選択`, size: files.length ? formatTotal(files.reduce((n, e) => n + e.size, 0)) : '' };
 };
 
+/** プレビューに出す項目。1 つだけ選んでいるときのもの。 */
+export const previewTarget = (entries: readonly FileEntry[], sel: Selection): FileEntry | undefined => (sel.names.size === 1 ? entries.find((e) => sel.names.has(e.name)) : undefined);
+
+/** お気に入りの数の上限。メニューは縦に送れないので、画面に収まる数にする。 */
+export const FAVORITES_MAX = 30;
+
+/** 設定の値（JSON の配列の文字列）を読む。読めなければ空。 */
+export const parseFavorites = (raw: unknown): string[] => {
+  try {
+    const list: unknown = JSON.parse(typeof raw === 'string' ? raw : '');
+    return Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string' && p !== '') : [];
+  } catch {
+    return [];
+  }
+};
+
+/** 同じフォルダかを比べる鍵。Windows のパスは大文字と小文字、区切りの向きを区別しない。 */
+const folderKey = (path: string): string => {
+  const p = normalizePath(path);
+  return isWindows(p) ? p.replaceAll('/', '\\').toLowerCase() : p;
+};
+
+export const isFavorite = (list: readonly string[], path: string): boolean => list.some((p) => folderKey(p) === folderKey(path));
+
+export const addFavorite = (list: readonly string[], path: string): string[] => (!path || isFavorite(list, path) || list.length >= FAVORITES_MAX ? [...list] : [...list, normalizePath(path)]);
+
+export const removeFavorite = (list: readonly string[], path: string): string[] => list.filter((p) => folderKey(p) !== folderKey(path));
+
+/** メニューに出す名前。フォルダの名前にし、同じ名前が重なるものは区別できるようにパスを出す。 */
+export const favoriteLabels = (list: readonly string[]): { path: string; label: string }[] => {
+  const names = list.map(folderTitle);
+  return list.map((path, i) => ({ path, label: names.indexOf(names[i]!) === names.lastIndexOf(names[i]!) ? names[i]! : path }));
+};
+
 /** 窓 1 枚の閲覧の状態。購読で画面とコマンドの両方が同じ値を見る。 */
 export const createNav = (initial: ExplorerState) => {
   let state = initial;
@@ -229,6 +269,7 @@ export const createNav = (initial: ExplorerState) => {
     setSort: (key: SortKey) => apply((s) => (s.sort.key === key ? s : { ...s, sort: { key, desc: false } })),
     setWidth: (key: SortKey, w: number) => apply((s) => (s.widths[key] === clampColumn(w) ? s : { ...s, widths: { ...s.widths, [key]: clampColumn(w) } })),
     setSide: (w: number) => apply((s) => (s.side === clampSide(w) ? s : { ...s, side: clampSide(w) })),
+    setPreview: (w: number) => apply((s) => (s.preview === clampPreview(w) ? s : { ...s, preview: clampPreview(w) })),
   };
 };
 
