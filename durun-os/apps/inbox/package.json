@@ -2,7 +2,7 @@
   "name": "@durun-os/app-inbox",
   "private": true,
   "version": "0.0.0",
-  "description": "要対応。人間の答えを待っている会話を 1 か所に並べ、会話の葉へ飛ぶ",
+  "description": "要対応。人間の答えを待っている会話を 1 か所に並べ、会話の葉へ飛ぶ。許可の確認はその場で答える",
   "exports": {
     ".": "./src/index.tsx"
   },

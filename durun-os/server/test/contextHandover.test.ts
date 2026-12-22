@@ -393,6 +393,19 @@ test('次の会話は前の会話の題名のままで、利用者が付けた�
   s.service.close();
 });
 
+test('起こし直した後の引き継ぎも、次の会話にモデルと権限の指定を写す', async () => {
+  const s = setup();
+  const a = await s.idle({ model: 'opus', permissionMode: 'plan' });
+  s.service.close();
+  const again = setup({ dir: s.dir });
+  await again.service.reconciled;
+  assert.deepEqual(again.service.control.launchOf(a.id), { model: 'opus', permissionMode: 'plan', account: 'default' });
+  assert.equal((await again.op(a.id, 'handover', { note: '続き' })).status, 200);
+  const to = await again.handedOver(a);
+  assert.deepEqual([again.launchOf(to).opts.model, again.launchOf(to).opts.permissionMode], ['opus', 'plan']);
+  again.service.close();
+});
+
 test('引き継ぎの列が無い前からの表にも、列を足して読む', () => {
   const db = new DatabaseSync(':memory:');
   createConversationStore(db);
