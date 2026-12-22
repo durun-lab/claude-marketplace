@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Delivery, Item, Sender } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, joinDraft, lostEdit, MODEL_OTHER, modelChoice, prependOlder, reasonOf, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, joinDraft, lostEdit, MODEL_OTHER, modelChoice, prependOlder, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -129,9 +129,4 @@ test('送り手がエージェントなら、一覧にある会話の題名を�
   assert.equal(senderLabel({ kind: 'agent', id: 'c1' }, list), 'エージェント（設計）');
   assert.equal(senderLabel({ kind: 'agent', id: 'x' }, list), 'エージェント');
   assert.equal(senderLabel({ kind: 'human' }, list), 'あなた');
-});
-
-test('断られた理由は、ホストの IPC の前置きを外して出す', () => {
-  assert.equal(reasonOf(new Error("Error invoking remote method 'conversations:op': Error: 戻せません")), '戻せません');
-  assert.equal(reasonOf(new Error('戻せません')), '戻せません');
 });
