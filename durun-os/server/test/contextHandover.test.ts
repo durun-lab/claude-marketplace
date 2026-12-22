@@ -414,3 +414,65 @@ test('引き継ぎの列が無い前からの表にも、列を足して読む',
   db.prepare('INSERT INTO context_members VALUES (?, ?, ?, ?, ?)').run('a', 'k', null, '{"kind":"human"}', 1);
   assert.deepEqual(createContextStore(db).members('k'), [{ context: 'k', conversation: 'a', startedBy: HUMAN, joinedAt: 1 }]);
 });
+
+/** 覚えているものと違う身元が届き、次の発言が止まっている待機中の会話。 */
+const mismatched = async (s: ReturnType<typeof setup>) => {
+  const a = await s.idle();
+  const l = s.launchOf(a.id);
+  l.emit({ kind: 'identity', email: 'a@x.com', organization: 'o1' });
+  l.emit({ kind: 'identity', email: 'b@x.com', organization: 'o2' });
+  await s.op(a.id, 'send', { clientId: 'held', text: '見せない' });
+  return a;
+};
+
+test('アカウントの身元が違う間は、引き継ぎ・分岐・会話を足すことを断り、止めた発言を流さない。確かめると引き継げる', async () => {
+  const s = setup();
+  const a = await mismatched(s);
+  const refusal = /^アカウントの身元が覚えているものと違います。確かめると/;
+  for (const op of ['handover', 'fork'] as const) assert.match(s.no(a.id, op) ?? '', refusal, op);
+  for (const [op, body] of [['handover', { note: 'n' }], ['fork'], ['rewind', { to: 'x', files: false, as: 'fork' }]] as const) {
+    const r = await s.op(a.id, op, body);
+    assert.equal(r.status, 409, op);
+    assert.match((r.body as { error: string }).error, refusal, op);
+  }
+  for (const [command, args] of [['handover', { note: 'n' }], ['start', { prompt: 'p' }]] as const) {
+    const r = await s.run(a.id, command, args);
+    assert.deepEqual([r.error, refusal.test(r.text)], [true, true], r.text);
+  }
+  assert.equal(s.launches.length, 1);
+  assert.equal(((await s.op(a.id, 'account', { account: 'default', confirm: true })).body as { ok: boolean }).ok, true);
+  assert.equal(s.launchOf(a.id).sent.at(-1)?.text, '見せない');
+  s.endTurn(a.id);
+  assert.equal((await s.op(a.id, 'handover', { note: 'n' })).status, 200);
+  s.service.close();
+});
+
+test('引き継ぎの途中に違う身元が届いたら、次の会話へ切り替えずに断る', async () => {
+  const s = setup();
+  const a = await s.idle();
+  s.launchOf(a.id).emit({ kind: 'identity', email: 'a@x.com' });
+  const done = s.op(a.id, 'handover');
+  await s.until(() => s.no(a.id, 'handover') === '引き継ぎの途中です');
+  s.launchOf(a.id).emit({ kind: 'identity', email: 'b@x.com' });
+  s.endTurn(a.id);
+  assert.match(((await done).body as { error: string }).error, /身元/);
+  assert.deepEqual([s.launches.length, s.context(a).handovers.length], [1, 0]);
+  s.service.close();
+});
+
+test('アカウントの身元が違うまま起こし直しても止めておき、覚えている身元でログインし直すと流す', async () => {
+  const first = setup();
+  const a = await mismatched(first);
+  first.service.close();
+  const s = setup({ dir: first.dir });
+  await s.service.reconciled;
+  assert.equal(s.launches.length, 0);
+  assert.equal(s.conv(a.id).reason, 'アカウントの身元が覚えているものと違います');
+  assert.equal((await s.op(a.id, 'resume')).status, 200);
+  const l = s.launchOf(a.id);
+  l.emit({ kind: 'identity', email: 'a@x.com' });
+  assert.equal(l.sent.length, 0, '組織を聞けていないうちは、同じ身元とみなさない');
+  l.emit({ kind: 'identity', email: 'a@x.com', organization: 'o1' });
+  assert.deepEqual(l.sent.map((m) => m.text), ['見せない']);
+  s.service.close();
+});

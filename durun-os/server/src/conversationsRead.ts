@@ -31,8 +31,8 @@ const RUNNING: readonly ConversationState[] = ['starting', 'idle', 'working', 'w
 /** ターンの途中。止めると作業が切れるので、端末へ渡さない。 */
 export const isBusy = (state: ConversationState | undefined): boolean => state === 'starting' || state === 'working' || state === 'waiting';
 
-/** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。writing は、流したがまだ届いていない送信があるか。 */
-export type Facts = { hasLog: boolean; writing?: boolean; origin?: OriginRow; place?: ConversationPlace };
+/** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。writing は、流したがまだ届いていない送信があるか。mismatched は、アカウントの身元が覚えているものと違い、人間が確かめていないか。 */
+export type Facts = { hasLog: boolean; writing?: boolean; mismatched?: boolean; origin?: OriginRow; place?: ConversationPlace };
 
 /** 破棄した会話の印は一覧の置き場所ではないので、除いて読む。 */
 const placeOf = (store: ConversationStore, id: string): { place?: ConversationPlace } => {
@@ -56,8 +56,12 @@ const handoverCan = (h: HandoverState): Partial<Can> => {
 /** 前のターンが終わっていても、流した発言はこれからターンになる。今プロセスを止めると、読まれないまま失う。 */
 const undelivered = (then: string) => ({ no: `送った発言がまだ届いていません。届いてターンが終わるか、会話を止めると${then}` });
 
-const canHandover = (state: ConversationState | undefined, writing: boolean | undefined): Can['handover'] =>
-  state === 'waiting' ? { no: '確認への答えを待っています。答えてターンが終わると引き継げます' } : isBusy(state) ? { no: '作業中です。ターンが終わると引き継げます' } : writing ? undelivered('引き継げます') : true;
+export const MISMATCHED = 'アカウントの身元が覚えているものと違います';
+/** 会話の中身を別の会話へ写す操作。写した先は身元の違いを知らず、確かめないまま別人かもしれないアカウントへ送る。 */
+export const unverified = (then: string): string => `${MISMATCHED}。確かめると${then}`;
+
+const canHandover = (state: ConversationState | undefined, { writing, mismatched }: Facts): Can['handover'] =>
+  mismatched ? { no: unverified('引き継げます') } : state === 'waiting' ? { no: '確認への答えを待っています。答えてターンが終わると引き継げます' } : isBusy(state) ? { no: '作業中です。ターンが終わると引き継げます' } : writing ? undelivered('引き継げます') : true;
 
 /** 一覧から外すと止めるので、ターンの途中と答え待ちの間は断る。発言をまだ受けていない起動中（starting）は、止めても失うものが無い。 */
 const mustStay = (live: Live | undefined, handover: HandoverState | undefined, writing: boolean | undefined): { stay?: string } => {
@@ -77,14 +81,14 @@ export const canOf = (live: Live | undefined, facts: Facts, handover?: HandoverS
     interrupt: busy ? true : { no: '動いていません' },
     compact: facts.hasLog ? true : NO_LOG,
     clear: facts.hasLog ? true : NO_LOG,
-    fork: facts.hasLog ? true : NO_LOG,
+    fork: !facts.hasLog ? NO_LOG : facts.mismatched ? { no: unverified('分岐できます') } : true,
     rewind: !facts.hasLog ? NO_LOG : busy ? { no: '動いている間は戻せません。止めてから戻してください' } : true,
     resume: live && RUNNING.includes(live.state) ? { no: '動いています' } : true,
     adopt: { no: '持つセッションです' },
     release: isBusy(live?.state) ? { no: '作業中です。ターンが終わると端末で続けられます' } : facts.writing ? undelivered('端末で続けられます') : true,
     switchAccount: isBusy(live?.state) ? { no: 'ターンの終わりを待つか、中断してください' } : facts.writing ? undelivered('切り替えられます') : true,
     setModel: true,
-    handover: canHandover(live?.state, facts.writing),
+    handover: canHandover(live?.state, facts),
     ...(handover ? handoverCan(handover) : {}),
   };
   return withPlace(can, { ...(facts.place ? { place: facts.place } : {}), ...mustStay(live, handover, facts.writing), inTable: true });
@@ -153,7 +157,7 @@ export const toConversation = (row: ConversationRow, live: Live | undefined, fac
   can: canOf(live, facts, handover),
   ...(facts.place ? { place: facts.place } : {}),
   hooks: live?.hooks ?? { state: 'off', byEvent: {} },
-  ...(handover && 'pending' in handover ? { reason: HANDING_OVER } : live?.reason ? { reason: live.reason } : {}),
+  ...(handover && 'pending' in handover ? { reason: HANDING_OVER } : live?.reason ? { reason: live.reason } : facts.mismatched ? { reason: MISMATCHED } : {}),
   ...(live?.contextWindow ? { contextWindow: live.contextWindow } : {}),
   ...(live?.model ? { model: live.model } : {}),
   updatedAt: row.updatedAt,
@@ -170,7 +174,7 @@ export const transcriptOf = (store: ConversationStore, platform: PlatformEnv, ro
 
 export const factsOf = (store: ConversationStore, platform: PlatformEnv, row: ConversationRow): Facts => {
   const origin = store.origin(row.id);
-  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(store.hasWriting(row.id) ? { writing: true } : {}), ...(origin ? { origin } : {}), ...placeOf(store, row.id) };
+  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(store.hasWriting(row.id) ? { writing: true } : {}), ...(store.mismatch(row.id) ? { mismatched: true } : {}), ...(origin ? { origin } : {}), ...placeOf(store, row.id) };
 };
 
 /** その場の rewind をした後、続きが書かれるまでは、戻った先を葉として読む。 */

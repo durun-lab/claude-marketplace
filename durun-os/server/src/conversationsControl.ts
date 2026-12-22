@@ -1,7 +1,7 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { type Driver, type DriverEvent, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
@@ -17,7 +17,7 @@ import { NotFound, Refused } from './refusals.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, opens, toDelivery } from './deliveryQueue.ts';
-import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, handedOver, HANDING_OVER, type HandoverState, type History, isBusy, isReleased, type Live, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
+import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, handedOver, HANDING_OVER, type HandoverState, type History, isBusy, isReleased, type Live, MISMATCHED, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
 /** 止まり終えを待つ上限。端末で /exit した直後の引き取りも、この間に止まり終えれば通す。 */
@@ -150,16 +150,13 @@ export const createConversationsControl = (deps: Deps) => {
     exitWaiters.delete(id);
   };
 
-  /** 覚えている身元と違う身元が届いた会話。人間が確かめるまで送信を止める。 */
-  const mismatched = new Map<string, Omit<IdentityFact, 'kind'>>();
-
   /** 確認待ちのある会話か。確認待ちに自由文を流すと、答えとして使われてしまう。 */
   const isAwaitingAnswer = (id: string): boolean => (running.get(id)?.pending?.length ?? 0) > 0;
   const blockedBy =
     deps.holdReason ??
     ((id: string) => {
       if (isAwaitingAnswer(id)) return '確認への答えを待っています';
-      if (mismatched.has(id)) return 'アカウントの身元が覚えているものと違います';
+      if (deps.store.mismatch(id)) return MISMATCHED;
       return deps.accounts.holdReason(deps.accounts.accountOf(id));
     });
 
@@ -291,9 +288,16 @@ export const createConversationsControl = (deps: Deps) => {
       return changed(id);
     }
     const { kind: _kind, ...fact } = e;
-    if (deps.accounts.observeIdentity(account, fact) !== 'mismatch') return;
-    mismatched.set(id, fact);
-    changed(id, { reason: 'アカウントの身元が覚えているものと違います' });
+    const known = deps.store.mismatch(id);
+    if (deps.accounts.observeIdentity(account, fact) !== 'mismatch') {
+      // 覚えている身元でログインし直したのなら、人間が確かめることは残っていない。違っていた項目を聞けていなければ、まだ止めておく。
+      if (!known || !(['email', 'organization'] as const).every((k) => known[k] === undefined || fact[k] !== undefined)) return;
+      deps.store.setMismatch(id);
+      changed(id, { reason: undefined });
+      return flush(id);
+    }
+    deps.store.setMismatch(id, fact);
+    changed(id, { reason: MISMATCHED });
   };
 
   /** 会話ログに載ったものは recorded にしてから、まだ流している最中だったものを failed にする。 */
@@ -581,12 +585,12 @@ export const createConversationsControl = (deps: Deps) => {
     const to = deps.accounts.get(account);
     if (!to) return { ok: false, reason: 'そのアカウントはありません' };
     const currentId = deps.accounts.accountOf(id);
-    const seen = mismatched.get(id);
+    const seen = deps.store.mismatch(id);
     if (account === currentId) {
       if (!seen) return { ok: true };
-      if (!opts.confirm) return { ok: false, reason: 'アカウントの身元が覚えているものと違います', confirm: 'identity' };
+      if (!opts.confirm) return { ok: false, reason: MISMATCHED, confirm: 'identity' };
       deps.accounts.acceptIdentity(account, seen);
-      mismatched.delete(id);
+      deps.store.setMismatch(id);
       changed(id, { reason: undefined });
       return { ok: true };
     }
@@ -600,7 +604,7 @@ export const createConversationsControl = (deps: Deps) => {
     // 動いたままのプロセスは前の組織の設定を持ち続けるので、必ず止めてから移す。
     if (r && !(await stopOwned(id))) return { ok: false, reason: 'プロセスが止まり終えませんでした' };
     deps.accounts.assign(id, account, 'switch');
-    mismatched.delete(id);
+    deps.store.setMismatch(id);
     lastExit.delete(id);
     deps.history.apply(id, { id: newId(), kind: 'account', at: now(), parts: [{ type: 'text', text: `アカウントを ${to.label} に替えました` }] });
     changed(id);
@@ -879,6 +883,8 @@ export const createConversationsControl = (deps: Deps) => {
     start,
     /** 会話を起動するときの値。足した会話へ同じ値を渡すのに使う。 */
     launchOf: (id: string): Pick<StartOptions, 'model' | 'permissionMode' | 'account'> => ({ ...deps.store.launch(id), account: deps.accounts.accountOf(id) }),
+    /** アカウントの身元が覚えているものと違い、人間がまだ確かめていない会話か。 */
+    isMismatched: (id: string): boolean => deps.store.mismatch(id) !== undefined,
     /** 送信の今の状態。send は列に入れた時点の値を返すので、待たせたか失敗したかはこちらで読む。 */
     deliveryOf: (clientId: string): Delivery | undefined => {
       const row = deps.store.delivery(clientId);

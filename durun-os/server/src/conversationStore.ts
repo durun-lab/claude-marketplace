@@ -2,9 +2,11 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Attachment, Command, ConversationPlace, Sender, StartOptions } from '@durun-os/sdk/sessions';
+import type { AccountIdentity, Attachment, Command, ConversationPlace, Sender, StartOptions } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
+/** 覚えているものと違った、アカウントの身元。 */
+export type SeenIdentity = Omit<AccountIdentity, 'seenAt'>;
 /** 会話を起こすときに人間か呼び手が指定した値。指定の無い項目は Claude Code の既定に任せる。 */
 export type LaunchChoice = Pick<StartOptions, 'model' | 'permissionMode'>;
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
@@ -39,7 +41,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY, claude_session_id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, labels TEXT NOT NULL DEFAULT '{}',
-  model TEXT, permission_mode TEXT
+  model TEXT, permission_mode TEXT, mismatched_identity TEXT
 );
 CREATE TABLE IF NOT EXISTS segments (
   conversation TEXT NOT NULL, claude_session_id TEXT NOT NULL, transcript_path TEXT,
@@ -69,6 +71,7 @@ type Raw = Record<string, string | number | null>;
 const ADDED_COLUMNS = [
   ['conversations', 'model', 'TEXT'],
   ['conversations', 'permission_mode', 'TEXT'],
+  ['conversations', 'mismatched_identity', 'TEXT'],
 ] as const;
 const addColumns = (db: DatabaseSync): void => {
   for (const [table, column, type] of ADDED_COLUMNS) {
@@ -153,6 +156,15 @@ export const createConversationStore = (target: string | DatabaseSync) => {
     /** 指定をまるごと置き換える。省いた項目は指定なしに戻る。 */
     setLaunch: (id: string, c: LaunchChoice): void => {
       db.prepare('UPDATE conversations SET model = ?, permission_mode = ? WHERE id = ?').run(c.model ?? null, c.permissionMode ?? null, id);
+    },
+    /** 覚えているものと違った身元。サーバーを起こし直しても、人間が確かめるまで送信を止めておけるよう表に置く。 */
+    mismatch: (id: string): SeenIdentity | undefined => {
+      const r = db.prepare('SELECT mismatched_identity AS seen FROM conversations WHERE id = ?').get(id) as Raw | undefined;
+      return r?.seen ? (JSON.parse(String(r.seen)) as SeenIdentity) : undefined;
+    },
+    /** seen を省くと、確かめ済みにする。 */
+    setMismatch: (id: string, seen?: SeenIdentity): void => {
+      db.prepare('UPDATE conversations SET mismatched_identity = ? WHERE id = ?').run(seen ? JSON.stringify(seen) : null, id);
     },
     addSegment: (s: SegmentRow): void => {
       db.prepare('INSERT OR IGNORE INTO segments VALUES (?, ?, ?, ?, ?, ?)').run(s.conversation, s.claudeSessionId, s.transcriptPath ?? null, s.startedBy, s.startedAt, s.endedBy ?? null);

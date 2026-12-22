@@ -10,7 +10,7 @@ import { CONTEXT_SCOPE, str, write } from './contextCommands.ts';
 import type { Contexts } from './contexts.ts';
 import { type Look, nameOf, READ_MORE, summarize, summaryText } from './contextSummary.ts';
 import { BadAccount, type ConversationsControl, type HandoverFlow, NotFound, Refused } from './conversationsControl.ts';
-import { handedOver, type History } from './conversationsRead.ts';
+import { handedOver, type History, unverified } from './conversationsRead.ts';
 import type { ConversationRow, ConversationStore, DeliveryRow } from './conversationStore.ts';
 import { HANDOVER_MESSAGE } from './deliveryQueue.ts';
 
@@ -79,6 +79,11 @@ export const createContextHandover = (deps: Deps) => {
     if ('error' in env) throw new BadAccount(env.error);
   };
 
+  /** 止めていた発言は次の会話へ移るとすぐ流れるので、人間が身元を確かめるまで引き継がない。 */
+  const checkIdentity = (id: string): void => {
+    if (store.mismatch(id)) throw new Refused(unverified('引き継げます'));
+  };
+
   /** 前の会話に届いていない発言を、次の会話の列へ移す。流したまま会話ログに載らなかったものも、読まれていないので移す。 */
   const moveDeliveries = (from: string, to: string): void => {
     for (const d of store.deliveries({ conversation: from, settled: false })) {
@@ -134,6 +139,7 @@ export const createContextHandover = (deps: Deps) => {
     clearTimeout(p.timer);
     let stop: 'no' | 'timeout' | 'done' = 'no';
     try {
+      checkIdentity(id);
       checkLaunch(id);
       stop = (await control.stopOwned(id)) ? 'done' : 'timeout';
       if (closed) return;
@@ -145,6 +151,8 @@ export const createContextHandover = (deps: Deps) => {
       await deps.history.reload(id).catch(() => undefined);
       const last = (await deps.history.page(id, { limit: 1 }).catch(() => undefined))?.items.at(-1)?.id ?? '';
       if (closed) return;
+      // 止まり終えるまでの間にも、身元の知らせは届く。
+      checkIdentity(id);
       const h = commit(id, p, last);
       pendings.delete(id);
       control.publish(h.to);
@@ -195,6 +203,7 @@ export const createContextHandover = (deps: Deps) => {
       if (p?.switching) throw new Refused('もう次の会話へ切り替えています');
       if (p) return void (p.note = note);
       if (control.isMoving(id)) throw new Refused('引き取りか端末への受け渡しの途中です');
+      checkIdentity(id);
       checkLaunch(id);
       pendings.set(id, { startedBy: { kind: 'agent', id }, note, wasRunning: true });
       control.publish(id);

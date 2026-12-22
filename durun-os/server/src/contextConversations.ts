@@ -9,11 +9,12 @@ import type { Contexts } from './contexts.ts';
 import { type Look, nameOf, READ_MORE, sharingWith, summarize, type Summary, summaryText } from './contextSummary.ts';
 import type { ConversationsControl } from './conversationsControl.ts';
 import { isDir } from './conversationsHttp.ts';
+import { unverified } from './conversationsRead.ts';
 import type { ContextLimits } from './protocol.ts';
 
 const TITLE_CHARS = 40;
 
-type Deps = Look & { contexts: Contexts; control: Pick<ConversationsControl, 'start' | 'send' | 'deliveryOf' | 'launchOf' | 'hasUnsent'>; limits?: () => ContextLimits; newId?: () => string };
+type Deps = Look & { contexts: Contexts; control: Pick<ConversationsControl, 'start' | 'send' | 'deliveryOf' | 'launchOf' | 'hasUnsent' | 'isMismatched'>; limits?: () => ContextLimits; newId?: () => string };
 type Own = { context: string; conversation: string };
 
 // 確認なしで通す範囲の狭い順。名前は Claude Code の --permission-mode と同じ。
@@ -74,6 +75,8 @@ const start = (deps: Deps, own: Own, args: Record<string, unknown>) => {
   const context = deps.contexts.read(own.context);
   if (!context) throw new Error(`コンテキスト ${own.context} はありません。`);
   checkContextLimits(context, own.conversation, deps.limits?.() ?? DEFAULT_LIMITS, { conversationOf: deps.conversationOf, hasUnsent: deps.control.hasUnsent });
+  // 足した会話は同じアカウントで起動し、身元の違いを知らないまま依頼と要約を送る。
+  if (deps.control.isMismatched(own.conversation)) throw new Error(`${unverified('会話を足せます')}。人間に確かめてもらってください。`);
   const launch = deps.control.launchOf(own.conversation);
   const model = str(args.model)?.trim() ?? launch.model;
   const permissionMode = modeFor(str(args.permissionMode)?.trim(), launch.permissionMode);

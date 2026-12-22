@@ -65,6 +65,7 @@ export const createConversationOps = (deps: Deps) => {
 
   const rewindTo = async (id: string, opts: RewindOptions): Promise<Conversation> => {
     control.requireCan(id, 'rewind');
+    if (opts.as === 'fork') control.requireCan(id, 'fork');
     const row = rowOf(id);
     const to = await locate(row, opts.to);
     if (!to) throw new Refused(NOT_HERE);
