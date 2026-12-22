@@ -16,6 +16,11 @@ test('答え待ち、エラー、返答の順に並べ、同じ種類では新�
   assert.deepEqual(rowsOf(list, contexts, ALL, NOW).map((r) => [r.id, r.kind]), [['答え 2', '答え待ち'], ['答え 1', '答え待ち'], ['エラー', 'エラー'], ['返答 1', '返答']]);
 });
 
+test('頼まれたレビューは、エラーと返答の間に並べる', () => {
+  const needs = [item('返答', 'done', NOW), item('頼み', 'review', NOW), item('エラー', 'failed', NOW)];
+  assert.deepEqual(rowsOf({ needs, working: [] }, contexts, ALL, NOW).map((r) => [r.id, r.kind]), [['エラー', 'エラー'], ['頼み', 'レビュー'], ['返答', '返答']]);
+});
+
 test('コンテキストで絞る。閉じたコンテキストの会話も出し、閉じていることを添える', () => {
   assert.deepEqual(rowsOf(list, contexts, 'k2', NOW).map((r) => [r.id, r.context]), [['答え 1', '依存の更新（閉じています）']]);
 });

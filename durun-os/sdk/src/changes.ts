@@ -6,6 +6,9 @@ import type { ConversationId } from './sessions.ts';
 
 /** 比べる相手。head は作業ツリーと HEAD、branch は既定のブランチ（origin/HEAD、main など）との分岐点と作業ツリー。 */
 export type DiffBase = 'head' | 'branch';
+/** コミットどうしの範囲。git の A..B と同じく、A の次のコミットから B まで。A と B は省かないコミットの id。 */
+export type DiffRange = `${string}..${string}`;
+export type DiffTarget = DiffBase | DiffRange;
 
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked';
 
@@ -17,8 +20,8 @@ export type ChangeSet = {
   conversation: ConversationId;
   /** リポジトリの根（worktree ならその根）。 */
   root: string;
-  base: DiffBase;
-  /** 比べた相手の名前（'HEAD'、'origin/main との分岐点'）。 */
+  base: DiffTarget;
+  /** 比べた相手の名前（'HEAD'、'origin/main との分岐点'）。範囲なら範囲の名前。 */
   baseLabel: string;
   /** 比べた相手のコミット。空のリポジトリでは無い。 */
   baseCommit?: string;
@@ -26,7 +29,7 @@ export type ChangeSet = {
   error?: string;
 };
 
-/** 差分の 1 行。old は比べた相手の行番号、new は作業ツリーの行番号。 */
+/** 差分の 1 行。old は比べた相手の行番号、new は作業ツリーの行番号（範囲なら、範囲の終わりのコミットの行番号）。 */
 export type DiffLine = { kind: 'context' | 'add' | 'del'; text: string; old?: number; new?: number };
 export type DiffHunk = { header: string; lines: DiffLine[] };
 
@@ -38,7 +41,7 @@ export type ReviewIntent = Intent & { type: 'review'; target: ConversationId; co
 
 /** capability changes。読むだけ。失敗は reject で、理由を Error の message に入れる。 */
 export type ChangesHost = {
-  list: (conversation: ConversationId, base: DiffBase) => Promise<ChangeSet>;
+  list: (conversation: ConversationId, base: DiffTarget) => Promise<ChangeSet>;
   /** path は list が返したもの。一覧に無いファイルは reject する。 */
-  file: (conversation: ConversationId, base: DiffBase, path: string) => Promise<FileDiff>;
+  file: (conversation: ConversationId, base: DiffTarget, path: string) => Promise<FileDiff>;
 };

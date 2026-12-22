@@ -5,6 +5,7 @@ import type { AttentionItem, AttentionKind, AttentionList, ContextId, ContextsPa
 export const KINDS: readonly { kind: AttentionKind; label: string; icon: string }[] = [
   { kind: 'waiting', label: '答え待ち', icon: '❗' },
   { kind: 'failed', label: 'エラー', icon: '❌' },
+  { kind: 'review', label: 'レビュー', icon: '🔍' },
   { kind: 'done', label: '返答', icon: '💬' },
 ];
 

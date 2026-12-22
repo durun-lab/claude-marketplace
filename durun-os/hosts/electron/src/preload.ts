@@ -46,6 +46,9 @@ const api: ShellApi = {
     list: (id, base) => invoke('changes:list', id, base),
     file: (id, base, path) => invoke('changes:file', id, base, path),
   },
+  reviews: {
+    answer: (id, msg) => invoke('reviews:answer', id, msg),
+  },
   files: {
     list: (path) => invoke('files:list', path),
     roots: () => invoke('files:roots'),

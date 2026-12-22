@@ -4,6 +4,7 @@ import type { ChangesHost } from './changes.ts';
 import type { FilesHost } from './files.ts';
 import type { BindingsHost, CommandState } from './bindings.ts';
 import type { ContextId, ContextsControl, ContextsHost } from './contexts.ts';
+import type { ReviewsHost } from './reviews.ts';
 import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
 
 /**
@@ -36,8 +37,9 @@ export type PaneView = {
  * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
  * contexts はコンテキストを読むだけ、contexts.control は閉じる・開き直す・引き継ぐを足す。open は Intent を出して葉を開く。changes は会話の作業フォルダの git の差分を読むだけ。
  * files はこの PC のフォルダの一覧を読み、ファイルを既定のアプリで開く。bindings は入力とコマンドの割り当て表を読み書きする。attention は要対応の会話の一覧を読み、その会話の葉を前に出す。
+ * reviews は会話が頼んだ差分のレビューを読み、答えを会話へ送る。
  */
-export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'contexts.control' | 'open' | 'changes' | 'files' | 'bindings' | 'attention';
+export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'contexts.control' | 'open' | 'changes' | 'files' | 'bindings' | 'attention' | 'reviews';
 
 /** 出すイベントと受けるイベント。VS Code の contribution points と同じく、マニフェストで宣言する。 */
 export type EventDecl = { emits: readonly string[]; subscribes: readonly string[] };
@@ -218,6 +220,7 @@ export type HostFor<M extends AppManifest> = {
   changes: 'changes' extends M['capabilities'][number] ? ChangesHost : undefined;
   files: 'files' extends M['capabilities'][number] ? FilesHost : undefined;
   attention: 'attention' extends M['capabilities'][number] ? AttentionHost : undefined;
+  reviews: 'reviews' extends M['capabilities'][number] ? ReviewsHost : undefined;
   bindings: 'bindings' extends M['capabilities'][number] ? BindingsHost : undefined;
   /** Intent の type のアプリで葉を開き、この葉の隣に置く。 */
   open: 'open' extends M['capabilities'][number] ? (intent: Intent) => void : undefined;
@@ -265,6 +268,7 @@ export type AppModule<M extends AppManifest = AppManifest, S = unknown> = {
 export type * from './sessions.ts';
 export type * from './contexts.ts';
 export type * from './changes.ts';
+export type * from './reviews.ts';
 export type * from './files.ts';
 export type * from './attention.ts';
 export type * from './bindings.ts';

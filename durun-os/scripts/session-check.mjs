@@ -5,8 +5,8 @@
 // 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 10〜18 分（各項目に上限がある）。
 // 引き取りの項目では OS の端末が開く。案内が出たら、その端末で /exit を打つ（人の操作を 3 分まで待つ）。
 // durun-os の端末の項目は、サーバーが持つ端末で claude --resume を起こし、/exit もスクリプトが打つ（人の操作は要らない）。
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +39,8 @@ const PROMPTS = {
   write1: 'Write ツールで、今の作業フォルダに rewind.txt を作り、中身を「一」の 1 文字だけにしてください。終わったら「済み」とだけ答えてください。',
   write2: 'Write ツールで rewind.txt の中身を「二」の 1 文字だけに書き換えてください。終わったら「済み」とだけ答えてください。',
   contextOpen: 'durun-os ツールを 1 回だけ、command に "context open"、args に {"title": "確かめの資料", "body": "# 確かめ\\n会話から開いた資料です。"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。',
+  reviewRequest: 'durun-os ツールを 1 回だけ、command に "review request"、args に {"summary": "確かめの変更です。", "from": "HEAD"} を渡して呼んでください。呼び終えたら「済み」とだけ答えて、ターンを終えてください。',
+  reviewAnswer: '頼まれた差分のレビューです。指摘はありません。「受け取った」とだけ答えてください。ツールは使わないでください。',
   contextStart: 'durun-os ツールを 1 回だけ、command に "context start"、args に {"prompt": "durun-os ツールの context tell で、依頼した会話へ「届いた」と送ってください。送ったら「済み」とだけ答えてください。", "role": "確かめ"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。後で別の会話から発言が届いたら「了解」とだけ答えてください。',
   handoverSeed: '合言葉は「青い鯨」です。覚えて、「了解」とだけ答えてください。ツールは使わないでください。引き継ぎ書を頼まれたら、合言葉を必ず書いてください。',
   handoverSelf: 'durun-os ツールを 1 回だけ、command に "context handover"、args に {"note": "合言葉は「青い鯨」。次の一手: 合言葉だけを答えて終わる。"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。',
@@ -247,6 +249,7 @@ const firstServer = async () => {
     await check('確認待ちと答え: AskUserQuestion で waiting → 答える → ターンが続く。確認中の発言は held で、答えた後に流れる', LIMIT.permission, () => permissionFlow(s));
     await check('割り込み: 書き途中が流れ始めたら interrupt でターンが止まる', LIMIT.interrupt, () => interruptFlow(s));
     await check('コンテキスト: 会話が durun-os context open を呼ぶと、資料が会話のコンテキストに載る', LIMIT.turn, () => contextOpenFlow(s, ctx));
+    await check('レビューの依頼: 会話が durun-os review request を呼ぶと待ちに載ってターンが終わり、答えが次の発言として届く', LIMIT.turn * 2, () => reviewFlow(s));
     await check('会話を足す: 会話が durun-os context start で会話を足し、足した会話が context tell で返すと、送り手つきで履歴に載る', LIMIT.turn * 2, () => contextStartFlow(s, ctx));
     await check('引き継ぎ: 人間が始めると会話が引き継ぎ書を書いて止まり、次の会話が続ける。次の会話が自分で始めても、ターンの終わりに切り替わる', LIMIT.turn * 5, () => contextHandoverFlow(s, ctx));
     await check('引き取り: 端末で続ける → 端末で動いている間の引き取りは断る → /exit の後に引き取ると同じ id で続く', LIMIT.handover, () => handoverFlow(s));
@@ -427,6 +430,35 @@ const contextOpenFlow = async (s, ctx) => {
   if (ref.addedBy.kind !== 'agent' || ref.addedBy.id !== c.id) throw new Error(`足した送り手が違います: ${JSON.stringify(ref.addedBy)}`);
   ctx.contextDoc = { context: c.context, ref: ref.id };
   return `資料「${ref.title}」がコンテキスト ${c.context.slice(0, 8)} に載った`;
+};
+
+/** 会話が頼んだレビューが待ちに載り、頼んだターンは待たずに終わり、人間の答えが次のターンの発言として届くことまでを見る。 */
+const reviewFlow = async (s) => {
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=check', '-c', 'user.email=check@example.com', ...args], { cwd: WORK, encoding: 'utf8' }).trim();
+  const reviews = async () => (await s.call('GET', '/api/host/resources/reviews')).value;
+  try {
+    git('init', '-q', '-b', 'main');
+    for (const text of ['一', '二']) {
+      writeFileSync(join(WORK, 'review.txt'), `${text}\n`);
+      git('add', 'review.txt');
+      git('commit', '-q', '-m', text);
+    }
+    const c = await startConversation(s, 'default');
+    await turn(s, c.id, PROMPTS.reviewRequest);
+    const asked = (await reviews()).find((r) => r.conversation === c.id);
+    if (!asked) throw new Error('頼みが載りませんでした');
+    const range = `${git('rev-parse', 'HEAD~1')}..${git('rev-parse', 'HEAD')}`;
+    if (asked.base !== range) throw new Error(`範囲が ${asked.base}（期待 ${range}）`);
+    const m = mark(s, c.id);
+    await s.call('POST', `/api/host/reviews/${asked.id}/answer`, { clientId: `check-review-${Date.now()}`, text: PROMPTS.reviewAnswer });
+    await s.waitFor('答えを受けたターンの終わり', () => failedReason(s, c.id) !== undefined || turnDone(s, c.id, m)(), LIMIT.turn);
+    if (failedReason(s, c.id)) throw new Error(`会話が failed（${failedReason(s, c.id)}）`);
+    if ((await reviews()).some((r) => r.id === asked.id)) throw new Error('答えた頼みが残っています');
+    return `範囲 ${range.slice(0, 7)}..${range.slice(42, 49)} を頼み、答えでターンが続いた`;
+  } finally {
+    // ほかの項目の会話に、git のリポジトリとして見せない。
+    rmSync(join(WORK, '.git'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 };
 
 /** 送り手が会話の発言。会話ログの行に、送信の表の送り手が付いて読めたもの。 */
