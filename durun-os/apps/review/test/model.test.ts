@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Conversation, ReviewRequest } from '@durun-os/sdk';
-import { anchorOf, applyRequests, approveMessage, followRequest, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
+import { anchorOf, applyRequests, approveMessage, followRequest, migrateState, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
@@ -71,4 +71,17 @@ test('頼みが届くとその範囲に切り替え、書きかけの指摘が�
 
 test('頼みの差分を id ごとに置き換える', () => {
   assert.deepEqual(applyRequests([request('r1'), request('r2')], { upsert: [request('r2', { conversation: 'c2' }), request('r3')], remove: ['r1'] }).map((r) => [r.id, r.conversation]), [['r2', 'c2'], ['r3', 'c1']]);
+});
+
+test('古い版の保存値は形が合えばそのまま使い、違えば捨てる', () => {
+  const v1: ReviewState = { target: 'c1', base: 'head', comments: [c('a', 1, 'x')], summary: '' };
+  assert.deepEqual(migrateState(v1, 1), v1);
+  const { id: _id, ...add } = c('a', 2, '書きかけ');
+  const v2: ReviewState = { ...v1, base: 'abc..def', path: 'a', request: 'r1', writings: { add } };
+  assert.deepEqual(migrateState(v2, 2), v2);
+  assert.equal(migrateState(v2, 9), undefined);
+  // 壊れた値と、ほかのアプリの保存値。
+  for (const broken of [undefined, null, 'メモ', { items: [], draft: '' }, { cwd: '/w' }, { ...v1, base: 'x' }, { ...v1, comments: [null] }, { ...v1, comments: [{ ...add }] }, { ...v1, writings: { add: {} } }, { ...v1, summary: 1 }]) {
+    assert.equal(migrateState(broken, 2), undefined, JSON.stringify(broken));
+  }
 });
