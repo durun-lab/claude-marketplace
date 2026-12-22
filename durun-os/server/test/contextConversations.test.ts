@@ -13,7 +13,7 @@ import { contextCommands } from '../src/contextCommands.ts';
 import { contextConversationCommands } from '../src/contextConversations.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import { createConversationStore } from '../src/conversationStore.ts';
-import { echoing } from './watch.ts';
+import { echoing, tick } from './watch.ts';
 
 type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void };
 
@@ -202,6 +202,63 @@ test('tell は確認待ちの会話には待たせてから届け、送れない
   const released = await s.call('POST', `/api/host/conversations/${b.conversation}/release`, { to: 'external' });
   assert.equal(released.status, 200, JSON.stringify(released.body));
   await s.refuse(a.id, 'tell', { conversation: b.conversation, text: 'x' }, /端末で続けている会話です/);
+  s.service.close();
+});
+
+const lost = (s: ReturnType<typeof setup>, id: string) => s.service.conversationOf(id)?.undelivered ?? [];
+/** 会話 b へ tell した発言を、流している途中でプロセスを落として届かなくする。 */
+const loseTell = async (s: ReturnType<typeof setup>) => {
+  const a = await s.begin();
+  const b = (await s.ok(a.id, 'start', { prompt: 'p' })).conversation as string;
+  await s.ok(a.id, 'tell', { conversation: b, text: '調べて' });
+  return { a, b };
+};
+/** 落ちた後の片付けは会話ログを読むので、条件が成り立つまで積まれた処理を回す。 */
+const settled = async (done: () => boolean): Promise<void> => {
+  for (let i = 0; i < 1000 && !done(); i++) await tick();
+  assert.ok(done());
+};
+
+test('tell の後から届かなかった発言は、送り手の会話へ返し、人間の要対応には残さない', async () => {
+  const s = setup();
+  const { a, b } = await loseTell(s);
+  s.launchOf(b).emit({ kind: 'exit', error: '落ちた' });
+  await settled(() => s.launchOf(a.id).sent.some((m) => m.text.includes('届きませんでした')));
+  const report = s.launchOf(a.id).sent.at(-1)?.text ?? '';
+  for (const part of [`（${b}）へ送った発言は届きませんでした`, '理由: 落ちた', '調べて']) assert.ok(report.includes(part), report);
+  assert.deepEqual(lost(s, b), []);
+  assert.deepEqual(lost(s, a.id), []);
+  s.service.close();
+});
+
+test('送り手へ返せないときと、返す発言も届かないときは、人間の要対応に残す', async () => {
+  let fail = false;
+  const s = setup(undefined, () => fail);
+  const { a, b } = await loseTell(s);
+  await s.call('POST', `/api/host/conversations/${a.id}/stop`);
+  fail = true;
+  s.launchOf(b).emit({ kind: 'exit', error: '落ちた' });
+  await settled(() => lost(s, b).length > 0);
+  await tick();
+  // start の依頼と tell の 2 通とも流している途中だったので、両方が残る。
+  assert.equal(lost(s, b).length, 2);
+  // 返す発言は数えない。送り手の側に残るのは、止めたときに流している途中だった人間の発言だけ。
+  assert.deepEqual(lost(s, a.id).map((u) => u.reason), ['止めました']);
+  s.service.close();
+});
+
+test('tell がその場で失敗したら、呼び手への答えだけで伝え、人間の要対応には残さない', async () => {
+  let fail = false;
+  const s = setup(undefined, () => fail);
+  const a = await s.begin();
+  const b = (await s.ok(a.id, 'start', { prompt: 'p' })).conversation as string;
+  await s.call('POST', `/api/host/conversations/${b}/stop`);
+  await settled(() => lost(s, b).length === 0);
+  fail = true;
+  const before = lost(s, b).length;
+  const r = await s.run(a.id, 'tell', { conversation: b, text: 'x' });
+  assert.match(r.text, /へ送れませんでした: 起動の失敗/);
+  assert.equal(lost(s, b).length, before);
   s.service.close();
 });
 

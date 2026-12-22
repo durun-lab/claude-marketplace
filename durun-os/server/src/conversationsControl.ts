@@ -17,6 +17,7 @@ import { NotFound, Refused } from './refusals.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, opens, toDelivery } from './deliveryQueue.ts';
+import { createUndeliveredReport } from './undelivered.ts';
 import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, handedOver, HANDING_OVER, type HandoverState, type History, isBusy, isReleased, type Live, MISMATCHED, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
@@ -129,7 +130,17 @@ export const createConversationsControl = (deps: Deps) => {
   const newId = deps.newId ?? randomUUID;
   const titleOf = deps.titleOf ?? defaultTitle;
   const running = new Map<string, Running>();
-  const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now, onDelivered: (id) => list?.publish(id) });
+  /** 今 send の中にいるエージェントの送信。失敗は呼び手への答えで伝わるので、発言として返さない。 */
+  const sending = new Set<string>();
+  const queue = createDeliveryQueue({
+    store: deps.store,
+    bus: deps.bus,
+    platform: deps.platform,
+    now,
+    onDelivered: (id) => list?.publish(id),
+    onFailed: (row) => (sending.has(row.clientId) ? undefined : report(row)),
+  });
+  const report = createUndeliveredReport({ delivery: deps.store.delivery, dismiss: queue.dismiss, send: (id, msg, sender) => send(id, msg, sender), latestOf: deps.contexts.latestOf, titleOf: (id) => deps.store.get(id)?.title });
   const writers = createWriters(deps.store);
   /** durun-os の端末へ移す直前の会話ログの項目。端末を終えたとき、その後のターンだけを数える。 */
   const turnMarks = new Map<string, TurnMark>();
@@ -432,13 +443,26 @@ export const createConversationsControl = (deps: Deps) => {
     const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender, msg.attachments);
     if (!fresh) return toDelivery(row);
     deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: sentParts(msg.text, msg.attachments) });
-    flush(id);
+    if (sender.kind === 'agent') sending.add(row.clientId);
+    try {
+      flush(id);
+    } finally {
+      sending.delete(row.clientId);
+    }
+    // エージェントの呼び手には送れなかったと返すので、人間の要対応には残さない。
+    const after = deps.store.delivery(row.clientId);
+    if (after?.state === 'failed' && sender.kind === 'agent') queue.dismiss(after);
     return { ...toDelivery(row), ...(row.state === 'failed' ? {} : { state: 'queued' as const }) };
   };
 
-  /** 待たせている送信の本文を直す。text を省くと取り消す。行は残し、同じ clientId の送り直しで届かないようにする。 */
+  /** 待たせている送信の本文を直す。text を省くと取り消し、届かなかった送信なら消す。行は残し、同じ clientId の送り直しで届かないようにする。 */
   const changeUnsent = (id: string, clientId: string, text?: string): Delivery => {
     if (!deps.store.get(id)) throw new NotFound(id);
+    const lost = text === undefined ? deps.store.delivery(clientId) : undefined;
+    if (lost?.conversation === id && lost.state === 'failed') {
+      queue.dismiss(lost);
+      return toDelivery(lost);
+    }
     const row = queue.pick(id, clientId, text === undefined ? 'cancel' : 'edit');
     if ('no' in row) throw new Refused(row.no);
     if (text === undefined) queue.set(row, 'cancelled');

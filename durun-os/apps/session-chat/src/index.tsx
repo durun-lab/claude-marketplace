@@ -4,10 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
 import { type ChatState, type ChatStore, createChatStore, migrateState, STATE_VERSION } from './chatState.ts';
 import { Composer } from './composer.tsx';
+import { FailedList } from './failed.tsx';
 import { HandedOver, useFollowHandover } from './handover.tsx';
 import { HeldList, useDeliveries } from './held.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
-import { heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
+import { latestOf, ownerLabel, PERMISSION_MODES, stateLabel, unseenItems } from './model.ts';
 import { Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
 import { Placed, PlaceOps, ViewSelect } from './places.tsx';
@@ -43,7 +44,7 @@ const ConversationList = ({ list, view, selected, onSelect }: { list: Conversati
   </div>
 );
 
-/** waiting は待たせている送信の項目。まだ届いていないので、履歴ではなく送信欄の上に出す。 */
+/** waiting はまだ届いていない送信の項目。履歴ではなく送信欄の上に出す。 */
 const Log = ({ ctx, c, waiting, rewound }: { ctx: Ctx; c: Conversation; waiting: Set<string | undefined>; rewound: Rewound }) => {
   const { id } = c;
   const h = useHistory(ctx.host.sessions, id);
@@ -104,8 +105,9 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
       <Head c={c} accounts={accounts} title={<Title key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} />} />
       <Ops key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
-      <Log ctx={ctx} c={c} waiting={new Set(heldOf(deliveries).map((d) => d.item))} rewound={rewound} />
+      <Log ctx={ctx} c={c} waiting={unseenItems(deliveries)} rewound={rewound} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
+      {!c.place && <FailedList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
       {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
       {c.place ? <Placed c={c} sessions={ctx.host.sessions} fail={setError} /> : next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer key={composer} c={c} sessions={ctx.host.sessions} store={store} />}
     </>

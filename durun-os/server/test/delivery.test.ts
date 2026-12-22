@@ -145,7 +145,7 @@ test('claude が起動しないまま終わったら failed にして、理由�
   s.launches[0].emit({ kind: 'exit', error: 'PATH に claude が見つかりません' });
   await s.until(() => deliveryStates(s.got, c.id).at(-1) === 'failed');
   const last = (s.bus.snapshot(`deliveries/${c.id}`)?.value as Delivery[]).at(-1);
-  assert.deepEqual(last, { clientId: 'k1', state: 'failed', item: d.item, reason: 'PATH に claude が見つかりません' });
+  assert.deepEqual(last, { clientId: 'k1', state: 'failed', item: d.item, reason: 'PATH に claude が見つかりません', failed: { text: '消えない本文', sender: { kind: 'human' } } });
   const quiet = setup();
   const c2 = await quiet.start();
   await quiet.send(c2.id, 'k2');
@@ -154,6 +154,45 @@ test('claude が起動しないまま終わったら failed にして、理由�
   assert.equal((quiet.bus.snapshot(`deliveries/${c2.id}`)?.value as Delivery[])[0].reason, 'claude が起動しないまま終了しました');
   s.service.close();
   quiet.service.close();
+});
+
+const undelivered = (s: ReturnType<typeof setup>, id: string) => s.service.conversationOf(id)?.undelivered;
+const lostOf = (s: ReturnType<typeof setup>, id: string): (Delivery['failed'] | undefined)[] => (s.bus.snapshot(`deliveries/${id}`)?.value as Delivery[]).map((d) => d.failed);
+
+test('届かなかった送信は会話の値に出て、起こし直しても残り、消すと本文も数えも無くなる', async () => {
+  const first = setup();
+  const c = await first.start();
+  await first.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k1', text: '読んで', ...ATTACHED });
+  first.launches[0].emit({ kind: 'exit', error: '落ちた' });
+  await first.until(() => deliveryStates(first.got, c.id).at(-1) === 'failed');
+  assert.deepEqual(undelivered(first, c.id), [{ clientId: 'k1', reason: '落ちた' }]);
+  first.service.close();
+
+  const s = setup(first.dir);
+  await s.service.reconciled;
+  assert.deepEqual(await s.stored(c.id), ['failed']);
+  assert.deepEqual(undelivered(s, c.id), [{ clientId: 'k1', reason: '落ちた' }]);
+  // 添付の中身は捨て、名前だけを残す。
+  assert.deepEqual(lostOf(s, c.id), [{ text: '読んで', sender: { kind: 'human' }, files: ['a.png'] }]);
+  assert.deepEqual(attached(s), []);
+  const dismissed = await s.call('POST', `/api/host/conversations/${c.id}/cancel-delivery`, { clientId: 'k1' });
+  assert.equal(dismissed.status, 200);
+  assert.equal(undelivered(s, c.id), undefined);
+  assert.deepEqual(lostOf(s, c.id), [undefined]);
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/edit-delivery`, { clientId: 'k1', text: 'y' })).status, 409);
+  s.service.close();
+});
+
+test('届かなかった送信は、後に送信が重なっても片付くまで画面に配る', async () => {
+  const s = setup();
+  const c = await s.start();
+  await s.send(c.id, 'lost');
+  s.launches[0].emit({ kind: 'exit', error: '落ちた' });
+  await s.until(() => deliveryStates(s.got, c.id).at(-1) === 'failed');
+  for (let i = 0; i < 60; i++) await s.send(c.id, `k${i}`);
+  await s.service.prepareResource(`deliveries/${c.id}`);
+  assert.equal(lostOf(s, c.id).filter(Boolean).length, 1);
+  s.service.close();
 });
 
 test('サーバーを止めたときの exit は failed にしない', async () => {

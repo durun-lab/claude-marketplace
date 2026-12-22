@@ -34,6 +34,12 @@ export const leavesShowing = (doc: LayoutDoc, id: ConversationId): string[] =>
 /** 待っているものの鍵。見るだけの会話は pending を持たないので、状態の waiting を 1 つの鍵にする。 */
 const waitingKeys = (c: Conversation): string[] => (c.pending.length ? c.pending.map((p) => p.id) : c.state === 'waiting' ? ['waiting'] : []);
 
+/** 前の様子に無い、届かなかった送信があるか。 */
+const lostNewly = (prev: Conversation, next: Conversation): boolean => {
+  const before = new Set(prev.undelivered?.map((u) => u.clientId));
+  return !!next.undelivered?.some((u) => !before.has(u.clientId));
+};
+
 const isBusy = (c: Conversation): boolean => c.state === 'working' || c.state === 'waiting';
 
 export const stateMark = (c: Conversation): LeafMark['state'] => (waitingKeys(c).length ? 'waiting' : c.state === 'working' || c.state === 'starting' ? 'working' : undefined);
@@ -43,6 +49,7 @@ export const noticeOf = (prev: Conversation | undefined, next: Conversation): At
   if (!prev) return undefined;
   const before = new Set(waitingKeys(prev));
   if (waitingKeys(next).some((k) => !before.has(k))) return 'waiting';
+  if (lostNewly(prev, next)) return 'undelivered';
   if (isBusy(prev) && next.state === 'idle') return 'done';
   if (isBusy(prev) && next.state === 'failed') return 'failed';
   return undefined;
@@ -55,6 +62,7 @@ export const noticeText = (c: Conversation, kind: AttentionKind, review?: Pick<R
   const title = c.title || c.cwd.split(/[\\/]/).filter(Boolean).at(-1) || '会話';
   if (kind === 'done') return { title, body: '返答が終わりました' };
   if (kind === 'failed') return { title, body: 'エラーで止まりました' };
+  if (kind === 'undelivered') return { title, body: `発言が届きませんでした: ${short((c.undelivered?.at(-1)?.reason ?? '').replace(/\s+/g, ' '))}` };
   if (kind === 'review') return { title, body: `${short((review?.summary ?? '').replace(/\s+/g, ' '))}（レビューの依頼）` };
   const p = c.pending.at(-1);
   if (p?.kind === 'permission') return { title, body: short(`${p.tool} の許可を待っています`) };
@@ -135,7 +143,8 @@ type Options = {
 
 /**
  * 会話の一覧と木と「人間が見ている葉」から、印と知らせを決める。
- * 頼まれたレビューは、見ても残し、答えるか取り消されるまで要対応に数える。止まって待っているものとエラーは、レビューより先に出す。
+ * 頼まれたレビューは、見ても残し、答えるか取り消されるまで要対応に数える。届かなかった送信も、送り直すか消すまで数える。
+ * 1 つの会話に重なれば、答え待ち、届かなかった送信、エラー、レビューの順で出す。
  * アーカイブとゴミ箱の会話と、引き継いだ前の会話は、葉があっても数えない。
  * 持つセッションは葉が無くても知らせる。見るだけのセッションは葉を開いているときだけ知らせる（端末が自分でベルを鳴らすため）。
  */
@@ -159,6 +168,7 @@ export const createAttention = (opts: Options) => {
   const kindOf = (c: Conversation): AttentionKind | undefined => {
     const told = alerts.get(c.id)?.kind;
     if (stateMark(c) === 'waiting') return 'waiting';
+    if (c.undelivered?.length) return 'undelivered';
     if (told === 'failed') return told;
     return reviews.has(c.id) ? 'review' : told;
   };
@@ -214,12 +224,14 @@ export const createAttention = (opts: Options) => {
       for (const c of list) {
         const kind = noticeOf(convs.get(c.id), c);
         // 次のターンが始まったら、前のターンの知らせは用済み。レビューの頼みは、ターンの途中で届く。
-        if (stateMark(c) === 'working' && alerts.get(c.id)?.kind !== 'review') alerts.delete(c.id);
+        if (stateMark(c) === 'working' && !['review', 'undelivered'].includes(alerts.get(c.id)?.kind ?? '')) alerts.delete(c.id);
+        // 片付けた送信の知らせは用済み。
+        if (alerts.get(c.id)?.kind === 'undelivered' && !c.undelivered?.length) alerts.delete(c.id);
         // 答える前に止めた会話は、待っていたものがもう無い。
         if (alerts.get(c.id)?.kind === 'waiting' && stateMark(c) !== 'waiting') alerts.delete(c.id);
         if (!kind || !relevant(c)) continue;
-        // 確認待ちはターンの途中なので、覚えを残す。
-        const asked = kind !== 'waiting' && askedInTurn.delete(c.id);
+        // 確認待ちと届かなかった送信はターンの終わりではないので、覚えを残す。
+        const asked = (kind === 'done' || kind === 'failed') && askedInTurn.delete(c.id);
         tell(c, kind, c.updatedAt, asked && kind === 'done');
       }
       for (const id of [...alerts.keys()]) if (!next.has(id)) alerts.delete(id);

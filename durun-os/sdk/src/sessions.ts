@@ -105,8 +105,13 @@ export type Conversation = {
   place?: ConversationPlace;
   /** 止まった理由など、state だけでは伝わらないこと。 */
   reason?: string;
+  /** 届かなかったことを人間がまだ片付けていない送信。古い順。 */
+  undelivered?: Undelivered[];
   updatedAt: number;
 };
+
+/** 届かなかった送信。reason は起動の失敗などの、流せなかった理由。 */
+export type Undelivered = { clientId: string; reason: string };
 
 /** 項目の中身。Claude Code の content block を、アプリが描ける形に写したもの。 */
 export type Part =
@@ -143,7 +148,9 @@ export type ConversationsPatch = { upsert: Conversation[]; remove: ConversationI
 /** まだ流していない送信の中身と、人間ができること。できないときは理由を持つ。 */
 export type UnsentDelivery = { text: string; sender: Sender; files?: { name: string; mediaType: string }[]; can: Record<'edit' | 'cancel', true | { no: string }> };
 /** unsent は queued と held の間だけ付く。cancelled は、流す前に人間が取り消したもの。 */
-export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery };
+/** 届かなかった送信の、送り直すための中身。添付は失敗で捨てるので、名前だけが残る。消した送信には付かない。 */
+export type FailedDelivery = { text: string; sender: Sender; files?: string[] };
+export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery; failed?: FailedDelivery };
 /** 送信の状態の変わったものだけを、clientId ごとに置き換える差分。 */
 export type DeliveriesPatch = { upsert: Delivery[] };
 

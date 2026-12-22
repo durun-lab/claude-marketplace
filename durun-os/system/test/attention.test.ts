@@ -163,6 +163,23 @@ test('アーカイブとゴミ箱の会話と、引き継いだ前の会話は�
   assert.deepEqual(kinds(last()?.list), []);
 });
 
+test('届かなかった送信は知らせ、見ても残り、片付けると消える。エラーより先に出す', () => {
+  const notices: Notice[] = [];
+  let needs: AttentionList['needs'] = [];
+  const att = createAttention({ notify: (n) => notices.push(n), publish: ({ list }) => (needs = list.needs) });
+  const lost = [{ clientId: 'k1', reason: 'PATH に claude が\n見つかりません' }];
+  att.update([conv('c1', 'working', { title: '調査' })]);
+  att.update([conv('c1', 'failed', { title: '調査', undelivered: lost })]);
+  assert.deepEqual(notices, [{ conversation: 'c1', kind: 'undelivered', title: '調査', body: '発言が届きませんでした: PATH に claude が 見つかりません' }]);
+  assert.deepEqual(needs.map((n) => n.kind), ['undelivered']);
+  att.view(doc(), () => true);
+  att.update([conv('c1', 'working', { title: '調査', undelivered: lost })]);
+  assert.equal(att.kindOf('c1'), 'undelivered');
+  assert.equal(notices.length, 1);
+  att.update([conv('c1', 'idle', { title: '調査' })]);
+  assert.equal(att.kindOf('c1'), undefined);
+});
+
 test('要対応の葉は、見えているものを先に選ぶ', () => {
   const d = doc();
   assert.equal(inboxLeaf(d), undefined);
