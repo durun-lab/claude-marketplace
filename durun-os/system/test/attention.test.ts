@@ -73,6 +73,31 @@ test('枠の印は中の葉の印を合わせ、答え待ちを作業中より�
   assert.equal(markUnder(doc(), 'b', marks), undefined);
 });
 
+test('身元の違いは、会話が動いていても止まっていても答え待ちに数え、確かめると外す', () => {
+  const { att, notices, last } = setup();
+  const mismatched = (state: Conversation['state'], email: string) => conv('c1', state, { unverifiedIdentity: { email } });
+  att.view(doc(), () => false);
+  att.update([conv('c1', 'working')]);
+  att.update([mismatched('working', 'b@example.com')]);
+  att.update([mismatched('stopped', 'b@example.com')]);
+  assert.deepEqual(notices.map((n) => [n.kind, n.body]), [['waiting', 'アカウントの確認待ち']]);
+  assert.deepEqual(last()?.list.needs.map((n) => [n.conversation, n.kind]), [['c1', 'waiting']]);
+  assert.deepEqual(last()?.marks, { a: { state: 'waiting', alert: true } });
+  att.update([mismatched('stopped', 'd@example.com')]);
+  assert.equal(notices.length, 2);
+  att.update([conv('c1', 'stopped')]);
+  assert.deepEqual(last()?.list.needs, []);
+});
+
+test('起こし直した後に初めて見た身元の違いは、知らせずに要対応へ出す。一覧から外した会話は出さない', () => {
+  const { att, notices, last } = setup();
+  const seen = { unverifiedIdentity: { email: 'b@example.com' } };
+  att.view(doc(), () => false);
+  att.update([conv('c1', 'stopped', seen), conv('c2', 'stopped', { ...seen, place: 'archive' })]);
+  assert.equal(notices.length, 0);
+  assert.deepEqual(last()?.list.needs.map((n) => n.conversation), ['c1']);
+});
+
 const setup = () => {
   const notices: Notice[] = [];
   const published: { marks: Marks; list: AttentionList; summary: AttentionSummary }[] = [];

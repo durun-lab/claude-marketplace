@@ -32,7 +32,13 @@ export const leavesShowing = (doc: LayoutDoc, id: ConversationId): string[] =>
   Object.values(doc.nodes).flatMap((n) => (showsConversation(n, id) ? [n.id] : []));
 
 /** 待っているものの鍵。見るだけの会話は pending を持たないので、状態の waiting を 1 つの鍵にする。 */
-const waitingKeys = (c: Conversation): string[] => (c.pending.length ? c.pending.map((p) => p.id) : c.state === 'waiting' ? ['waiting'] : []);
+const answerKeys = (c: Conversation): string[] => (c.pending.length ? c.pending.map((p) => p.id) : c.state === 'waiting' ? ['waiting'] : []);
+
+/** 身元の違いも、人間が確かめるまで送信が止まるので、答え待ちに数える。会話が止まっていても残る。別の身元が届いたら、もう一度知らせる。 */
+const waitingKeys = (c: Conversation): string[] => {
+  const seen = c.unverifiedIdentity;
+  return [...answerKeys(c), ...(seen ? [`identity ${seen.email ?? ''} ${seen.organization ?? ''}`] : [])];
+};
 
 const isBusy = (c: Conversation): boolean => c.state === 'working' || c.state === 'waiting';
 
@@ -59,6 +65,7 @@ export const noticeText = (c: Conversation, kind: AttentionKind, review?: Pick<R
   const p = c.pending.at(-1);
   if (p?.kind === 'permission') return { title, body: short(`${p.tool} の許可を待っています`) };
   if (p?.kind === 'question') return { title, body: short(p.questions[0]?.question ?? '質問の答えを待っています') };
+  if (c.unverifiedIdentity && c.state !== 'waiting') return { title, body: 'アカウントの確認待ち' };
   return { title, body: '答えを待っています' };
 };
 

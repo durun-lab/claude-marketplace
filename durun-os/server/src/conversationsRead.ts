@@ -2,7 +2,7 @@
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
 import { findTranscript, type PlatformEnv, type SessionRecord } from '@durun-os/claude-link/platform';
 import { type HistoryRead, type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
-import type { Can, ContextWindow, Conversation, ConversationModel, ConversationPlace, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, PlaceOp, Writer } from '@durun-os/sdk/sessions';
+import type { Can, ContextWindow, Conversation, ConversationModel, ConversationPlace, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, PlaceOp, SeenIdentity, Writer } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
 import { withPlace } from './conversationPlaces.ts';
 import type { ConversationRow, ConversationStore, OriginRow, SegmentRow } from './conversationStore.ts';
@@ -31,8 +31,8 @@ const RUNNING: readonly ConversationState[] = ['starting', 'idle', 'working', 'w
 /** ターンの途中。止めると作業が切れるので、端末へ渡さない。 */
 export const isBusy = (state: ConversationState | undefined): boolean => state === 'starting' || state === 'working' || state === 'waiting';
 
-/** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。writing は、流したがまだ届いていない送信があるか。mismatched は、アカウントの身元が覚えているものと違い、人間が確かめていないか。 */
-export type Facts = { hasLog: boolean; writing?: boolean; mismatched?: boolean; origin?: OriginRow; place?: ConversationPlace };
+/** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。writing は、流したがまだ届いていない送信があるか。mismatched は、覚えているものと違い、人間がまだ確かめていない身元。 */
+export type Facts = { hasLog: boolean; writing?: boolean; mismatched?: SeenIdentity; origin?: OriginRow; place?: ConversationPlace };
 
 /** 破棄した会話の印は一覧の置き場所ではないので、除いて読む。 */
 const placeOf = (store: ConversationStore, id: string): { place?: ConversationPlace } => {
@@ -145,6 +145,7 @@ export const toConversation = (row: ConversationRow, live: Live | undefined, fac
   id: row.id,
   ownership: 'owned',
   account,
+  ...(facts.mismatched ? { unverifiedIdentity: facts.mismatched } : {}),
   ...(context ? { context } : {}),
   state: live?.state ?? 'stopped',
   writer: live?.writer ?? 'none',
@@ -174,7 +175,8 @@ export const transcriptOf = (store: ConversationStore, platform: PlatformEnv, ro
 
 export const factsOf = (store: ConversationStore, platform: PlatformEnv, row: ConversationRow): Facts => {
   const origin = store.origin(row.id);
-  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(store.hasWriting(row.id) ? { writing: true } : {}), ...(store.mismatch(row.id) ? { mismatched: true } : {}), ...(origin ? { origin } : {}), ...placeOf(store, row.id) };
+  const mismatched = store.mismatch(row.id);
+  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(store.hasWriting(row.id) ? { writing: true } : {}), ...(mismatched ? { mismatched } : {}), ...(origin ? { origin } : {}), ...placeOf(store, row.id) };
 };
 
 /** その場の rewind をした後、続きが書かれるまでは、戻った先を葉として読む。 */

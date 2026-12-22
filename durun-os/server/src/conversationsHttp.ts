@@ -4,7 +4,7 @@ import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { type Driver, isAttachable, type LaunchOptions, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { dirKey, isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
-import type { AddAccountOptions, Attachment, PageOptions, PendingAnswer, PtyInfo, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { AddAccountOptions, Attachment, PageOptions, PendingAnswer, PtyInfo, SeenIdentity, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Caller } from './commands.ts';
@@ -100,6 +100,13 @@ const isAnswer = (a: unknown): a is PendingAnswer => {
   return b?.kind === 'question' && typeof b.answers === 'object' && b.answers !== null;
 };
 
+/** 人間が画面で見た身元。文字列でない項目は、渡されなかったものとして扱う。 */
+const parseSeen = (v: unknown): SeenIdentity | undefined => {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const { email, organization } = v as Record<string, unknown>;
+  return { ...(typeof email === 'string' ? { email } : {}), ...(typeof organization === 'string' ? { organization } : {}) };
+};
+
 const parsePage = (q: URLSearchParams): PageOptions => {
   const n = (k: string): number | undefined => (q.has(k) && Number.isInteger(Number(q.get(k))) ? Number(q.get(k)) : undefined);
   const before = n('before');
@@ -160,7 +167,7 @@ export const createConversations = (opts: Options) => {
   const contextHandover = createContextHandover({ store, contexts, accounts, history, control, look: { titleOf: (id) => store.get(id)?.title, conversationOf: list.conversationOf, dirKey: (dir) => dirKey(opts.platform, dir) }, ...(opts.handoverNoteMs === undefined ? {} : { noteMs: opts.handoverNoteMs }) });
   control.bindHandover(contextHandover);
   const reviews = createReviews({ db, bus: opts.bus, contexts, send: control.send });
-  const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf });
+  const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf, accountOf: accounts.accountOf });
   const places = createConversationPlaces({ store, contexts, history, control, conversationOf: list.conversationOf });
   // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
   const reconciled = control
@@ -237,9 +244,10 @@ export const createConversations = (opts: Options) => {
         return { status: 200 };
       }
       if (method === 'POST' && op === 'account') {
-        const b = (await body()) as { account?: unknown; confirm?: unknown };
+        const b = (await body()) as { account?: unknown; confirm?: unknown; identity?: unknown };
         if (typeof b?.account !== 'string') return { status: 400, body: { error: 'account が要ります' } };
-        return { status: 200, body: await control.switchAccount(id, b.account, { confirm: b.confirm === true }) };
+        const identity = parseSeen(b.identity);
+        return { status: 200, body: await control.switchAccount(id, b.account, { confirm: b.confirm === true, ...(identity ? { identity } : {}) }) };
       }
       if (method === 'POST' && op === 'interrupt') {
         await control.interrupt(id);

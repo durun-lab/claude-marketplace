@@ -25,6 +25,8 @@ export type Can = Record<Op, true | { no: string }>;
 export type AccountId = string;
 /** Claude Code に聞いた身元。見分けるキーは email と organization の組。 */
 export type AccountIdentity = { email?: string; organization?: string; plan?: string; seenAt: number };
+/** 起動した claude から届いた身元。まだアカウントの身元として覚えていないので、見た時刻は持たない。 */
+export type SeenIdentity = Omit<AccountIdentity, 'seenAt'>;
 /** ストリームに出た上限の知らせ。動いていないアカウントは最後に見た値。resetsAt は epoch ms。 */
 export type AccountLimit = { state: 'ok' | 'warning' | 'reached'; utilization?: number; resetsAt?: number; kind?: string; seenAt: number };
 /** 使用量を持つ上限の区分。5 時間と 7 日。 */
@@ -49,6 +51,8 @@ export type Account = {
 };
 export type AccountsPatch = { upsert: Account[]; remove: AccountId[] };
 export type AddAccountOptions = { label: string; kind: 'profile'; group?: string };
+/** confirm は人間が確かめたこと。身元を確かめたときは、人間が見た身元を identity に渡す。今届いている身元と違えば断る。 */
+export type SwitchAccountOptions = { confirm?: boolean; identity?: SeenIdentity };
 /** 別のアカウントで続けた結果。confirm が付いていれば、人間に確かめてから confirm: true で呼び直す。 */
 export type SwitchAccountResult = { ok: true } | { ok: false; reason: string; confirm?: 'crossGroup' | 'identity' };
 
@@ -95,6 +99,8 @@ export type Conversation = {
   hooks: HookHealth;
   /** 今使っているアカウント。resume は最後に使ったアカウントで起動する。 */
   account: AccountId;
+  /** アカウントの覚えている身元と違う、届いた身元。付いている間は送信を待たせる。人間が確かめるか、アカウントを替えると外れる。 */
+  unverifiedIdentity?: SeenIdentity;
   /** 属するコンテキスト。会話の表にある会話は必ず 1 つに属し、見るだけの会話は引き取るまで持たない。 */
   context?: ContextId;
   /** 最後の応答の時点の使用量。動いている持つセッションだけが持つ。まだ応答が無い、compact の直後、自動 compact を切っているときは持たない。 */
@@ -235,8 +241,11 @@ export type SessionsControl = {
   /** 次の応答から使うモデルを替える。空文字で Claude Code の既定に戻す。止まっていれば起動せず、次の起動で使う。 */
   setModel: (id: ConversationId, model: string) => Promise<void>;
   setPermissionMode: (id: ConversationId, mode: string) => Promise<void>;
-  /** 別のアカウントで続ける。人間の操作でだけ呼ぶ。止まり終えてから、同じ id を別のアカウントで resume する。 */
-  switchAccount: (id: ConversationId, account: AccountId, opts?: { confirm?: boolean }) => Promise<SwitchAccountResult>;
+  /**
+   * 別のアカウントで続ける。人間の操作でだけ呼ぶ。止まり終えてから、同じ id を別のアカウントで resume する。
+   * 今のアカウントを confirm 付きで渡すと、届いた身元をそのアカウントの身元として覚え直し、待たせている送信を流す。
+   */
+  switchAccount: (id: ConversationId, account: AccountId, opts?: SwitchAccountOptions) => Promise<SwitchAccountResult>;
   /** profile を足すと置き場所を作る。サインインは人間が durun-os の端末で /login する。読む口の accounts と名前を分け、重ねたときに消し合わない。 */
   addAccount: (opts: AddAccountOptions) => Promise<Account>;
   removeAccount: (id: AccountId) => Promise<void>;
