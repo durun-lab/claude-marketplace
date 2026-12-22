@@ -1,10 +1,14 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
-import type { Marks } from './attention.ts';
-import type { CommandOutcome } from './commands.ts';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, CommandState, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { AttentionView } from './attention.ts';
+import type { CommandOutcome, OscState } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
-export type AgentCommandCall = { sessionId: string; command: string; args: Record<string, unknown> };
+/** device があれば、エージェントではなく機器の入力からの呼び出し。confirmed は、ホストの窓で人間に確かめ終えたこと。 */
+export type AgentCommandCall = { sessionId: string; command: string; args: Record<string, unknown>; device?: { id?: string; confirmed?: true } };
+
+/** 外の窓の葉が返した、アプリのコマンドの状態。key はコマンドと引数から作る（appStateKey）。 */
+export type AppStateRow = { key: string; state?: CommandState };
 
 export type ContainerLayout = 'free' | 'split' | 'tabs' | 'grid';
 /** free の子の矩形と重なり順。order は奥から手前の順。 */
@@ -132,6 +136,8 @@ export type Boot = {
   /** 裏に回った葉を suspended に落とすまでの時間。試すときだけ短くする。 */
   suspendAfterMs?: number;
   settings: SettingsDoc;
+  /** 人が書いた割り当ての上書き。 */
+  bindings: Binding[];
 };
 
 /** 画面の葉を休み方ごとに数えたもの。メモリの増減と並べて読む。 */
@@ -246,8 +252,15 @@ export type ShellApi = {
   reportLeaves: (counts: LeafCounts) => void;
   onMetrics: (fn: (m: Metrics) => void) => void;
   onServer: (fn: (s: ServerStatus) => void) => void;
-  /** 葉の印（作業中・答え待ち・見ていない知らせ）。決めるのはメインで、画面は描くだけ。 */
-  attention: { get: () => Promise<Marks>; on: (fn: (m: Marks) => void) => void };
+  /** 葉の印（作業中・答え待ち・見ていない知らせ）と要対応の会話。決めるのはメインで、画面は描くだけ。 */
+  attention: {
+    get: () => Promise<AttentionView>;
+    on: (fn: (v: AttentionView) => void) => void;
+    /** 会話の葉を前に出す。無ければ開く。 */
+    reveal: (conversation: string) => void;
+    /** 要対応の葉を前に出す。無ければ開く。 */
+    openInbox: () => void;
+  };
   /** ほかの窓の画面が保存した葉の値。葉が窓を移っても、前の中身で開くため。 */
   onState: (fn: (leafId: string, version: number, value: unknown) => void) => void;
   /** 設定。値の権威はメインが持ち、変わったら全部の窓の画面へ配る。 */
@@ -262,6 +275,24 @@ export type ShellApi = {
     setImageUrl: (key: string, url: string) => Promise<boolean>;
     onChange: (fn: (doc: SettingsDoc) => void) => void;
   };
+  /** 割り当ての上書き。値の権威はメインが持ち、書いたら全部の窓の画面へ配る。 */
+  bindings: {
+    set: (list: Binding[]) => void;
+    onChange: (fn: (list: Binding[]) => void) => void;
+  };
+  /** 機器の入力と、機器へ返す状態。取り込みは、待つ画面が learn(true) を送り、MIDI と OSC を受けるホストの窓の画面が got で返す。 */
+  devices: {
+    learn: (on: boolean) => void;
+    got: (input: InputSpec) => void;
+    /** ホストの窓の画面だけに届く。真の間は、機器の入力でコマンドを呼ばずに got へ渡す。 */
+    onWaiting: (fn: (on: boolean) => void) => void;
+    onInput: (fn: (input: InputSpec) => void) => void;
+    /** 外へ出した窓の画面が、自分の葉が受けるコマンドの状態を知らせる。ホストの窓の画面が onOuterStates で受けて機器へ返す。 */
+    outerStates: (rows: AppStateRow[]) => void;
+    onOuterStates: (fn: (rows: AppStateRow[]) => void) => void;
+    /** 割り当てた OSC のアドレスへ送り返す値の全量。 */
+    oscStates: (states: OscState[]) => void;
+  };
   /** 外へ出した窓を動かす。x と y はポインタの画面の座標、ox と oy は窓の中で掴んだ位置。 */
   win: {
     /** plain が真なら、ほかの外の窓への組み込みとホストへの戻しを見せず、そのまま動かす。 */
@@ -274,10 +305,12 @@ export type ShellApi = {
     /** ホストの窓の上へ外の窓の見出しがドラッグされてきた。行き先はホストの画面が決める。undefined で離れた。 */
     onOuterDrag: (fn: (d: OuterDrag | undefined) => void) => void;
   };
-  /** エージェントが MCP で呼ぶアプリのコマンド。メインが窓の画面へ 1 つずつ渡す。 */
+  /** エージェントが MCP で呼ぶアプリのコマンドと、機器の入力。メインが窓の画面へ 1 つずつ渡す。 */
   commands: {
     /** 載せたアプリとそのコマンドを、ホストを通してサーバーへ知らせる。サーバーはこれで命令の表と help を作る。 */
     declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
+    /** ホストの窓に受ける葉が無かった機器の入力を、外へ出した窓へ順に回す。外の窓が無ければ undefined。 */
+    relay: (command: string, args: Record<string, unknown>, device: NonNullable<AgentCommandCall['device']>) => Promise<CommandOutcome | undefined>;
     /** command は「<アプリの id>.<id>」。fn の答えを、ホストがサーバーへ返す。 */
     onCall: (fn: (call: AgentCommandCall) => CommandOutcome) => void;
   };

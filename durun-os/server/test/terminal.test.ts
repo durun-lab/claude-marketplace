@@ -14,8 +14,7 @@ import type { BusMessage, PtyPatch, PtySnapshot } from '../src/protocol.ts';
 import { createTerminals, ptyResource, type PtySpawn, trimTail } from '../src/terminals.ts';
 import { markOf, turnsAfter } from '../src/turns.ts';
 import { createWriters, WriterBusy } from '../src/writers.ts';
-
-const tick = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
+import { createWatch, tick } from './watch.ts';
 
 type FakePty = { file: string; args: string[]; cwd: string; pid: number; written: string[]; sizes: [number, number][]; emit: (d: string) => void; exit: (code: number) => void };
 
@@ -42,7 +41,9 @@ const fakeSpawn = () => {
 test('出力の流し直し: 葉がつなぎ直すと、覚えている末尾が全量で届き、続きは差分で届く。終わりも差分で届く', async () => {
   const bus = createBus({ epoch: 'e' });
   const got: BusMessage[] = [];
-  bus.connect((m) => void got.push(m));
+  const { changed, until } = createWatch();
+  bus.connect((m) => void (got.push(m), changed()));
+  const outputs = () => got.filter((m): m is Extract<BusMessage, { kind: 'delta' }> => m.kind === 'delta' && m.resource === ptyResource('t1'));
   const fake = fakeSpawn();
   const terminals = createTerminals({ bus, spawn: fake.spawn, newId: () => 't1', flushMs: 1, tailChars: 16 });
   const info = terminals.open({ file: 'cmd.exe', args: [], cwd: '/w', env: {}, cols: 80, rows: 24, title: 'cmd.exe' });
@@ -51,12 +52,11 @@ test('出力の流し直し: 葉がつなぎ直すと、覚えている末尾が
   fake.spawned[0].emit('line-2\r\n');
   // まだ差分で流していない分は全量に入れない。全量を読んだ葉は、その後の差分で受け取る。
   assert.equal((bus.snapshot(ptyResource('t1'))?.value as PtySnapshot).output, '');
-  await tick(5);
+  await until(() => outputs().length >= 1);
   // 細かく届いた出力は 1 つの差分にまとまる。
-  const deltas = got.filter((m): m is Extract<BusMessage, { kind: 'delta' }> => m.kind === 'delta' && m.resource === ptyResource('t1'));
-  assert.deepEqual(deltas.map((d) => d.patch), [{ data: 'line-1\r\nline-2\r\n' }]);
+  assert.deepEqual(outputs().map((d) => d.patch), [{ data: 'line-1\r\nline-2\r\n' }]);
   fake.spawned[0].emit('line-3-is-long\r\n');
-  await tick(5);
+  await until(() => outputs().length >= 2);
   // 葉を閉じて開き直した。全量は末尾 16 文字で、行の途中から始めない。
   const snap = bus.snapshot(ptyResource('t1'))?.value as PtySnapshot;
   assert.equal(snap.output, 'line-3-is-long\r\n');
@@ -151,6 +151,14 @@ const setup = (o: { dataDir?: string; writerAlive?: boolean; gone?: boolean } = 
   const claude = join(dir, 'claude');
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: claude }, home: dir };
   const bus = createBus({ epoch: 'e' });
+  const { changed, until } = createWatch();
+  bus.connect(() => changed());
+  /** 一覧の差分で最後に知らせた書き手。端末の終わりの後始末は、この知らせで終わる。 */
+  const writers = new Map<string, string | undefined>();
+  bus.connect((m) => {
+    if (m.kind === 'delta' && m.resource === 'conversations') for (const c of (m.patch as { upsert: Conversation[] }).upsert) writers.set(c.id, c.writer);
+  });
+  const handedBack = (id: string) => until(() => writers.get(id) === 'none');
   const log: string[] = [];
   const fake = fakeDriver(log);
   const pty = fakeSpawn();
@@ -172,7 +180,7 @@ const setup = (o: { dataDir?: string; writerAlive?: boolean; gone?: boolean } = 
   });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
   const get = async (id: string) => ((await call('GET', '/api/host/conversations')).body as Conversation[]).find((c) => c.id === id)!;
-  return { dir, claude, service, call, get, log, pty, terminals, commands, state, ...fake };
+  return { dir, claude, service, call, get, handedBack, log, pty, terminals, commands, state, ...fake };
 };
 
 /** 持つ会話を作り、1 ターン終えて入力待ちにする。 */
@@ -217,7 +225,7 @@ test('受け渡し: 持つセッションが止まり終えてから durun-os �
 
   // TUI が終わると none に戻り、持つ会話になる。その時点では SDK を起動しない。
   s.pty.spawned[0].exit(0);
-  await tick();
+  await s.handedBack(c.id);
   const after = await s.get(c.id);
   assert.equal(after.ownership, 'owned');
   assert.equal(after.writer, 'none');
@@ -242,25 +250,27 @@ test('受け渡し: 作業中と、送っていない発言があるときは端
   s.service.close();
 });
 
-test('ターン: 移した直後に TUI が足した行は数えず、一覧の並びを動かさない。端末で打った発言があれば動かす', async () => {
+test('ターン: 移した直後に TUI が足した行は数えず、一覧の並びを動かさない。端末で打った発言があれば動かす', async (t) => {
+  // updatedAt を比べるので、時刻は偽の時計で進める。
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 6) });
   const s = setup();
   const c = await idleOwned(s);
   const path = transcriptPath(s.claude, s.dir, c.claudeSessionId);
   await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'terminal' });
   const handed = (await s.get(c.id)).updatedAt;
   appendFileSync(path, resumeNoise(1));
-  await tick(5);
+  t.mock.timers.tick(5);
   s.pty.spawned[0].exit(0);
-  await tick();
+  await s.handedBack(c.id);
   assert.equal((await s.get(c.id)).updatedAt, handed);
 
   await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'terminal' });
   const handed2 = (await s.get(c.id)).updatedAt;
   appendFileSync(path, resumeNoise(2));
   appendFileSync(path, `${JSON.stringify({ type: 'user', uuid: 'u2', parentUuid: '2-me', timestamp: '2026-12-06T00:02:00Z', message: { role: 'user', content: '端末で打った' } })}\n`);
-  await tick(5);
+  t.mock.timers.tick(5);
   s.pty.spawned[1].exit(0);
-  await tick();
+  await s.handedBack(c.id);
   assert.ok((await s.get(c.id)).updatedAt > handed2);
   s.service.close();
 });

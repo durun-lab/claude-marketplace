@@ -10,6 +10,7 @@ import { createBus } from '../src/bus.ts';
 import { contextCommands } from '../src/contextCommands.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import type { BusMessage } from '../src/protocol.ts';
+import { createWatch } from './watch.ts';
 
 /** 起動の数と、流した発言を数える偽の driver。emit で好きな事実を返させる。 */
 const fakeDriver = () => {
@@ -30,15 +31,15 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'conv-'))) => {
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: claude }, home: dir };
   const bus = createBus({ epoch: 'e' });
   const got: BusMessage[] = [];
-  bus.connect((m) => void got.push(m));
+  const { changed, until } = createWatch();
+  bus.connect((m) => void (got.push(m), changed()));
   const fake = fakeDriver();
   const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined, observed: { sessions: async () => [], records: () => [] } });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
-  return { dir, claude, bus, got, service, call, ...fake };
+  return { dir, claude, bus, got, until, service, call, ...fake };
 };
 
 const deltas = (got: BusMessage[], resource: string) => got.flatMap((m) => (m.kind === 'delta' && m.resource === resource ? [m.patch] : []));
-const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
 test('会話を始めて一覧と履歴を読むだけでは、claude を起動しない', async () => {
   const s = setup();
@@ -101,7 +102,8 @@ test('送ると起動し、発言を流し、書き途中をまとめて update 
   l.emit({ kind: 'init', claudeSessionId: c.claudeSessionId });
   l.emit({ kind: 'accepted', uuid: d.item ?? '' });
   for (const text of ['こ', 'こん', 'こんに']) l.emit({ kind: 'item', item: { id: 'msg_1', kind: 'assistant', at: 1, parts: [{ type: 'text', text }], draft: true } });
-  await settle();
+  // 書き途中はまとめてから流すので、差分が届くのを待ってから確定させる。
+  await s.until(() => JSON.stringify(deltas(s.got, `conversation/${c.id}`)).includes('"msg_1"'));
   l.emit({ kind: 'item', item: { id: 'msg_1', kind: 'assistant', at: 1, parts: [{ type: 'text', text: 'こんにちは' }] } });
   l.emit({ kind: 'result', ok: true });
 

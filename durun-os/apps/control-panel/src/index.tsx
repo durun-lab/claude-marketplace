@@ -7,6 +7,7 @@ import {
   type AppModule,
   type AuthHost,
   type AuthManage,
+  type BindingsHost,
   defineApp,
   Heading,
   IconGrid,
@@ -14,7 +15,6 @@ import {
   LinkButton,
   MenuBar,
   type SettingCategory,
-  type SettingSchema,
   type SettingsHost,
   SplitView,
   StatusBar,
@@ -22,9 +22,11 @@ import {
   Toolbar,
 } from '@durun-os/sdk';
 import { AuthSection } from './auth.tsx';
+import { BINDING_HELP } from './bindingForm.tsx';
+import { BindingsSection } from './bindings.tsx';
 import { Field } from './fields.tsx';
 
-const manifest = defineApp({ id: 'control-panel', title: 'コントロール パネル', icon: '🛠️', capabilities: ['settings', 'storage', 'auth', 'auth.manage'], stateVersion: 1, defaultSize: [640, 460],
+const manifest = defineApp({ id: 'control-panel', title: 'コントロール パネル', icon: '🛠️', capabilities: ['settings', 'storage', 'auth', 'auth.manage', 'bindings'], stateVersion: 1, defaultSize: [640, 460],
   commands: [{ id: 'back', title: '分野から戻る', args: [] }],
 });
 
@@ -32,6 +34,9 @@ const ROOT = 'コントロール パネル';
 
 /** 設定のスキーマに載らない分野。項目は部品ではなく、秘密の一覧と登録の欄になる。 */
 const AUTH_CATEGORY: SettingCategory = { id: 'auth', title: '認証情報', icon: '🔑' };
+
+/** 割り当ても、項目ではなく一覧と編集の欄になる。 */
+const BINDINGS_CATEGORY: SettingCategory = { id: 'bindings', title: '割り当て', icon: '⌨️' };
 
 /** classic は全部の項目をカテゴリの見出しで区切って 1 枚に並べる表示。 */
 type PanelState = { view: 'category' | 'classic'; category?: string };
@@ -59,15 +64,17 @@ const useTick = (subscribe: (fn: () => void) => void): void => {
   useEffect(() => subscribe(() => setTick((t) => t + 1)), []);
 };
 
-type Host = { settings: SettingsHost; auth: AuthHost & AuthManage };
+type Host = { settings: SettingsHost; auth: AuthHost & AuthManage; bindings: BindingsHost };
 
-const categoriesOf = (host: Host): SettingCategory[] => [...host.settings.categories(), AUTH_CATEGORY];
+const categoriesOf = (host: Host): SettingCategory[] => [...host.settings.categories(), BINDINGS_CATEGORY, AUTH_CATEGORY];
 
 type OnActive = (key: string | undefined) => void;
 
 const Fields = ({ host, category, onActive }: { host: Host; category: string; onActive: OnActive }) =>
   category === AUTH_CATEGORY.id ? (
     <AuthSection auth={host.auth} />
+  ) : category === BINDINGS_CATEGORY.id ? (
+    <BindingsSection bindings={host.bindings} onActive={onActive} />
   ) : (
     <div class="control-panel-fields">
       {host.settings
@@ -114,19 +121,21 @@ const Body = ({ host, model, onActive }: { host: Host; model: Model; onActive: O
   );
 };
 
+type Help = { title: string; help?: string };
+
 /** 操作中の項目のヘルプ。何も操作していないか、help を持たない項目なら出さない。 */
-const HelpBox = ({ schema }: { schema?: SettingSchema }) =>
-  schema?.help ? (
-    <TaskBox title={schema.title}>
-      <p class="ui-taskbox-text">{schema.help}</p>
+const HelpBox = ({ item }: { item?: Help }) =>
+  item?.help ? (
+    <TaskBox title={item.title}>
+      <p class="ui-taskbox-text">{item.help}</p>
     </TaskBox>
   ) : null;
 
-const SidePane = ({ host, model, current, active }: { host: Host; model: Model; current?: SettingCategory; active?: SettingSchema }) => {
+const SidePane = ({ host, model, current, active }: { host: Host; model: Model; current?: SettingCategory; active?: Help }) => {
   const classic = model.get().view === 'classic';
   return (
     <>
-      <HelpBox schema={active} />
+      <HelpBox item={active} />
       <TaskBox title={ROOT}>
         <LinkButton onClick={() => model.setView(classic ? 'category' : 'classic')}>{classic ? 'カテゴリの表示に切り替える' : 'クラシック表示に切り替える'}</LinkButton>
       </TaskBox>
@@ -148,14 +157,17 @@ const SidePane = ({ host, model, current, active }: { host: Host; model: Model; 
 const View = ({ host, model }: { host: Host; model: Model }) => {
   useTick(model.subscribe);
   useTick(host.settings.onChange);
+  useTick(host.bindings.onChange);
   const s = model.get();
   const categories = categoriesOf(host);
   const cat = categories.find((c) => c.id === s.category);
   const classic = s.view === 'classic';
   const [activeKey, onActive] = useState<string | undefined>();
   // 見えていない分野の項目のヘルプは出さない（分野を移ると行ごと消え、focusout が来ないため）。
-  const active = host.settings.schemas().find((x) => x.key === activeKey && (classic || x.category === cat?.id));
-  const count = classic ? host.settings.schemas().length : cat ? host.settings.schemas().filter((x) => x.category === cat.id).length : categories.length;
+  const helps = [...host.settings.schemas(), ...BINDING_HELP.map((h) => ({ ...h, category: BINDINGS_CATEGORY.id }))];
+  const active = helps.find((x) => x.key === activeKey && (classic || x.category === cat?.id));
+  const count = classic ? host.settings.schemas().length : cat?.id === BINDINGS_CATEGORY.id ? host.bindings.rows().filter((r) => !r.removed).length : cat ? host.settings.schemas().filter((x) => x.category === cat.id).length : categories.length;
+  const unit = classic ? '件の設定' : cat?.id === BINDINGS_CATEGORY.id ? '件の割り当て' : cat ? '件の設定' : '個のオブジェクト';
   return (
     <div class="control-panel">
       <MenuBar
@@ -175,7 +187,7 @@ const View = ({ host, model }: { host: Host; model: Model }) => {
       <SplitView side={<SidePane host={host} model={model} current={cat} active={active} />}>
         <Body host={host} model={model} onActive={onActive} />
       </SplitView>
-      <StatusBar fields={[{ text: !classic && cat?.id === AUTH_CATEGORY.id ? AUTH_CATEGORY.title : `${count} ${classic || cat ? '件の設定' : '個のオブジェクト'}`, fill: true }]} />
+      <StatusBar fields={[{ text: !classic && cat?.id === AUTH_CATEGORY.id ? AUTH_CATEGORY.title : `${count} ${unit}`, fill: true }]} />
     </div>
   );
 };
@@ -185,13 +197,14 @@ export const controlPanelApp: AppModule<typeof manifest, PanelState> = {
   mount: (el, ctx) => {
     const model = createModel(ctx.state ?? { view: 'category' }, ctx.host.storage.save);
     render(<View host={ctx.host} model={model} />, el);
+    model.subscribe(ctx.statesChanged);
+    const canBack = (): boolean => model.get().view === 'category' && !!model.get().category;
     // 戻るは分野の画面からコントロール パネルのトップへ。トップでは効かせない。
     const back = (): boolean => {
-      const s = model.get();
-      if (s.view !== 'category' || !s.category) return false;
+      if (!canBack()) return false;
       model.home();
       return true;
     };
-    return { suspend: () => model.get(), dispose: () => render(null, el), commands: { back } };
+    return { suspend: () => model.get(), dispose: () => render(null, el), commands: { back }, states: { back: () => ({ on: canBack() }) } };
   },
 };

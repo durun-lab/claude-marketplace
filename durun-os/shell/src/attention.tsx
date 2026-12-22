@@ -1,30 +1,19 @@
-// 葉の印の写し。決めるのはメインで、ここは届いた印を枠の見出しとタスクバーに描くだけ。
+// 知らせと印を、枠の見出しとタスクバーに描く。決めるのはメインで、届いた値の写しは system の attentionClient が持つ。
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import type { LeafMark, Marks } from '@durun-os/system';
+import { attentionView, type AttentionView, type LeafMark, type Marks, onAttention } from '@durun-os/system';
 
-let marks: Marks = {};
-const listeners = new Set<() => void>();
-const set = (m: Marks): void => {
-  marks = m;
-  for (const fn of listeners) fn();
-};
-
-export const startAttention = (): void => {
-  window.shell.attention.on(set);
-  void window.shell.attention.get().then(set);
-};
-
-export const useMarks = (): Marks => {
-  const [m, setM] = useState(marks);
+const useAttention = (): AttentionView => {
+  const [v, setV] = useState(attentionView);
   useEffect(() => {
-    const fn = (): void => setM(marks);
-    listeners.add(fn);
+    const fn = (): void => setV(attentionView());
     fn();
-    return () => void listeners.delete(fn);
+    return onAttention(fn);
   }, []);
-  return m;
+  return v;
 };
+
+export const useMarks = (): Marks => useAttention().marks;
 
 const LABEL = { working: '作業中', waiting: '答え待ち' } as const;
 
@@ -52,4 +41,14 @@ export const MarkIcon = ({ icon, mark }: { icon: ComponentChildren; mark: LeafMa
 export const markTitle = (mark: LeafMark | undefined): string | undefined => {
   const parts = [mark?.state && LABEL[mark.state], mark?.alert && '見ていない知らせ'].filter(Boolean);
   return parts.length ? parts.join('・') : undefined;
+};
+
+/** 通知領域の件数（Windows のアクション センターのアイコンの数と同じ置き方）。0 件でも置き、押す場所を動かさない。 */
+export const AttentionCount = () => {
+  const { needs, working } = useAttention().list;
+  return (
+    <button type="button" class={`tray-btn tray-attention${needs.length ? ' has-needs' : ''}`} title="要対応を開く。答え待ち、エラー、見ていない返答のある会話の数" onClick={() => window.shell.attention.openInbox()}>
+      作業中 {working.length}・要対応 {needs.length}
+    </button>
+  );
 };

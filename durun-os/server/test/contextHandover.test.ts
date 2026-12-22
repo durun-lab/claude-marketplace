@@ -17,6 +17,7 @@ import { createContextStore } from '../src/contextStore.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import { createConversationStore } from '../src/conversationStore.ts';
 import type { BusMessage } from '../src/protocol.ts';
+import { createWatch, tick } from './watch.ts';
 
 type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void; closed: boolean };
 type Setup = { dir?: string; noteMs?: number; failLaunch?: () => boolean };
@@ -27,19 +28,8 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
   const renamed = new Map<string, string>();
   /** 起動と停止の順番。 */
   const order: string[] = [];
-  /** 状態が変わりうる出来事（差分、起動、発言、停止）のたびに呼ぶ。 */
-  const watchers = new Set<() => void>();
-  const changed = (): void => watchers.forEach((check) => queueMicrotask(check));
-  /** done が成り立つまで待つ。切り替えはファイルと表の読み書きを挟むので、時間では終わりを決められない。 */
-  const until = (done: () => boolean): Promise<void> =>
-    new Promise((resolve) => {
-      const check = (): void => {
-        if (!done() || !watchers.delete(check)) return;
-        resolve();
-      };
-      watchers.add(check);
-      check();
-    });
+  // 切り替えはファイルと表の読み書きを挟むので、時間では終わりを決められない。
+  const { changed, until } = createWatch();
   const driver: Driver = {
     launch: (opts, on) => {
       if (failLaunch()) throw new Error('起動の失敗');
@@ -117,8 +107,6 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
   return { until, handedOver, dir, work, launches, renamed, order, service, bus, got, call, op, conv, no, run, ok, launchOf, endTurn, begin, idle, context };
 };
 
-/** 何も起きないことを確かめる前に、積まれた処理を 1 巡させる。 */
-const tick = () => new Promise((r) => setImmediate(r));
 const HUMAN = { kind: 'human' } as const;
 
 test('会話が自分で handover を呼ぶと、ターンの終わりに前の会話が止まり、止まり終えてから次の会話が引き継ぎ書で始まる', async () => {

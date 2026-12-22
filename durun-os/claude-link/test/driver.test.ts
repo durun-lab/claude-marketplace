@@ -33,7 +33,8 @@ const fakeQuery = () => {
   return { query, seen };
 };
 
-const settle = () => new Promise((r) => setTimeout(r, 10));
+/** 偽の query は Promise だけで進むので、積まれた処理を 1 巡させれば出尽くす。 */
+const settle = () => new Promise((r) => setImmediate(r));
 
 test('起動の引数: PATH の claude、発言を返させる引数、利用者の設定、決めておいた id', async () => {
   const { query, seen } = fakeQuery();
@@ -310,7 +311,7 @@ test('アカウントを起動に渡し、身元を起動と上限の知らせ�
   createDriver({ query, platform, exists }).launch({ conversation: 'c1', claudeSessionId: 'cs1', resume: true, cwd: '/w', account: { kind: 'profile', dir: '/acc/1' } }, (e) => events.push(e));
   await settle();
   assert.equal(seenEnv?.CLAUDE_SECURESTORAGE_CONFIG_DIR, '/acc/1');
-  assert.deepEqual(events.find((e) => e.kind === 'rateLimit'), { kind: 'rateLimit', status: 'allowed_warning', utilization: 0.8, resetsAt: 1_700_000_000_000, rateLimitType: 'five_hour' });
+  assert.deepEqual(events.find((e) => e.kind === 'rateLimit'), { kind: 'rateLimit', status: 'allowed_warning', utilization: 0.8, resetsAt: 1_700_000_000_000, rateLimitType: 'five_hour', window: 'fiveHour' });
   // 起動のときと上限の知らせのときの 2 回。exit の後に届いた答えは流さない。
   assert.equal(asked.length, 2);
   assert.deepEqual(events.find((e) => e.kind === 'identity'), { kind: 'identity', email: 'a@example.com', organization: 'org-1', plan: 'max' });

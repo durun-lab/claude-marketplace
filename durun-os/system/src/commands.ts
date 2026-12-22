@@ -1,5 +1,7 @@
 // コマンドと「入力 → コマンドと引数」の割り当て表。VS Code のコマンドと keybindings、when 句に倣う。素の TS で書く。
-import type { CommandArg, CommandDecl } from '@durun-os/sdk';
+import type { Binding, CommandArg, CommandDecl, CommandState, InputSpec, MouseButton } from '@durun-os/sdk';
+
+export type { Binding, CommandState, InputSpec, MouseButton } from '@durun-os/sdk';
 
 /** 呼び手の種別。人間以外から confirm のコマンドを呼ぶときは、呼ぶ側が人間の確認を通す。 */
 export type Caller = {
@@ -8,9 +10,6 @@ export type Caller = {
   /** 人間が確認の画面で許した呼び出し。confirm のコマンドを人間以外が呼べるのは、この印があるときだけ。 */
   confirmed?: true;
 };
-
-/** 機器やボタンへ返すコマンドの状態（Stream Deck の setState に倣う）。color は名前（red・green・blue・yellow・orange・white）か #rrggbb。 */
-export type CommandState = { on: boolean; color?: string; effect?: 'blink' | 'pulse' };
 
 /** run が false を返したら、効かなかったものとして扱う（キーを OS やページに返すため）。 */
 export type Command<C = unknown> = CommandDecl & {
@@ -25,12 +24,13 @@ export type Command<C = unknown> = CommandDecl & {
 export const checkArgs = (decl: readonly CommandArg[], args: Record<string, unknown>): string | undefined => {
   for (const a of decl) {
     const v = args[a.name];
+    const name = a.title ?? a.name;
     if (v === undefined) {
-      if (!a.optional) return `${a.name} が要ります`;
+      if (!a.optional) return `${name} が要ります`;
       continue;
     }
-    if (typeof v !== a.type || (a.type === 'number' && !Number.isFinite(v))) return `${a.name} は ${a.type} です`;
-    if (a.enum && !a.enum.includes(v as string)) return `${a.name} は ${a.enum.join('・')} のどれかです`;
+    if (typeof v !== a.type || (a.type === 'number' && !Number.isFinite(v))) return `${name} は ${a.type} です`;
+    if (a.enum && !a.enum.includes(v as string)) return `${name} は ${a.enum.join('・')} のどれかです`;
   }
   return undefined;
 };
@@ -44,16 +44,6 @@ export const scaleToRange = (value: number, from: readonly [number, number], to:
 
 // ─── 入力 ───────────────────────────────────────────────────────────────
 
-/** マウスの進む・戻るボタン（ボタン 4・5）。VS Code と同じく、キーと同じ割り当て表で扱う。 */
-export type MouseButton = 'back' | 'forward';
-
-/** 割り当て表の左辺。key はキーボード、global は OS 全体のショートカット（同じ書き方でホストが受ける）。 */
-export type InputSpec =
-  | { kind: 'key' | 'global'; key: string }
-  | { kind: 'midi'; msg: 'cc' | 'note'; number: number; channel?: number; device?: string }
-  | { kind: 'osc'; address: string }
-  | { kind: 'mouse'; button: MouseButton };
-
 /** 実際に届いた入力。value はつまみやフェーダーの値で、ボタンやキーには無い。 */
 export type InputEvent =
   | { kind: 'key' | 'global'; key: string }
@@ -63,16 +53,6 @@ export type InputEvent =
 
 /** 入力の値の範囲。MIDI は 0〜127、OSC は 0〜1（TouchOSC の既定）。 */
 const INPUT_RANGE = { midi: [0, 127], osc: [0, 1] } as const;
-
-export type Binding = {
-  input: InputSpec;
-  /** `-` を前に付けると、同じ入力の同じコマンドの前の割り当てを外す（VS Code の keybindings と同じ）。 */
-  command: string;
-  args?: Record<string, unknown>;
-  when?: string;
-  /** 入力の値を受ける引数の名前。コマンドの range に写して渡す。 */
-  valueArg?: string;
-};
 
 const KEY_ALIAS: Record<string, string> = { arrowleft: 'left', arrowright: 'right', arrowup: 'up', arrowdown: 'down', esc: 'escape', ' ': 'space' };
 const MODIFIERS = ['ctrl', 'alt', 'shift', 'meta'] as const;
@@ -200,6 +180,17 @@ const parse = (src: string): Expr => {
 
 const compiled = new Map<string, Expr | undefined>();
 
+/** when を読めない理由。読めれば undefined。 */
+export const whenError = (when: string): string | undefined => {
+  if (!when.trim()) return undefined;
+  try {
+    parse(when);
+    return undefined;
+  } catch (e) {
+    return (e as Error).message;
+  }
+};
+
 /** when を評価する。無ければ真、読めなければ偽（壊れた上書きが、効かせたくない場面で効かないように）。 */
 export const evalWhen = (when: string | undefined, keys: ContextKeys): boolean => {
   if (when === undefined || when.trim() === '') return true;
@@ -258,14 +249,16 @@ export const registerCommand = (c: Command): void => {
 
 const appKeys = new Map<string, Binding>();
 
+type AppCall<R> = (localId: string, args: Record<string, unknown>, ctx: never) => R;
+
 /**
- * アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。run は、起きている葉へ届ける配送（apps.ts）を渡す。
+ * アプリのマニフェストのコマンドを `<アプリの id>.<id>` で登録する。run は起きている葉へ届ける配送、state はその葉が返す状態（どちらも apps.ts）。
  * 宣言に key があれば、入力欄にいない間だけ効く既定の割り当てとして持つ。
  */
-export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: (localId: string, args: Record<string, unknown>, ctx: never) => boolean | string | null): void => {
+export const registerAppCommands = (appId: string, decls: readonly CommandDecl[] | undefined, run?: AppCall<boolean | string | null>, state?: AppCall<CommandState | undefined>): void => {
   for (const d of decls ?? []) {
     const id = `${appId}.${d.id}`;
-    commands.set(id, { ...d, id, run: run && ((args, ctx) => run(d.id, args, ctx as never)) });
+    commands.set(id, { ...d, id, run: run && ((args, ctx) => run(d.id, args, ctx as never)), state: state && ((args, ctx) => state(d.id, args, ctx as never)) });
     if (d.key) appKeys.set(id, { input: { kind: 'key', key: d.key }, command: id, when: '!inputFocus' });
     else appKeys.delete(id);
   }
@@ -308,11 +301,14 @@ export const runCommand = <C>(id: string, args: Record<string, unknown>, ctx: C,
 /** confirm のコマンドを人間以外が呼ぶとき、人間に確かめる口。許されたら真。 */
 export type AskConfirm = (command: Command, args: Record<string, unknown>) => Promise<boolean>;
 
+/** この画面に受ける葉が無かったコマンドを、ほかの窓の画面へ回す口。 */
+export type RelayCommand = (id: string, args: Record<string, unknown>, caller: Caller) => Promise<CommandOutcome | undefined>;
+
 /**
  * 機器（MIDI・OSC）から届いた入力を割り当て表で引き、コマンドを呼ぶ。confirm のコマンドは ask で人間に確かめてから走らせる。
- * 割り当てが無い、離す動き（値 0）、確認で断られたときは undefined。
+ * 受ける葉がこの画面に無ければ relay で外へ出した窓へ回す。割り当てが無い、離す動き（値 0）、確認で断られたときは undefined。
  */
-export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C, caller: Caller, ask: AskConfirm): Promise<CommandOutcome | undefined> => {
+export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C, caller: Caller, ask: AskConfirm, relay?: RelayCommand): Promise<CommandOutcome | undefined> => {
   const hit = resolveBinding(table, ev, keys, findCommand);
   if (!hit) return undefined;
   // ボタンの離す動き（値 0）で 2 度呼ばないため、値 0 を通すのは値を受ける割り当てだけにする。
@@ -320,13 +316,32 @@ export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: Inpu
   const c = findCommand(hit.command);
   const needsAsk = !!c?.confirm && caller.kind !== 'human';
   if (needsAsk && !(await ask(c as Command, hit.args))) return undefined;
-  return invokeCommand(hit.command, hit.args, ctx, needsAsk ? { ...caller, confirmed: true } : caller);
+  const as: Caller = needsAsk ? { ...caller, confirmed: true } : caller;
+  const outcome = invokeCommand(hit.command, hit.args, ctx, as);
+  if (outcome.ok || !outcome.noTarget || !relay) return outcome;
+  return (await relay(hit.command, hit.args, as)) ?? outcome;
 };
 
 /** 割り当て表の midi の入力 1 つと、いま機器へ映す状態。 */
 export type LedWant = { msg: 'cc' | 'note'; number: number; channel?: number; device?: string; state?: CommandState };
 
-/** midi の入力ごとに、その入力で呼ばれるコマンド（when と上書きを解決した後）の状態を引く。状態を持たないコマンドは消灯。 */
+/** 状態を引くときの引数。値を受ける引数は、いまの値が決まっていないので除く。 */
+export const stateArgs = (b: Pick<Binding, 'args' | 'valueArg'>): Record<string, unknown> => Object.fromEntries(Object.entries(b.args ?? {}).filter(([k]) => k !== b.valueArg));
+
+/** 入力で呼ばれるコマンド（when と上書きを解決した後）と、その状態。 */
+const stateFor = <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C): { hit: Resolved; state?: CommandState } | undefined => {
+  const hit = resolveBinding(table, ev, keys, findCommand);
+  if (!hit) return undefined;
+  try {
+    const state = (findCommand(hit.command) as Command<C> | undefined)?.state?.(stateArgs(hit), ctx);
+    return state ? { hit, state } : { hit };
+  } catch {
+    // 状態の評価が落ちても、ほかの点灯は映す。
+    return { hit };
+  }
+};
+
+/** midi の入力ごとに、機器へ映す状態を引く。状態を持たないコマンドは消灯。 */
 export const ledWants = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C): LedWant[] => {
   const seen = new Set<string>();
   const out: LedWant[] = [];
@@ -336,29 +351,40 @@ export const ledWants = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C
     const id = `${i.device ?? ''}|${i.msg}|${i.number}|${i.channel ?? ''}`;
     if (seen.has(id)) continue;
     seen.add(id);
-    const ev: InputEvent = { kind: 'midi', msg: i.msg, number: i.number, channel: i.channel ?? 1, value: 127, ...(i.device === undefined ? {} : { device: i.device }) };
-    const hit = resolveBinding(table, ev, keys, findCommand);
-    const c = hit && (findCommand(hit.command) as Command<C> | undefined);
-    let state: CommandState | undefined;
-    try {
-      state = hit && c?.state?.(hit.args, ctx);
-    } catch {
-      // 状態の評価が落ちても、ほかの LED は映す。
-      state = undefined;
-    }
-    out.push({ msg: i.msg, number: i.number, ...(i.channel === undefined ? {} : { channel: i.channel }), ...(i.device === undefined ? {} : { device: i.device }), state });
+    const ev: InputEvent = { kind: 'midi', msg: i.msg, number: i.number, channel: i.channel ?? 1, value: INPUT_RANGE.midi[1], ...(i.device === undefined ? {} : { device: i.device }) };
+    const { kind: _kind, ...target } = i;
+    out.push({ ...target, state: stateFor(table, ev, keys, ctx)?.state });
   }
   return out;
+};
+
+/** OSC のアドレス 1 つへ送り返す値。範囲は入力と同じ 0〜1。 */
+export type OscState = { address: string; value: number };
+
+/** 割り当て表の OSC のアドレスごとに、送り返す値を引く。値を受ける割り当ては、いまの値が分からなければ送らない（フェーダーを勝手に動かさないため）。 */
+export const oscStates = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C): OscState[] => {
+  const addresses = new Set(table.flatMap((b) => (b.input.kind === 'osc' ? [b.input.address] : [])));
+  return [...addresses].flatMap((address): OscState[] => {
+    const found = stateFor(table, { kind: 'osc', address, value: INPUT_RANGE.osc[1] }, keys, ctx);
+    const { hit, state } = found ?? {};
+    if (!hit?.valueArg) return [{ address, value: state?.value ?? (state?.on ? 1 : 0) }];
+    const range = findCommand(hit.command)?.args.find((a) => a.name === hit.valueArg)?.range;
+    return state?.value === undefined ? [] : [{ address, value: range ? scaleToRange(state.value, range, INPUT_RANGE.osc) : state.value }];
+  });
 };
 
 // ─── 割り当て表 ─────────────────────────────────────────────────────────
 
 let overrides: readonly Binding[] = [];
 
-/** 上書きの表を受け取る口。既定の表の後ろに足し、後ろが勝つ。保存や編集は呼ぶ側が持つ。 */
+/** 上書きの表を受け取る口。既定の表の後ろに足し、後ろが勝つ。保存と編集は bindings.ts とメインが持つ。 */
 export const setBindingOverrides = (list: readonly Binding[]): void => {
   overrides = list;
 };
+export const bindingOverrides = (): readonly Binding[] => overrides;
+
+/** 既定の表と、アプリが宣言した既定のキー。 */
+export const withAppKeys = (defaults: readonly Binding[]): Binding[] => [...defaults, ...appKeys.values()];
 
 /** 既定の表、アプリが宣言した既定のキー、人の上書きの順に並べる。後ろが勝つ。 */
-export const bindingTable = (defaults: readonly Binding[]): Binding[] => [...defaults, ...appKeys.values(), ...overrides];
+export const bindingTable = (defaults: readonly Binding[]): Binding[] => [...withAppKeys(defaults), ...overrides];

@@ -12,6 +12,8 @@ export const PATHS = {
   commands: '/api/host/commands',
   /** 本文は { port }。0 で OSC の受信を閉じる。 */
   osc: '/api/host/osc',
+  /** 本文は { to: 'ホスト:ポート', states: { address, value }[] }。割り当てた OSC のアドレスへ送り返す状態の全量で、to が空なら送らない。 */
+  oscStates: '/api/host/osc/states',
 } as const;
 
 export const AUTH_PATHS = {

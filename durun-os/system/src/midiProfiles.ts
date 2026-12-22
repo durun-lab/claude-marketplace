@@ -5,6 +5,8 @@ export type MidiTarget = { msg: 'cc' | 'note'; number: number };
 
 export type MidiProfile = {
   id: string;
+  /** 割り当ての device に書く名前。入力と出力のどちらのポート名にも含まれる文字にする。 */
+  match: string;
   /** この機器のポートか（使わないポートも含む）。 */
   device: (name: string) => boolean;
   /** この名前のポートを使うか。同じ機器の使わないポート（DAW 用など）は偽にする。 */
@@ -47,6 +49,7 @@ const parseHex = (color: string): [number, number, number] | undefined => {
 
 const launchpadX: MidiProfile = {
   id: 'launchpad-x',
+  match: 'LPX',
   // 2 つ目のインターフェースが LED とパッドの入出力（p.6）。Windows は MIDIIN2/MIDIOUT2 (LPX MIDI)、Mac は「LPX MIDI In/Out」、Linux は「MIDI 2」。
   // DAW 用の 1 つ目（Windows では名前が数字の無い「LPX MIDI」）は使わない。
   device: (name) => /LPX|Launchpad X/i.test(name),
@@ -69,3 +72,6 @@ const launchpadX: MidiProfile = {
 };
 
 export const MIDI_PROFILES: readonly MidiProfile[] = [launchpadX];
+
+/** ポート名がプロファイルのある機器のものなら、割り当てに書く名前。名前がその文字を含まない環境（Linux など）では使わない。 */
+export const deviceNameFor = (port: string): string | undefined => MIDI_PROFILES.find((p) => p.device(port) && port.toLowerCase().includes(p.match.toLowerCase()))?.match;

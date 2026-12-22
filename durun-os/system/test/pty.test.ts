@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import { ptyHost, ptyWatcher } from '../src/pty.ts';
 import type { PtyLink } from '../src/types.ts';
 
+/** 偽の PtyLink は Promise だけで進むので、積まれた処理を 1 巡させれば次の送信まで進む。 */
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+
 test('端末の受け手: 全量を受けるたびに画面を消して末尾から描き、続きを足す。終わりは 1 回だけ知らせる', () => {
   const log: string[] = [];
   const w = ptyWatcher({ data: (d) => log.push(`data ${d}`), exit: (c) => log.push(`exit ${c}`), reset: () => log.push('reset') });
@@ -27,11 +30,11 @@ test('端末のキー入力は、前の送信が終わってから次を送り�
   const host = ptyHost(link, { watch: () => undefined });
   host.write('t', 'a');
   host.write('t', 'b');
-  await new Promise((r) => setTimeout(r, 5));
+  await tick();
   assert.equal(waits.length, 1);
   waits[0]();
-  await new Promise((r) => setTimeout(r, 5));
+  await tick();
   waits[1]();
-  await new Promise((r) => setTimeout(r, 5));
+  await tick();
   assert.deepEqual(sent, ['a', 'b']);
 });

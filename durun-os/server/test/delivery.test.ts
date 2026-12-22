@@ -9,6 +9,7 @@ import type { Conversation, Delivery, HistoryPage } from '@durun-os/sdk/sessions
 import { createBus } from '../src/bus.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import type { BusMessage } from '../src/protocol.ts';
+import { createWatch, tick } from './watch.ts';
 
 const fakeDriver = () => {
   const launches: { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void }[] = [];
@@ -28,7 +29,8 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'deliv-')), holdReason?: (id: st
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: claude }, home: dir };
   const bus = createBus({ epoch: 'e' });
   const got: BusMessage[] = [];
-  bus.connect((m) => void got.push(m));
+  const { changed, until } = createWatch();
+  bus.connect((m) => void (got.push(m), changed()));
   const fake = fakeDriver();
   const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined, observed: { sessions: async () => [], records: () => [] }, ...(holdReason ? { holdReason } : {}) });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
@@ -39,10 +41,8 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'deliv-')), holdReason?: (id: st
     await service.prepareResource(`deliveries/${id}`);
     return (bus.snapshot(`deliveries/${id}`)?.value as Delivery[]).map((d) => d.state);
   };
-  return { dir, claude, bus, got, service, call, start, send, stored, ...fake };
+  return { dir, claude, bus, got, until, service, call, start, send, stored, ...fake };
 };
-
-const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 /** Claude Code が書く会話ログの代わり。uuid を持つ行だけを置く。 */
 const writeLog = (s: { dir: string; claude: string }, c: Conversation, uuids: string[]): void => {
@@ -62,16 +62,15 @@ test('送信は queued から writing、ストリームで accepted、会話ロ�
   assert.equal(d.state, 'queued');
   const item = d.item ?? '';
   s.launches[0].emit({ kind: 'accepted', uuid: item });
-  await settle();
   assert.deepEqual(deliveryStates(s.got, c.id), ['queued', 'writing', 'accepted']);
   // ストリームに返っただけでは recorded にしない。会話ログに載ったときだけ。
   s.launches[0].emit({ kind: 'result', ok: true });
-  await settle();
+  // 会話ログが無いので照合はファイルを読まず、積まれた処理が 1 巡すれば済んでいる。
+  await tick();
   assert.equal(deliveryStates(s.got, c.id).at(-1), 'accepted');
   writeLog(s, c, [item]);
   s.launches[0].emit({ kind: 'result', ok: true });
-  await settle();
-  assert.equal(deliveryStates(s.got, c.id).at(-1), 'recorded');
+  await s.until(() => deliveryStates(s.got, c.id).at(-1) === 'recorded');
   assert.deepEqual(await s.stored(c.id), ['recorded']);
   s.service.close();
 });
@@ -83,12 +82,10 @@ test('確認待ちの間の送信は held で待たせ、確認が済んだら�
   const l = s.launches[0];
   l.emit({ kind: 'ask', pending: { id: 't1', kind: 'permission', tool: 'Bash', input: {} } });
   const d = await s.send(c.id, 'k2', 'つぎ');
-  await settle();
   // 確認待ちに自由文を流すと答えとして使われるので、流さない。
   assert.deepEqual(l.sent.map((m) => m.text), ['やあ']);
   assert.equal(deliveryStates(s.got, c.id).at(-1), 'held');
   l.emit({ kind: 'askEnd', id: 't1' });
-  await settle();
   assert.deepEqual(l.sent.map((m) => m.text), ['やあ', 'つぎ']);
   assert.equal(l.sent[1].uuid, d.item);
   s.service.close();
@@ -130,7 +127,6 @@ test('起こし直したとき、会話ログに無ければ resume してから
   const c = await first.start();
   const d = await first.send(c.id, 'k1', '本文');
   first.launches[0].emit({ kind: 'accepted', uuid: d.item ?? '' });
-  await settle();
   first.service.close();
 
   const second = setup(first.dir);
@@ -146,14 +142,14 @@ test('claude が起動しないまま終わったら failed にして、理由�
   const c = await s.start();
   const d = await s.send(c.id, 'k1', '消えない本文');
   s.launches[0].emit({ kind: 'exit', error: 'PATH に claude が見つかりません' });
-  await settle();
+  await s.until(() => deliveryStates(s.got, c.id).at(-1) === 'failed');
   const last = (s.bus.snapshot(`deliveries/${c.id}`)?.value as Delivery[]).at(-1);
   assert.deepEqual(last, { clientId: 'k1', state: 'failed', item: d.item, reason: 'PATH に claude が見つかりません' });
   const quiet = setup();
   const c2 = await quiet.start();
   await quiet.send(c2.id, 'k2');
   quiet.launches[0].emit({ kind: 'exit' });
-  await settle();
+  await quiet.until(() => deliveryStates(quiet.got, c2.id).at(-1) === 'failed');
   assert.equal((quiet.bus.snapshot(`deliveries/${c2.id}`)?.value as Delivery[])[0].reason, 'claude が起動しないまま終了しました');
   s.service.close();
   quiet.service.close();
@@ -164,7 +160,8 @@ test('サーバーを止めたときの exit は failed にしない', async () 
   const c = await s.start();
   await s.send(c.id, 'k1');
   s.service.close();
-  await settle();
+  // 止めた後の exit は受け取った所で捨てるので、積まれた処理が 1 巡すれば failed にする道は残らない。
+  await tick();
   assert.deepEqual(deliveryStates(s.got, c.id), ['queued', 'writing']);
 });
 

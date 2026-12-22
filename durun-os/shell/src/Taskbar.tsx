@@ -2,13 +2,14 @@
 import { useEffect, useState } from 'preact/hooks';
 import { StartButton, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
 import { activeWorkspace, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus, taskOrder, windowContext } from '@durun-os/system';
-import { MarkIcon, markTitle, useMarks } from './attention.tsx';
+import { AttentionCount, MarkIcon, markTitle, useMarks } from './attention.tsx';
 import { useContextNames } from './contextNames.ts';
 import { dispatch, iconOf, markSwitch, titleOf, useSetting } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
 import { run } from './commands.ts';
 import { frameMenu, workspaceMenu } from './menus.ts';
 import { StartPanel } from './StartPanel.tsx';
+import { UsageTray } from './UsageTray.tsx';
 
 const SERVER_LABEL: Record<ServerStatus['state'], string> = { connected: 'サーバー: 貸し出し可', 'no-token': 'サーバー: トークン無し', unsupported: 'サーバー: 貸し出しに未対応', offline: 'サーバー: 未接続' };
 const MINUTE_MS = 60_000;
@@ -138,6 +139,7 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
         <Pager doc={doc} />
         <Tasks doc={doc} />
         <Tray className="tray">
+          <AttentionCount />
           <button type="button" class="tray-btn" title="元に戻す（Ctrl+Z）" disabled={!history.canUndo} onClick={() => dispatch({ type: 'undo' })}>
             ↶
           </button>
@@ -150,6 +152,7 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
           <span>
             {metrics.memoryMb}MB / {metrics.processes}
           </span>
+          <UsageTray />
           <Clock />
         </Tray>
       </TaskbarBar>

@@ -3,7 +3,7 @@
 import { app, type BrowserWindow, nativeImage, Notification } from 'electron';
 import type { Conversation } from '@durun-os/sdk';
 import type { BusMessage, ResourceSnapshot } from '@durun-os/server/protocol';
-import { type AttentionSummary, conversationIntent, createAttention, type Marks, type Notice, type NotifyMode, outerOfLeaf, revealLeaf, targetLeaf } from '@durun-os/system/attention';
+import { type AttentionSummary, type AttentionView, conversationIntent, createAttention, emptyAttention, inboxLeaf, type Notice, type NotifyMode, openInboxAction, outerOfLeaf, revealLeaf, targetLeaf } from '@durun-os/system/attention';
 import { createBusClient } from '@durun-os/system/bus';
 import { frontLeaves } from '@durun-os/system/layout';
 import type { LayoutAction, LayoutDoc } from '@durun-os/system/types';
@@ -28,7 +28,7 @@ type Patch = { upsert: Conversation[]; remove: string[] };
 const NOTIFY_MODES: readonly NotifyMode[] = ['unseen', 'always', 'off'];
 
 export const createAttentionHost = (d: Deps) => {
-  let marks: Marks = {};
+  let current: AttentionView = emptyAttention();
   let summary: AttentionSummary = { working: 0, waiting: 0, alert: 0, needs: 0 };
   let list = new Map<string, Conversation>();
   let loaded = false;
@@ -56,7 +56,7 @@ export const createAttentionHost = (d: Deps) => {
   const flash = (): void => {
     const want = new Set<BrowserWindow>();
     const on = d.setting('notify.flash') !== false;
-    for (const [leaf, m] of Object.entries(marks)) {
+    for (const [leaf, m] of Object.entries(current.marks)) {
       const w = on && m.alert ? windowOf(leaf) : undefined;
       if (w) want.add(w);
     }
@@ -80,20 +80,25 @@ export const createAttentionHost = (d: Deps) => {
     }, badgePlan(summary));
   };
 
-  const reveal = async (id: string): Promise<void> => {
-    const c = list.get(id);
-    // 片付けた窓の中に会話の葉があるので、先に配置を戻してから探す。
-    if (c?.context) await d.openContext(c.context);
-    const doc = d.doc();
-    const leaf = targetLeaf(doc, id);
-    if (leaf) for (const a of revealLeaf(doc, leaf).actions) d.apply(a);
-    else if (c) d.apply({ type: 'openIntent', intent: conversationIntent(c) });
+  /** 葉を見える所へ出し、載せている OS の窓を前に出す。葉が無ければ open で開く。 */
+  const front = (leaf: string | undefined, open: LayoutAction | undefined): void => {
+    if (leaf) for (const a of revealLeaf(d.doc(), leaf).actions) d.apply(a);
+    else if (open) d.apply(open);
     const w = leaf ? windowOf(leaf) : d.host();
     if (!alive(w)) return;
     if (w.isMinimized()) w.restore();
     w.show();
     w.focus();
   };
+
+  const reveal = async (id: string): Promise<void> => {
+    const c = list.get(id);
+    // 片付けた窓の中に会話の葉があるので、先に配置を戻してから探す。
+    if (c?.context) await d.openContext(c.context);
+    front(targetLeaf(d.doc(), id), c && { type: 'openIntent', intent: conversationIntent(c) });
+  };
+
+  const openInbox = (): void => front(inboxLeaf(d.doc()), openInboxAction(d.doc()));
 
   const notify = (n: Notice): void => {
     console.log(`notify ${n.kind} ${n.conversation}`);
@@ -110,10 +115,10 @@ export const createAttentionHost = (d: Deps) => {
 
   const att = createAttention({
     notify,
-    publish: (m, s) => {
-      marks = m;
+    publish: (v, s) => {
+      current = v;
       summary = s;
-      d.broadcast('attention', marks);
+      d.broadcast('attention', current);
       badge();
       flash();
     },
@@ -163,8 +168,9 @@ export const createAttentionHost = (d: Deps) => {
       bus.handle(m);
     },
     view,
-    marks: (): Marks => marks,
+    current: (): AttentionView => current,
     conversation: (id: string): Conversation | undefined => list.get(id),
     reveal,
+    openInbox,
   };
 };

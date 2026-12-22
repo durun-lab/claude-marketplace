@@ -1,5 +1,5 @@
 // シェルからコマンドを呼ぶ窓口と、キーボードの入力を割り当て表へ通す入口。
-import { activeWorkspace, appOf, apps, bindingTable, type Caller, chordOf, type ContextKeys, DEFAULT_BINDINGS, frontLeaves, invokeCommand, resolveBinding, findCommand, runCommand, type MouseButton, type SystemCtx } from '@durun-os/system';
+import { activeWorkspace, appOf, apps, type Caller, chordOf, type ContextKeys, currentBindings, frontLeaves, invokeCommand, offerInput, offerKey, resolveBinding, findCommand, runCommand, type MouseButton, type SystemCtx } from '@durun-os/system';
 import { dispatch, markSwitch, outerWin, shellState } from './ctx.ts';
 
 /** マウスの進む・戻るを処理している間だけ、マウスの下の葉を持つ。 */
@@ -30,7 +30,9 @@ export const contextKeysFor = (target: EventTarget | null): ContextKeys => {
 
 /** キーを割り当て表で引いてコマンドを呼ぶ。効いたら真（呼び元が既定の動きを止める）。 */
 export const handleKey = (e: KeyboardEvent): boolean => {
-  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'key', key: chordOf(e) }, contextKeysFor(e.target), findCommand);
+  const chord = chordOf(e);
+  if (offerKey(chord)) return true;
+  const hit = resolveBinding(currentBindings(), { kind: 'key', key: chord }, contextKeysFor(e.target), findCommand);
   return !!hit && runCommand(hit.command, hit.args, systemCtx, HUMAN);
 };
 
@@ -43,8 +45,8 @@ export const handleMouse = (button: MouseButton, leafId: string | undefined, tar
   const now = Date.now();
   const dup = lastMouse.button === button && now - lastMouse.at < MOUSE_DEDUPE_MS;
   lastMouse = { button, at: now };
-  if (dup) return true;
-  const hit = resolveBinding(bindingTable(DEFAULT_BINDINGS), { kind: 'mouse', button }, contextKeysFor(target), findCommand);
+  if (dup || offerInput({ kind: 'mouse', button })) return true;
+  const hit = resolveBinding(currentBindings(), { kind: 'mouse', button }, contextKeysFor(target), findCommand);
   if (!hit) return false;
   pointer = leafId;
   try {
@@ -67,13 +69,14 @@ export const startMouseNav = (): void => {
 };
 
 /**
- * エージェントが MCP で呼ぶアプリのコマンドを受ける。どの窓の画面も受け、自分の葉だけへ届ける。
+ * エージェントが MCP で呼ぶアプリのコマンドと、外へ出した窓では、ホストの窓に受ける葉が無かった機器の入力を受ける。どの窓の画面も受け、自分の葉だけへ届ける。
  * メインがホストの窓、外の窓の順に 1 つずつ渡し、受ける葉が無い（noTarget）ときだけ次へ回す。
  * アプリの一覧はどの画面も同じなので、宣言はホストの窓の画面だけがする。
  */
 export const startAgentCommands = (): void => {
   window.shell.commands.onCall((c) => {
-    // 受けるのはアプリのコマンドだけ。システムのコマンド（edit.undo など）は MCP から呼ばせない。
+    if (c.device) return invokeCommand(c.command, c.args, systemCtx, { kind: 'device', ...c.device });
+    // エージェントから受けるのはアプリのコマンドだけ。システムのコマンド（edit.undo など）は MCP から呼ばせない。
     if (!appOf(c.command.split('.')[0] ?? '')) return { ok: false, reason: `コマンド ${c.command} はありません。` };
     return invokeCommand(c.command, c.args, systemCtx, { kind: 'agent', id: c.sessionId });
   });

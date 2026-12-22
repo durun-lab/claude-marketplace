@@ -1,8 +1,10 @@
 export * from './types.ts';
 export * from './layout.ts';
-export { type LeafMark, type Marks, markUnder } from './attention.ts';
+export { type AttentionView, type LeafMark, type Marks, markUnder } from './attention.ts';
+export { attentionView, onAttention, startAttention } from './attentionClient.ts';
 export * from './apps.ts';
 export { hasConversation, taskOrder, windowContext } from './taskbar.ts';
+export { type AccountUsage, usageOf, type UsageRow, usedPercent } from './usage.ts';
 export { type DevDeps, loadDevApps, startDevReload } from './devReload.ts';
 export { DEFAULT_SUSPEND_AFTER_MS } from './lifecycle.ts';
 export * from './commands.ts';
@@ -10,6 +12,9 @@ export { describeWindows, type LeafInfo, type WindowsReport } from './describe.t
 export { DEFAULT_BINDINGS, DEFAULT_DEVICE_BINDINGS, nextDesktopName, registerSystemCommands, type SystemCtx } from './systemCommands.ts';
 export { appBusApi, type BusClient, createBusClient } from './bus.ts';
 export * from './settings.ts';
+export * from './bindings.ts';
+export { currentBindings, onBindings, startBindings } from './bindingsClient.ts';
+export { learnedInput, offerInput, offerKey } from './learn.ts';
 export * from './mouse.ts';
 export { imageUrl, onSettings, setting, startSettings } from './settingsClient.ts';
 export { MAX_COLS } from './containers.ts';

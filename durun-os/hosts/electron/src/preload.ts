@@ -79,7 +79,7 @@ const api: ShellApi = {
   reportLeaves: (counts) => ipcRenderer.send('leaves', counts),
   onMetrics: (fn) => on('metrics', fn),
   onServer: (fn) => on('server', fn),
-  attention: { get: () => invoke('attention'), on: (fn) => on('attention', fn) },
+  attention: { get: () => invoke('attention'), on: (fn) => on('attention', fn), reveal: (id) => ipcRenderer.send('attention:reveal', id), openInbox: () => ipcRenderer.send('attention:inbox') },
   onState: (fn) => {
     ipcRenderer.on('state', (_e, leafId: string, version: number, value: unknown) => fn(leafId, version, value));
   },
@@ -91,6 +91,19 @@ const api: ShellApi = {
     setImageUrl: (key, url) => invoke('settings:imageUrl', key, url),
     onChange: (fn) => on('settings', fn),
   },
+  bindings: {
+    set: (list) => ipcRenderer.send('bindings:set', list),
+    onChange: (fn) => on('bindings', fn),
+  },
+  devices: {
+    learn: (waiting) => ipcRenderer.send('learn:wait', waiting),
+    got: (input) => ipcRenderer.send('learn:got', input),
+    onWaiting: (fn) => on('learn:waiting', fn),
+    onInput: (fn) => on('learn:input', fn),
+    outerStates: (rows) => ipcRenderer.send('devices:states', rows),
+    onOuterStates: (fn) => on('devices:outerStates', fn),
+    oscStates: (states) => ipcRenderer.send('osc:states', states),
+  },
   win: {
     drag: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drag', id, x, y, ox, oy, plain),
     drop: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drop', id, x, y, ox, oy, plain),
@@ -100,6 +113,7 @@ const api: ShellApi = {
   },
   commands: {
     declare: (apps) => ipcRenderer.send('commands:declare', apps),
+    relay: (command, args, device) => ipcRenderer.invoke('command:relay', command, args, device),
     onCall: (fn) => on<AgentCommandCall & { id: string }>('command:call', ({ id, ...call }) => ipcRenderer.send('command:reply', id, fn(call))),
   },
   confirm: {
