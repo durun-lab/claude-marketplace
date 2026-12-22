@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
 import { dirKey, type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
@@ -11,6 +12,7 @@ import { createRegistry } from '../src/commands.ts';
 import { contextCommands } from '../src/contextCommands.ts';
 import { contextConversationCommands } from '../src/contextConversations.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
+import { createConversationStore } from '../src/conversationStore.ts';
 
 type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void };
 
@@ -233,4 +235,41 @@ test('送った後に開いた履歴でも、ストリームが返した発言�
   const page = s.bus.snapshot(`conversation/${b.conversation}`)?.value as HistoryPage;
   assert.deepEqual(page.items.map((i) => i.sender), [{ kind: 'agent', id: a.id }]);
   s.service.close();
+});
+
+test('起こし直した後も、start は呼び手に指定したモデルと権限で判定する', async () => {
+  const s = setup();
+  const a = await s.begin({ model: 'opus', permissionMode: 'acceptEdits' });
+  s.service.close();
+  const again = setup(s.dir);
+  await again.service.reconciled;
+  await again.refuse(a.id, 'start', { prompt: 'p', permissionMode: 'bypassPermissions' }, /自分の権限は acceptEdits/);
+  const r = await again.ok(a.id, 'start', { prompt: 'p' });
+  const { opts } = again.launchOf(r.conversation);
+  assert.deepEqual([opts.model, opts.permissionMode], ['opus', 'acceptEdits']);
+  again.service.close();
+});
+
+test('替えたモデルは起こし直した後の起動にも使い、既定に戻した指定は残らない', async () => {
+  const s = setup();
+  const a = await s.begin({ model: 'opus', permissionMode: 'plan' });
+  assert.equal((await s.call('POST', `/api/host/conversations/${a.id}/set-model`, { model: 'sonnet' })).status, 200);
+  s.service.close();
+  const again = setup(s.dir);
+  await again.service.reconciled;
+  assert.deepEqual(again.service.control.launchOf(a.id), { model: 'sonnet', permissionMode: 'plan', account: 'default' });
+  assert.equal((await again.call('POST', `/api/host/conversations/${a.id}/set-model`, { model: '' })).status, 200);
+  assert.deepEqual(again.service.control.launchOf(a.id), { permissionMode: 'plan', account: 'default' });
+  again.service.close();
+});
+
+test('指定の列が無い前からの会話の表にも、列を足して読み書きする', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE conversations (id TEXT PRIMARY KEY, claude_session_id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, labels TEXT NOT NULL DEFAULT '{}')");
+  db.prepare('INSERT INTO conversations (id, claude_session_id, cwd, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run('a', 's', '/w', '前からの会話', 1, 2);
+  const store = createConversationStore(db);
+  assert.equal(store.get('a')?.title, '前からの会話');
+  assert.deepEqual(store.launch('a'), {});
+  store.setLaunch('a', { permissionMode: 'plan' });
+  assert.deepEqual(createConversationStore(db).launch('a'), { permissionMode: 'plan' });
 });
