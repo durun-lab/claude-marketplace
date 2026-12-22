@@ -11,8 +11,10 @@ import {
   type RewindFilesResult,
   type SDKMessage,
   type SDKUserMessage,
+  type SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
+import { type CommandsFact, commandsFact, commandsOfMessage } from './commandList.ts';
 import { createWindowTracker, type UsageReport, type WindowFact } from './contextWindow.ts';
 import { claudeEnvValue, currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv } from './platform.ts';
 import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
@@ -26,7 +28,7 @@ export type { HookFact } from './hookEvents.ts';
 /** accountInfo() で聞いた身元。トークンの出どころなどは持たない。 */
 export type IdentityFact = { kind: 'identity'; email?: string; organization?: string; plan?: string };
 
-export type DriverEvent = StreamEvent | HookFact | IdentityFact | WindowFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
+export type DriverEvent = StreamEvent | HookFact | IdentityFact | WindowFact | CommandsFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
 
 /** 起動に使うアカウント。default は何も足さない。profile は置き場所を、apiKey は保管庫の鍵を渡す。 */
 export type AccountEnv = { kind: 'default' } | { kind: 'profile'; dir: string } | { kind: 'apiKey'; key: string };
@@ -90,6 +92,7 @@ export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options:
   rewindFiles: (userMessageId: string) => Promise<RewindFilesResult>;
   close: () => void;
   accountInfo?: () => Promise<AccountInfo>;
+  supportedCommands?: () => Promise<SlashCommand[]>;
   getContextUsage?: (opts: { detail: 'summary' }) => Promise<UsageReport>;
 };
 export type ForkFn = (sessionId: string, options: ForkSessionOptions) => Promise<{ sessionId: string }>;
@@ -212,7 +215,7 @@ const pump = async (q: AsyncIterable<SDKMessage>, on: (e: DriverEvent) => void, 
   const assembler = createStreamAssembler();
   try {
     for await (const m of q) {
-      const fact = factOfMessage(m);
+      const fact = factOfMessage(m) ?? commandsOfMessage(m);
       if (fact) on(fact);
       for (const e of assembler.push(m)) on(e);
       seen(m);
@@ -253,6 +256,10 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
       );
     };
     askIdentity();
+    void q.supportedCommands?.().then(
+      (list) => !exited && on(commandsFact(list)),
+      () => undefined,
+    );
     // summary は最後の応答の usage と手元の見積もりで答え、トークンを数える API を呼ばない。
     // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE は走る位置を早めるが、答えの autoCompactThreshold には入らないので、その間は尋ねない。
     const windows = createWindowTracker(() => (claudeEnvValue(platform, 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE') ? undefined : q.getContextUsage?.({ detail: 'summary' })), on);

@@ -2,7 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ConversationPlace, Sender } from '@durun-os/sdk/sessions';
+import type { Command, ConversationPlace, Sender } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   client_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, conversation TEXT NOT NULL, text TEXT NOT NULL, sender TEXT NOT NULL,
   state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS slash_commands (conversation TEXT PRIMARY KEY, dir TEXT NOT NULL, commands TEXT NOT NULL, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS places (id TEXT PRIMARY KEY, archived_at INTEGER, trashed_at INTEGER, discarded_at INTEGER);
 CREATE TABLE IF NOT EXISTS writers (
   conversation TEXT PRIMARY KEY, kind TEXT NOT NULL, pid INTEGER, started_at INTEGER NOT NULL, terminal TEXT
@@ -190,7 +191,7 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       ).run(id, id);
       db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
       db.prepare('DELETE FROM places WHERE id = ?').run(id);
-      for (const table of ['segments', 'origins', 'rewinds', 'deliveries', 'writers']) db.prepare(`DELETE FROM ${table} WHERE conversation = ?`).run(id);
+      for (const table of ['segments', 'origins', 'rewinds', 'deliveries', 'writers', 'slash_commands']) db.prepare(`DELETE FROM ${table} WHERE conversation = ?`).run(id);
       for (const s of sessions) db.prepare('INSERT OR REPLACE INTO places (id, discarded_at) VALUES (?, ?)').run(s, at);
     },
     segments: (conversation: string): SegmentRow[] => (db.prepare('SELECT * FROM segments WHERE conversation = ? ORDER BY started_at').all(conversation) as Raw[]).map(segmentOf),
@@ -231,6 +232,15 @@ export const createConversationStore = (target: string | DatabaseSync) => {
         ? db.prepare('SELECT * FROM deliveries ORDER BY created_at, rowid').all()
         : db.prepare('SELECT * FROM deliveries WHERE conversation = ? ORDER BY created_at, rowid').all(opts.conversation)) as Raw[];
       return rows.map(deliveryOf).filter((d) => opts.settled || !SETTLED.includes(d.state));
+    },
+    /** 起動したときに分かったコマンドの一覧。dir は作業フォルダの照合のキー（dirKey）。 */
+    putCommands: (conversation: string, dir: string, commands: Command[], seenAt: number): void => {
+      db.prepare('INSERT OR REPLACE INTO slash_commands VALUES (?, ?, ?, ?)').run(conversation, dir, JSON.stringify(commands), seenAt);
+    },
+    /** その会話で覚えた一覧。無ければ、同じ作業フォルダでいちばん新しく覚えたもの。 */
+    commands: (conversation: string, dir: string): Command[] => {
+      const r = db.prepare('SELECT commands FROM slash_commands WHERE conversation = ? OR dir = ? ORDER BY conversation = ? DESC, seen_at DESC LIMIT 1').get(conversation, dir, conversation) as Raw | undefined;
+      return r ? (JSON.parse(String(r.commands)) as Command[]) : [];
     },
     writer: (conversation: string): WriterRow | undefined => {
       const r = db.prepare('SELECT * FROM writers WHERE conversation = ?').get(conversation) as Raw | undefined;

@@ -134,7 +134,8 @@ export type ConversationResource = `conversation/${ConversationId}`;
 export type StartOptions = { cwd: string; prompt?: string; model?: string; permissionMode?: string; account?: AccountId };
 export type SendMessage = { clientId: string; text: string; attachments?: Attachment[] };
 export type PageOptions = { before?: number; limit?: number; leaf?: ItemId };
-export type Command = { name: string; description: string; argumentHint?: string };
+/** 会話で使えるスラッシュコマンド。スキルも含む。name は先頭の / を除いた名前で、aliases は同じコマンドの別名。 */
+export type Command = { name: string; description: string; argumentHint?: string; aliases?: string[] };
 
 /** capability sessions。読むだけで、claude を起動しない。 */
 export type SessionsHost = {
@@ -185,7 +186,7 @@ export type SessionsControl = {
   /** まだ流していない送信の本文を直す・取り消す。もう流していれば、理由を message に入れて reject する。 */
   editDelivery: (id: ConversationId, clientId: string, text: string) => Promise<Delivery>;
   cancelDelivery: (id: ConversationId, clientId: string) => Promise<Delivery>;
-  /** 一覧は覚えた値を返し、起動しない。 */
+  /** その会話か、同じ作業フォルダの会話が起動したときに覚えた一覧を返し、起動しない。まだ覚えていなければ空。 */
   commands: (id: ConversationId) => Promise<Command[]>;
   command: (id: ConversationId, name: string, args?: string) => Promise<Delivery>;
   answer: (id: ConversationId, pendingId: string, answer: PendingAnswer) => Promise<void>;

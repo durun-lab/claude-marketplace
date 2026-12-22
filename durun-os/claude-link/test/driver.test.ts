@@ -315,3 +315,21 @@ test('アカウントを起動に渡し、身元を起動と上限の知らせ�
   assert.equal(asked.length, 2);
   assert.deepEqual(events.find((e) => e.kind === 'identity'), { kind: 'identity', email: 'a@example.com', organization: 'org-1', plan: 'max' });
 });
+
+test('コマンドの一覧は、起動のついでに聞いた分と、途中で届いた commands_changed の両方を流す', async () => {
+  const row = (name: string, argumentHint = '') => ({ name, description: `${name} の説明`, argumentHint });
+  const query: QueryFn = () => {
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      await settle();
+      yield { type: 'system', subtype: 'commands_changed', commands: [row('compact'), { ...row('usage'), aliases: ['cost'] }] } as unknown as SDKMessage;
+    };
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: noRewind, close: () => undefined, supportedCommands: async () => [row('compact', '<指示>')] });
+  };
+  const events: DriverEvent[] = [];
+  const ended = new Promise<void>((r) => createDriver({ query, platform, exists }).launch(launchArgs, (e) => (events.push(e), e.kind === 'exit' && r())));
+  await ended;
+  assert.deepEqual(events.filter((e) => e.kind === 'commands'), [
+    { kind: 'commands', commands: [{ name: 'compact', description: 'compact の説明', argumentHint: '<指示>' }] },
+    { kind: 'commands', commands: [{ name: 'compact', description: 'compact の説明' }, { name: 'usage', description: 'usage の説明', aliases: ['cost'] }] },
+  ]);
+});

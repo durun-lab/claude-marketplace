@@ -49,6 +49,12 @@
 .session-chat-other > :last-child { flex: 1; }
 .session-chat-askrow { display: flex; justify-content: flex-end; }
 .session-chat-composer { display: flex; flex-direction: column; gap: 3px; padding: 4px; border-top: 1px solid var(--sep-dark); }
+.session-chat-input { position: relative; display: flex; flex-direction: column; }
+.session-chat-completion { position: absolute; z-index: 5; right: 0; bottom: 100%; left: 0; max-height: 178px; color: var(--text); }
+.session-chat-completion > .ui-list-item { gap: 8px; height: auto; padding: 1px 4px; }
+.session-chat-completion-name { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.session-chat-completion-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.7; font-size: 11px; }
+.session-chat-completion-none { padding: 3px 4px; color: var(--text-disabled); }
 .session-chat-composer-row { display: flex; align-items: center; gap: 4px; }
 .session-chat-nosend.session-chat-handed { display: flex; align-items: center; gap: 6px; color: var(--text); }
 .session-chat-handed > span { flex: 1; color: var(--text-disabled); min-width: 0; overflow-wrap: anywhere; }

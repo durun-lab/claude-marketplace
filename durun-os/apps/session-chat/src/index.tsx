@@ -2,11 +2,12 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
+import { Composer } from './composer.tsx';
 import { HandedOver, useFollowHandover } from './handover.tsx';
 import { HeldList, useDeliveries } from './held.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
 import { joinDraft, heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
-import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
+import { Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
 import { Placed, PlaceOps, ViewSelect } from './places.tsx';
 import { inView, type View } from './placesModel.ts';

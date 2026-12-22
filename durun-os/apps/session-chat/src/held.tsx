@@ -46,7 +46,7 @@ const Editor = ({ text, setText, lost, busy, save, close, toDraft }: EditorProps
   const submit = lost ? toDraft : save;
   const ready = !busy && text.trim() !== '';
   return (
-    <div class="session-chat-heldedit" onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && ready && submit()}>
+    <div class="session-chat-heldedit" onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && !e.isComposing && ready && submit()}>
       <TextArea value={text} onInput={setText} rows={3} disabled={busy} />
       <div class="session-chat-composer-row">
         <span class="session-chat-error">{lost}</span>

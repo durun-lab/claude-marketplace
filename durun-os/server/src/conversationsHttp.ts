@@ -254,6 +254,7 @@ export const createConversations = (opts: Options) => {
   const operate = async (id: string, op: string | undefined, body: () => Promise<unknown>): Promise<Reply | undefined> => {
     const b = ((await body()) ?? {}) as Record<string, unknown>;
     const str = (k: string): string | undefined => (typeof b[k] === 'string' && b[k] ? (b[k] as string) : undefined);
+    if (op === 'commands') return { status: 200, body: control.commands(id) };
     if (op === 'command') {
       const name = str('name');
       return name ? { status: 200, body: control.command(id, name, str('args')) } : { status: 400, body: { error: 'name が要ります' } };

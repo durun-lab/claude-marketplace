@@ -2,9 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
-import { createLivenessJudge, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
+import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
+import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Contexts } from './contexts.ts';
@@ -209,6 +209,10 @@ export const createConversationsControl = (deps: Deps) => {
       if (r) r.contextWindow = e.value;
       // 使用量だけの変化では、一覧の並び（updatedAt）を動かさない。
       return list?.publish(id);
+    }
+    if (e.kind === 'commands') {
+      const row = deps.store.get(id);
+      return row && deps.store.putCommands(id, dirKey(deps.platform, row.cwd), e.commands, now());
     }
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
@@ -458,6 +462,13 @@ export const createConversationsControl = (deps: Deps) => {
     requireCan(id, 'command');
     const text = `/${name.replace(/^\//, '')}${args?.trim() ? ` ${args.trim()}` : ''}`;
     return send(id, { clientId: newId(), text }, sender);
+  };
+
+  /** 覚えた一覧。起動はしない。見るだけの会話でも、同じ作業フォルダで覚えたものを返す。 */
+  const commands = (id: string): Command[] => {
+    const row = deps.store.get(id) ?? deps.observed?.get(id);
+    if (!row) throw new NotFound(id);
+    return deps.store.commands(id, dirKey(deps.platform, row.cwd));
   };
 
   const resume = (id: string): void => {
@@ -813,6 +824,7 @@ export const createConversationsControl = (deps: Deps) => {
     answer,
     interrupt,
     command,
+    commands,
     resume,
     /** 止める。動いていなければ何もしない。 */
     stop: (id: string): void => {
