@@ -137,14 +137,24 @@ export const folderTitle = (path: string): string => {
   return p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1) || p;
 };
 
-/** 保存値を読み替える。版 1 は列と欄の幅、版 2 はプレビューの幅を持たないので既定を足す。読めなければ undefined にして初期状態で開く。 */
+/** 版を上げると、前の版で書いた値がすべて migrate の確かめを通る。 */
+export const STATE_VERSION = 4;
+
+const SORT_KEYS: readonly SortKey[] = ['name', 'size', 'kind', 'mtime'];
+const isStrings = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const isSort = (v: Partial<Sort> | undefined): boolean => SORT_KEYS.includes(v?.key as SortKey) && typeof v?.desc === 'boolean';
+const isWidths = (v: Partial<ColumnWidths> | undefined): boolean => SORT_KEYS.every((k) => typeof v?.[k] === 'number');
+
+/** 保存値を読み替える。版 1 は列と欄の幅、版 2 はプレビューの幅を持たないので既定を足す。形が違えば捨てて、初期状態で開く。 */
 export const migrateState = (old: unknown, from: number): ExplorerState | undefined => {
-  const s = old as Partial<ExplorerState> | undefined;
-  if (typeof s?.path !== 'string' || !Array.isArray(s.back) || !Array.isArray(s.forward) || !s.sort) return undefined;
-  const { path, back, forward, sort } = s;
+  const s = old as Partial<ExplorerState> | null | undefined;
+  if (from < 1 || from >= STATE_VERSION) return undefined;
+  if (typeof s?.path !== 'string' || !isStrings(s.back) || !isStrings(s.forward) || !isSort(s.sort)) return undefined;
+  const { path, back, forward, sort } = s as ExplorerState;
   if (from === 1) return { path, back, forward, sort, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS, preview: DEFAULT_PREVIEW };
-  if (from === 2) return { ...(s as ExplorerState), preview: DEFAULT_PREVIEW };
-  return from === 3 ? (s as ExplorerState) : undefined;
+  const { side, widths, preview = DEFAULT_PREVIEW } = s;
+  if (typeof side !== 'number' || !isWidths(widths) || typeof preview !== 'number') return undefined;
+  return { path, back, forward, sort, side, widths: widths as ColumnWidths, preview };
 };
 
 /** フォルダ オプションの表示の値。 */

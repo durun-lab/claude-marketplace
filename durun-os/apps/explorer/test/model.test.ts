@@ -80,8 +80,14 @@ test('版 1 と版 2 の保存値は足りない幅を足して読み替え、�
   assert.deepEqual(migrateState(v1, 1), { ...v1, side: DEFAULT_SIDE, widths: DEFAULT_WIDTHS, preview: DEFAULT_PREVIEW });
   const v2 = { ...v1, side: 200, widths: DEFAULT_WIDTHS };
   assert.deepEqual(migrateState(v2, 2), { ...v2, preview: DEFAULT_PREVIEW });
-  assert.equal(migrateState({ path: 1 }, 1), undefined);
+  const v3 = { ...v2, preview: 300 };
+  assert.deepEqual(migrateState(v3, 3), v3);
   assert.equal(migrateState(v1, 9), undefined);
+  // 壊れた値と、ほかのアプリの保存値。
+  for (const broken of [null, { path: 1 }, { cwd: '/w' }, { ...v3, back: [1] }, { ...v3, sort: {} }, { ...v3, widths: {} }, { ...v3, side: '1' }, { ...v3, preview: null }]) {
+    assert.equal(migrateState(broken, 3), undefined, JSON.stringify(broken));
+  }
+  assert.equal(migrateState(v1, 2), undefined);
 });
 
 test('窓の見出しは、いまのフォルダの名前。ドライブは C:', () => {

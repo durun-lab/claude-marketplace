@@ -19,6 +19,7 @@ import {
   joinPath,
   kindLabel,
   migrateState,
+  STATE_VERSION,
   type Nav,
   NO_SELECTION,
   parentOf,
@@ -42,7 +43,7 @@ const manifest = defineApp({
   title: 'エクスプローラー',
   icon: '📁',
   capabilities: ['files', 'storage', 'settings'],
-  stateVersion: 3,
+  stateVersion: STATE_VERSION,
   defaultSize: [760, 500],
   commands: [
     { id: 'back', title: '前のフォルダへ戻る', args: [] },

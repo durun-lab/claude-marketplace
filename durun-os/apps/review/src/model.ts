@@ -32,6 +32,27 @@ export const applyRequests = (list: ReviewRequest[], p: ReviewsPatch): ReviewReq
 /** 送る前の指摘と見ている範囲。葉を休ませても失わないように覚え、target が替われば捨てる。request は、範囲を合わせ終えた頼み。 */
 export type ReviewState = { target: string; base: DiffTarget; path?: string; comments: ReviewComment[]; summary: string; request?: string; writings?: Writings };
 
+/** 版を上げると、前の版で書いた値がすべて migrate の確かめを通る。 */
+export const STATE_VERSION = 3;
+
+type Raw = Record<string, unknown>;
+const isRecord = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isOptionalString = (v: unknown): boolean => v === undefined || typeof v === 'string';
+const isTarget = (v: unknown): boolean => typeof v === 'string' && (v === 'head' || v === 'branch' || v.includes('..'));
+/** 付けた指摘も書きかけも同じ形で、書きかけだけ id が無いことがある。 */
+const isWriting = (v: unknown): boolean =>
+  isRecord(v) && isOptionalString(v.id) && typeof v.path === 'string' && (v.side === 'old' || v.side === 'new') && typeof v.line === 'number' && typeof v.text === 'string' && typeof v.body === 'string';
+const isComment = (v: unknown): boolean => isWriting(v) && typeof (v as Raw).id === 'string';
+const isWritings = (v: unknown): boolean => v === undefined || (isRecord(v) && [v.add, v.fix].every((w) => w === undefined || isWriting(w)));
+
+/** 版 1 は範囲と頼みの覚えが無いだけで、版 2 と同じ形。形が違えば捨てて、初期状態で開く。 */
+export const migrateState = (old: unknown, from: number): ReviewState | undefined => {
+  if ((from !== 1 && from !== 2) || !isRecord(old)) return undefined;
+  const ok =
+    typeof old.target === 'string' && isTarget(old.base) && isOptionalString(old.path) && Array.isArray(old.comments) && old.comments.every(isComment) && typeof old.summary === 'string' && isOptionalString(old.request) && isWritings(old.writings);
+  return ok ? (old as ReviewState) : undefined;
+};
+
 /** まだ合わせていない頼みの範囲に切り替える。書きかけの指摘があれば、行が動かないよう今の範囲のままにする。 */
 export const followRequest = (s: ReviewState, r: ReviewRequest | undefined): ReviewState => {
   if (!r || s.request === r.id) return s;
