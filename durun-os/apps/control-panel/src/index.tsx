@@ -14,7 +14,7 @@ import {
   IconItem,
   LinkButton,
   MenuBar,
-  type SettingCategory,
+  type SettingCategory, type SettingSchema,
   type SettingsHost,
   SplitView,
   StatusBar,
@@ -70,6 +70,8 @@ const categoriesOf = (host: Host): SettingCategory[] => [...host.settings.catego
 
 type OnActive = (key: string | undefined) => void;
 
+const shownSchemas = (host: Host): SettingSchema[] => host.settings.schemas().filter((s) => !s.hidden);
+
 const Fields = ({ host, category, onActive }: { host: Host; category: string; onActive: OnActive }) =>
   category === AUTH_CATEGORY.id ? (
     <AuthSection auth={host.auth} />
@@ -77,8 +79,7 @@ const Fields = ({ host, category, onActive }: { host: Host; category: string; on
     <BindingsSection bindings={host.bindings} onActive={onActive} />
   ) : (
     <div class="control-panel-fields">
-      {host.settings
-        .schemas()
+      {shownSchemas(host)
         .filter((s) => s.category === category)
         .map((s) => (
           <Field key={s.key} schema={s} settings={host.settings} onActive={onActive} />
@@ -164,9 +165,9 @@ const View = ({ host, model }: { host: Host; model: Model }) => {
   const classic = s.view === 'classic';
   const [activeKey, onActive] = useState<string | undefined>();
   // 見えていない分野の項目のヘルプは出さない（分野を移ると行ごと消え、focusout が来ないため）。
-  const helps = [...host.settings.schemas(), ...BINDING_HELP.map((h) => ({ ...h, category: BINDINGS_CATEGORY.id }))];
+  const helps = [...shownSchemas(host), ...BINDING_HELP.map((h) => ({ ...h, category: BINDINGS_CATEGORY.id }))];
   const active = helps.find((x) => x.key === activeKey && (classic || x.category === cat?.id));
-  const count = classic ? host.settings.schemas().length : cat?.id === BINDINGS_CATEGORY.id ? host.bindings.rows().filter((r) => !r.removed).length : cat ? host.settings.schemas().filter((x) => x.category === cat.id).length : categories.length;
+  const count = classic ? shownSchemas(host).length : cat?.id === BINDINGS_CATEGORY.id ? host.bindings.rows().filter((r) => !r.removed).length : cat ? shownSchemas(host).filter((x) => x.category === cat.id).length : categories.length;
   const unit = classic ? '件の設定' : cat?.id === BINDINGS_CATEGORY.id ? '件の割り当て' : cat ? '件の設定' : '個のオブジェクト';
   return (
     <div class="control-panel">

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { anchorOf, type ReviewComment, reviewMessage, sendable } from '../src/model.ts';
+import type { ReviewRequest } from '@durun-os/sdk';
+import { anchorOf, applyRequests, approveMessage, followRequest, type ReviewComment, reviewMessage, type ReviewState, sendable } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
 test('指摘はファイル名と行番号の順に並べ、書いたときの行を引用で添えて 1 通にする', () => {
-  const text = reviewMessage([c('src/b.ts', 3, '名前を直す'), c('src/a.ts', 12, '消さないで', 'old', '  keep();'), c('src/a.ts', 2, '1 行目\n2 行目')], { baseLabel: 'HEAD', summary: ' 全体に良い ' });
+  const text = reviewMessage([c('src/b.ts', 3, '名前を直す'), c('src/a.ts', 12, '消さないで', 'old', '  keep();'), c('src/a.ts', 2, '1 行目\n2 行目')], { base: 'head', baseLabel: 'HEAD', summary: ' 全体に良い ' });
   assert.equal(
     text,
     [
@@ -19,7 +20,7 @@ test('指摘はファイル名と行番号の順に並べ、書いたときの�
 });
 
 test('全体のひとことが空なら、その段を出さない。空の行は空と書く', () => {
-  const text = reviewMessage([c('a', 1, 'x', 'new', '   ')], { baseLabel: 'origin/main との分岐点', summary: '  ' });
+  const text = reviewMessage([c('a', 1, 'x', 'new', '   ')], { base: 'branch', baseLabel: 'origin/main との分岐点', summary: '  ' });
   assert.equal(text, '差分のレビューです（比べた相手: origin/main との分岐点）。指摘 1 件に対応してください。\n\n1. a:1\n   >（空の行）\n   x');
 });
 
@@ -31,4 +32,27 @@ test('消した行は比べた相手の行番号、ほかは作業ツリーの�
   assert.deepEqual(anchorOf({ kind: 'del', text: '', old: 4 }), { side: 'old', line: 4 });
   assert.deepEqual(anchorOf({ kind: 'add', text: '', new: 5 }), { side: 'new', line: 5 });
   assert.deepEqual(anchorOf({ kind: 'context', text: '', old: 3, new: 6 }), { side: 'new', line: 6 });
+});
+
+const RANGE = `${'a'.repeat(40)}..${'b'.repeat(40)}` as const;
+const request = (id: string, extra: Partial<ReviewRequest> = {}): ReviewRequest => ({ id, conversation: 'c1', context: 'k', summary: 's', base: RANGE, at: 0, ...extra });
+
+test('頼まれた範囲の答えは、範囲と、行番号がどの版のものかを添える。指摘なしでも 1 通になる', () => {
+  const where = { base: RANGE, baseLabel: 'aaaaaaa..bbbbbbb（2 コミット）', requested: true };
+  assert.equal(approveMessage(where), '頼まれた差分のレビューです（範囲: aaaaaaa..bbbbbbb（2 コミット）。行番号は範囲の終わりのコミットのもの）。指摘はありません。');
+  assert.equal(approveMessage({ base: 'head', baseLabel: 'HEAD', summary: ' 良い ' }), '差分のレビューです（比べた相手: HEAD）。指摘はありません。\n\n全体: 良い');
+  assert.match(reviewMessage([c('a', 1, 'x')], where), /^頼まれた差分のレビューです（範囲: .*指摘 1 件に対応してください。/);
+});
+
+test('頼みが届くとその範囲に切り替え、書きかけの指摘があれば今の範囲のままにする。同じ頼みでは 2 度切り替えない', () => {
+  const s: ReviewState = { target: 'c1', base: 'head', path: 'a', comments: [], summary: '' };
+  assert.deepEqual(followRequest(s, request('r1')), { ...s, base: RANGE, path: undefined, request: 'r1' });
+  assert.equal(followRequest({ ...s, comments: [c('a', 1, 'x')] }, request('r1')).base, 'head');
+  const chosen: ReviewState = { ...s, request: 'r1', base: 'branch' };
+  assert.equal(followRequest(chosen, request('r1')), chosen);
+  assert.equal(followRequest(chosen, undefined), chosen);
+});
+
+test('頼みの差分を id ごとに置き換える', () => {
+  assert.deepEqual(applyRequests([request('r1'), request('r2')], { upsert: [request('r2', { conversation: 'c2' }), request('r3')], remove: ['r1'] }).map((r) => [r.id, r.conversation]), [['r2', 'c2'], ['r3', 'c1']]);
 });

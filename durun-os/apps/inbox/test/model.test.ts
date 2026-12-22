@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AttentionItem, AttentionList, ContextSummary } from '@durun-os/sdk';
-import { ALL, applyContexts, optionsOf, rowsOf, timeText } from '../src/model.ts';
+import { ALL, applyPatch, optionsOf, rowsOf, timeText } from '../src/model.ts';
 
 const NOW = new Date(2026, 11, 23, 15, 0).getTime();
 const item = (conversation: string, kind: AttentionItem['kind'], at: number, context?: string): AttentionItem => ({ conversation, kind, at, title: conversation, body: '', ...(context ? { context } : {}) });
@@ -14,6 +14,11 @@ const list: AttentionList = {
 
 test('答え待ち、エラー、返答の順に並べ、同じ種類では新しいものを上にする', () => {
   assert.deepEqual(rowsOf(list, contexts, ALL, NOW).map((r) => [r.id, r.kind]), [['答え 2', '答え待ち'], ['答え 1', '答え待ち'], ['エラー', 'エラー'], ['返答 1', '返答']]);
+});
+
+test('頼まれたレビューは、エラーと返答の間に並べる', () => {
+  const needs = [item('返答', 'done', NOW), item('頼み', 'review', NOW), item('エラー', 'failed', NOW)];
+  assert.deepEqual(rowsOf({ needs, working: [] }, contexts, ALL, NOW).map((r) => [r.id, r.kind]), [['エラー', 'エラー'], ['頼み', 'レビュー'], ['返答', '返答']]);
 });
 
 test('コンテキストで絞る。閉じたコンテキストの会話も出し、閉じていることを添える', () => {
@@ -31,6 +36,6 @@ test('今日のものは時刻だけ、前の日のものは日付を付ける',
   assert.equal(timeText(new Date(2026, 11, 22, 9, 5).getTime(), NOW), '12/22 09:05');
 });
 
-test('コンテキストの差分を id ごとに置き換える', () => {
-  assert.deepEqual(applyContexts(contexts, { upsert: [context('k1', '検索 2')], remove: ['k3'] }).map((c) => c.name), ['依存の更新', '検索 2']);
+test('一覧の差分を id ごとに置き換える', () => {
+  assert.deepEqual(applyPatch(contexts, { upsert: [context('k1', '検索 2')], remove: ['k3'] }).map((c) => c.name), ['依存の更新', '検索 2']);
 });

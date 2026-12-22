@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, CommandState, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, CommandState, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, ReviewsHost, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { AttentionView } from './attention.ts';
 import type { CommandOutcome, OscState } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
@@ -198,6 +198,7 @@ export type ContextsLink = {
 
 /** 会話の作業フォルダの差分の HTTP の口。読むだけで、アプリの ChangesHost と同じ形。 */
 export type ChangesLink = ChangesHost;
+export type ReviewsLink = Pick<ReviewsHost, 'answer'>;
 
 /** この PC のフォルダの口。ホストのメインが fs で答え、アプリの FilesHost と同じ形。 */
 export type FilesLink = FilesHost;
@@ -241,6 +242,8 @@ export type ShellApi = {
   contexts: ContextsLink;
   /** 差分。HTTP はホストが話す。 */
   changes: ChangesLink;
+  /** 会話が頼んだレビューへの答え。HTTP はホストが話し、一覧は bus の資源で届く。 */
+  reviews: ReviewsLink;
   /** この PC のフォルダ。ホストのメインが fs で読む。 */
   files: FilesLink;
   pty: PtyLink;

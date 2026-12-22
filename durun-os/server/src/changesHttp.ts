@@ -1,5 +1,6 @@
 // 差分のレビューの HTTP の口。読むだけで、git から毎回作り直す。
-import type { DiffBase } from '@durun-os/sdk/changes';
+import type { DiffRange, DiffTarget } from '@durun-os/sdk/changes';
+import { parseRange } from './changeRange.ts';
 import { type Changes, UnknownFile } from './changes.ts';
 import { CHANGES_PATHS } from './protocol.ts';
 
@@ -7,7 +8,10 @@ type Reply = { status: number; body?: unknown };
 
 const NOT_FOUND: Reply = { status: 404, body: { error: 'not found' } };
 
-const baseOf = (v: string | null): DiffBase | undefined => (v === 'head' || v === 'branch' ? v : undefined);
+const baseOf = (v: string | null): DiffTarget | undefined => {
+  if (v === 'head' || v === 'branch') return v;
+  return v && parseRange(v) ? (v as DiffRange) : undefined;
+};
 
 /** 差分の道でなければ undefined。 */
 export const handleChanges = async (changes: Changes, method: string, url: URL): Promise<Reply | undefined> => {
@@ -15,7 +19,7 @@ export const handleChanges = async (changes: Changes, method: string, url: URL):
   const [id, sub, ...rest] = url.pathname.slice(CHANGES_PATHS.prefix.length).split('/').map(decodeURIComponent);
   const base = baseOf(url.searchParams.get('base'));
   if (!id || rest.length) return NOT_FOUND;
-  if (!base) return { status: 400, body: { error: 'base には head か branch を渡してください' } };
+  if (!base) return { status: 400, body: { error: 'base には head か branch か、省かないコミットの id 2 つの範囲を渡してください' } };
   if (sub === undefined) {
     const set = await changes.list(id, base);
     return set ? { status: 200, body: set } : NOT_FOUND;

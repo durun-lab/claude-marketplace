@@ -16,6 +16,7 @@ import { appCommands, hostApps, OS_COMMANDS, setAppCommands } from './appCommand
 import { type Caller, DURUN_OS_TOOL } from './commands.ts';
 import { contextCommands } from './contextCommands.ts';
 import { contextConversationCommands } from './contextConversations.ts';
+import { DEFAULT_LIMITS, parseContextLimits } from './contextLimits.ts';
 import { contextHandoverCommand } from './contextHandover.ts';
 import { answerCall, callHost, onHostClosed, streamHost } from './hostLink.ts';
 import { createOscReceiver, parseOscListen } from './osc.ts';
@@ -23,6 +24,7 @@ import { createOscSender, parseOscStates } from './oscOut.ts';
 import { BROWSER_COMMANDS, setLeases } from './panes.ts';
 import { AUTH_PATHS, type AuthFetchBody, BUS_PATHS, PATHS } from './protocol.ts';
 import { spawnPty } from './pty.ts';
+import { reviewCommands } from './reviewCommands.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
 import { createTerminals } from './terminals.ts';
 import { issueToken } from './token.ts';
@@ -69,9 +71,12 @@ const terminals = createTerminals({ bus, spawn: spawnPty });
 const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'http' as const, url: mcpUrl(PORT, conversation) } }, allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`] });
 const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
 const contextLook = { contexts: conversations.contexts, titleOf: conversations.titleOf, conversationOf: conversations.conversationOf, dirKey: (dir: string) => dirKey(currentPlatform(), dir) };
-const contextCmds = [...contextCommands({ ...contextLook, open: (intent, by) => callHost({ type: 'open', intent, by }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
+// 上限は設定の項目で、ホストが値を知らせる。
+let contextLimits = DEFAULT_LIMITS;
+const contextCmds = [...contextCommands({ ...contextLook, open: (call) => callHost({ type: 'open', ...call }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control, limits: () => contextLimits }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
 const osCmds = [...OS_COMMANDS, ...osWindowCommands({ contexts: conversations.contexts, call: callHost, apps: hostApps })];
-const mcp = createMcp(() => [...osCmds, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
+const reviewCmds = reviewCommands({ reviews: conversations.reviews, changes: conversations.changes });
+const mcp = createMcp(() => [...osCmds, ...contextCmds, ...reviewCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => (terminals.closeAll(), conversations.close()));
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));
@@ -155,6 +160,7 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
     const { port, scope } = parseOscListen(body);
     return void (osc.listen(port, scope), res.writeHead(204).end());
   }
+  if (path === PATHS.contextLimits) return void ((contextLimits = parseContextLimits(body, contextLimits)), res.writeHead(204).end());
   if (path === PATHS.oscStates) return void (oscOut.set(parseOscStates(body)), res.writeHead(204).end());
   if (path === PATHS.commands) return void (setAppCommands(body), res.writeHead(204).end());
   if (path.startsWith(PATHS.reply)) return void res.writeHead(answerCall(path.slice(PATHS.reply.length), body) ? 204 : 404).end();

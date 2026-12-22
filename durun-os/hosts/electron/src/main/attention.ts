@@ -1,9 +1,9 @@
 // 会話の知らせを OS へ出す。会話の一覧はバスの資源 conversations を見張り、印と知らせの決め方は system の attention に任せる。
 // 通知を押すと、その会話の葉のデスクトップへ移り、枠を手前に出し、OS の窓を前に出す（ブラウザの Notification の onclick で clients.focus するのと同じ）。
 import { app, type BrowserWindow, nativeImage, Notification } from 'electron';
-import type { Conversation } from '@durun-os/sdk';
+import type { AttentionKind, Conversation, ReviewRequest, ReviewsPatch } from '@durun-os/sdk';
 import type { BusMessage, ResourceSnapshot } from '@durun-os/server/protocol';
-import { type AttentionSummary, type AttentionView, conversationIntent, createAttention, emptyAttention, inboxLeaf, type Notice, type NotifyMode, openInboxAction, outerOfLeaf, revealLeaf, targetLeaf } from '@durun-os/system/attention';
+import { type AttentionSummary, type AttentionView, conversationIntent, createAttention, emptyAttention, inboxLeaf, type Notice, type NotifyMode, openInboxAction, outerOfLeaf, revealLeaf, reviewIntent, reviewLeaf, targetLeaf } from '@durun-os/system/attention';
 import { createBusClient } from '@durun-os/system/bus';
 import { frontLeaves } from '@durun-os/system/layout';
 import type { LayoutAction, LayoutDoc } from '@durun-os/system/types';
@@ -31,7 +31,9 @@ export const createAttentionHost = (d: Deps) => {
   let current: AttentionView = emptyAttention();
   let summary: AttentionSummary = { working: 0, waiting: 0, alert: 0, needs: 0 };
   let list = new Map<string, Conversation>();
+  let reviews = new Map<string, ReviewRequest>();
   let loaded = false;
+  let reviewsLoaded = false;
   // Electron の通知は参照が切れると押しても何も起きないので、閉じるまで持つ。
   const shown = new Set<Notification>();
   const flashing = new Set<BrowserWindow>();
@@ -91,10 +93,21 @@ export const createAttentionHost = (d: Deps) => {
     w.focus();
   };
 
-  const reveal = async (id: string): Promise<void> => {
+  /** その会話の差分の葉を出す。頼まれた範囲は葉が選ぶ。無ければ、会話の窓から開くのと同じく会話の葉の隣に開く。 */
+  const revealReview = (id: string, c: Conversation | undefined): void => {
+    if (c && !reviewLeaf(d.doc(), id)) {
+      const near = targetLeaf(d.doc(), id);
+      d.apply({ type: 'openIntent', intent: reviewIntent(c), ...(near ? { near } : {}) });
+    }
+    front(reviewLeaf(d.doc(), id), undefined);
+  };
+
+  /** kind は飛ぶ元の知らせの種類。省くと、要対応に今出している種類。 */
+  const reveal = async (id: string, kind: AttentionKind | undefined = att.kindOf(id)): Promise<void> => {
     const c = list.get(id);
     // 片付けた窓の中に会話の葉があるので、先に配置を戻してから探す。
     if (c?.context) await d.openContext(c.context);
+    if (kind === 'review') return revealReview(id, c);
     front(targetLeaf(d.doc(), id), c && { type: 'openIntent', intent: conversationIntent(c) });
   };
 
@@ -107,7 +120,7 @@ export const createAttentionHost = (d: Deps) => {
     shown.add(note);
     note.on('click', () => {
       shown.delete(note);
-      void reveal(n.conversation);
+      void reveal(n.conversation, n.kind);
     });
     note.on('close', () => shown.delete(note));
     note.show();
@@ -134,7 +147,27 @@ export const createAttentionHost = (d: Deps) => {
   let unwatch = (): void => undefined;
   const watch = (): void => {
     unwatch();
-    unwatch = bus.watch('conversations', {
+    const off = [watchConversations(), watchReviews()];
+    unwatch = () => off.forEach((fn) => fn());
+  };
+  const watchReviews = (): (() => void) => {
+    const pass = (): void => att.reviews([...reviews.values()]);
+    return bus.watch('reviews', {
+      snapshot: (v) => {
+        reviewsLoaded = true;
+        reviews = new Map((v as ReviewRequest[]).map((r) => [r.id, r]));
+        pass();
+      },
+      delta: (p) => {
+        const patch = p as ReviewsPatch;
+        for (const id of patch.remove) reviews.delete(id);
+        for (const r of patch.upsert) reviews.set(r.id, r);
+        pass();
+      },
+    });
+  };
+  const watchConversations = (): (() => void) =>
+    bus.watch('conversations', {
       snapshot: (v) => {
         loaded = true;
         list = new Map((v as Conversation[]).map((c) => [c.id, c]));
@@ -147,7 +180,6 @@ export const createAttentionHost = (d: Deps) => {
         update();
       },
     });
-  };
 
   /** 木か窓のフォーカスが変わったら、見ている葉を数え直す。 */
   const view = (): void => {
@@ -164,7 +196,7 @@ export const createAttentionHost = (d: Deps) => {
     },
     /** バスのメッセージ。最初の読みがサーバーより先で空振りしたら、つながったときに読み直す。 */
     handle: (m: BusMessage): void => {
-      if (m.kind === 'hello' && !loaded) watch();
+      if (m.kind === 'hello' && !(loaded && reviewsLoaded)) watch();
       bus.handle(m);
     },
     view,

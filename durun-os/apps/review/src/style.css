@@ -2,6 +2,12 @@
 .review-head { display: flex; flex: none; align-items: baseline; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--sep-dark); white-space: nowrap; overflow: hidden; }
 .review-title { font-weight: bold; }
 .review-root { overflow: hidden; text-overflow: ellipsis; color: var(--text-disabled); }
+/* 依頼の範囲が加わると狭い葉に収まらないので、項目を折り返す。 */
+.review-main > .ui-toolbar { flex-wrap: wrap; }
+.review-request { display: flex; flex: none; align-items: baseline; gap: 8px; max-height: 5.5em; padding: 4px 6px; border-bottom: 1px solid var(--sep-dark); background: var(--window); overflow-y: auto; }
+.review-request-name { flex: none; font-weight: bold; }
+.review-request-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-request-at { flex: none; color: var(--text-disabled); }
 .review-error { flex: none; padding: 3px 6px; color: #c00; }
 .review-body { display: flex; flex: 1; gap: 4px; min-height: 0; padding: 4px; }
 .review-files { display: flex; flex: 0 0 28%; flex-direction: column; min-width: 120px; max-width: 320px; }
