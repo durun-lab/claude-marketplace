@@ -108,3 +108,14 @@ test('印だけが並ぶ長い本文でも、木を深くせずに読み終え�
     assert.ok(depth(nodes) < 50, s);
   }
 });
+
+test('URL に見えるリンクの文が行き先と違えば、行き先のホストを添える', () => {
+  const host = (text: string): string | undefined => parseInline(text).flatMap((n) => (n.type === 'link' ? [n.host ?? '同じ'] : []))[0];
+  for (const label of ['https://github.com/a', '**github.com**', '`github.com/a`', 'HTTPS://github.com:8443', 'https://github.com を見る', 'http://']) assert.equal(host(`[${label}](https://evil.example/x)`), 'evil.example', label);
+  assert.equal(host('[github.com](https://github.com@evil.example/)'), 'evil.example');
+  for (const same of ['[https://github.com/a](https://github.com/b)', '[GitHub.com](https://github.com/)', '[例え.jp](https://例え.jp/)', '[PR 466](https://github.com/x)', '[変更した。確認する](https://github.com/x)', 'https://github.com/x', '<https://github.com/x>']) assert.equal(host(same), '同じ', same);
+});
+
+test('リンクの文の制御文字は、見える形で出す', () => {
+  same([['[git\u202Ehub\u200B](https://example.com/)', '<a https://example.com/>git\\u202Ehub\\u200B</a>']]);
+});

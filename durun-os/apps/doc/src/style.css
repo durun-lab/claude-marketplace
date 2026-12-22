@@ -32,4 +32,5 @@
 .doc-table table { width: max-content; border-collapse: collapse; }
 .doc-table :is(th, td) { max-width: 28em; padding: 3px 8px; border: 1px solid var(--sep-dark); text-align: left; vertical-align: top; }
 .doc-table th { background: var(--face); font-weight: bold; }
+.doc-link, .doc-link-host { unicode-bidi: isolate; }
 .doc-link { color: var(--link); text-decoration: underline; cursor: pointer; }

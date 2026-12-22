@@ -31,9 +31,12 @@ const InlineView = ({ node }: { node: Inline }) => {
       return <br />;
     case 'link':
       return (
-        <Link href={node.href}>
-          <Inlines nodes={node.children} />
-        </Link>
+        <>
+          <Link href={node.href}>
+            <Inlines nodes={node.children} />
+          </Link>
+          {node.host && <span class="doc-link-host">（{node.host}）</span>}
+        </>
       );
     default: {
       const Tag = node.type;

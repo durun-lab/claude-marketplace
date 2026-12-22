@@ -1,10 +1,12 @@
 // 行内の Markdown の読み手。描く木だけを返し、HTML の文字列は作らない。読めない書き方は文字のまま残す。
+import { visibleText } from '@durun-os/sdk/text';
 import { LINK_SCAN_MAX, MAX_NEST } from './limits.ts';
 
+/** link の host は、文が別の行き先に見えるときだけ付く、本当の行き先のホスト。 */
 export type Inline =
   | { type: 'text' | 'code'; text: string }
   | { type: 'strong' | 'em' | 'del'; children: Inline[] }
-  | { type: 'link'; href: string; children: Inline[] }
+  | { type: 'link'; href: string; host?: string; children: Inline[] }
   | { type: 'br' };
 
 type Delim = { type: 'delim'; mark: string; size: number; count: number; opens: boolean; closes: boolean };
@@ -26,6 +28,28 @@ export const safeUrl = (raw: string): string | undefined => {
   if (!/^https?:\/\//i.test(raw) || !URL.canParse(raw)) return undefined;
   const url = new URL(raw);
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : undefined;
+};
+
+const DOMAIN = /^(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?=[:/?#]|$)/u;
+
+const plainText = (nodes: readonly Inline[]): string => nodes.map((n) => ('text' in n ? n.text : 'children' in n ? plainText(n.children) : ' ')).join('');
+
+/** URL かドメインに見える文のホスト。見えなければ undefined、見えても URL として読めなければ空。 */
+const shownHost = (text: string): string | undefined => {
+  const s = text.trim();
+  const full = /^https?:\/\//i.test(s) ? s : DOMAIN.test(s) ? `https://${s}` : undefined;
+  if (full === undefined) return undefined;
+  return URL.canParse(full) ? new URL(full).host : '';
+};
+
+const revealed = (nodes: readonly Inline[]): Inline[] =>
+  nodes.map((n) => ('text' in n ? { ...n, text: visibleText(n.text) } : 'children' in n ? { ...n, children: revealed(n.children) } : n));
+
+/** リンクを作る。文は会話が自由に書けるので、行き先と違う URL に見せたり、見えない文字で並びを変えたりできないようにする。 */
+const linkOf = (href: string, children: readonly Inline[]): Inline => {
+  const shown = shownHost(plainText(children));
+  const { host } = new URL(href);
+  return { type: 'link', href, ...(shown === undefined || shown === host ? {} : { host }), children: revealed(children) };
 };
 
 const runLength = (text: string, at: number): number => {
@@ -70,14 +94,14 @@ const readBareUrl = (text: string, at: number): Read | undefined => {
   const href = found.length <= LINK_SCAN_MAX ? safeUrl(shown) : undefined;
   // URL として読めないひと続きは、中を読み直さずに文字で出す。
   if (!href) return { node: { type: 'text', text: found }, end: at + found.length };
-  return { node: { type: 'link', href, children: [{ type: 'text', text: shown }] }, end: at + shown.length };
+  return { node: linkOf(href, [{ type: 'text', text: shown }]), end: at + shown.length };
 };
 
 const readAngleUrl = (text: string, at: number): Read | undefined => {
   ANGLE_URL.lastIndex = at;
   const m = ANGLE_URL.exec(text);
   const href = m?.[1] && safeUrl(m[1]);
-  return m && href ? { node: { type: 'link', href, children: [{ type: 'text', text: m[1] as string }] }, end: at + m[0].length } : undefined;
+  return m && href ? { node: linkOf(href, [{ type: 'text', text: m[1] as string }]), end: at + m[0].length } : undefined;
 };
 
 /** 閉じる印が無い長さは dead に覚え、同じ長さを何度も探さない。 */
@@ -138,7 +162,7 @@ const readLink = (text: string, at: number, inLink: boolean): Read | undefined =
   const href = safeUrl(raw);
   if (!href) return { node: { type: 'text', text: text.slice(at, end + 1) }, end: end + 1 };
   const children: Inline[] = image ? [{ type: 'text', text: label || raw }] : parse(label || raw, true);
-  return { node: { type: 'link', href, children }, end: end + 1 };
+  return { node: linkOf(href, children), end: end + 1 };
 };
 
 /**
