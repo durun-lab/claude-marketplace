@@ -17,6 +17,18 @@ const pathOf = (os: Os) => (os === 'win32' ? win32 : posix);
 /** Claude Code の設定の場所。CLAUDE_CONFIG_DIR が無ければ ~/.claude。 */
 export const claudeConfigDir = (p: PlatformEnv): string => p.env.CLAUDE_CONFIG_DIR || pathOf(p.os).join(p.home, '.claude');
 
+/** Claude Code に効く環境変数の値。起動の環境と、利用者の settings.json の env を見る。プロジェクトの設定にだけある値は分からない。 */
+export const claudeEnvValue = (p: PlatformEnv, name: string, read: (path: string) => string = (f) => readFileSync(f, 'utf8')): string | undefined => {
+  try {
+    const settings = JSON.parse(read(pathOf(p.os).join(claudeConfigDir(p), 'settings.json'))) as { env?: Record<string, unknown> } | null;
+    const value = settings?.env?.[name];
+    if (value !== undefined) return String(value);
+  } catch {
+    // 設定ファイルが無いか読めなければ、起動の環境だけで決める。
+  }
+  return p.env[name];
+};
+
 const MAX_DIR_NAME = 200;
 
 // 符号付き 32 bit の積み上げ。長い名前の末尾に付ける識別子になる（Claude Code の実装に合わせた推定。外れても findTranscript が探す）。
