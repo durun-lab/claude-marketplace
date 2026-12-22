@@ -175,6 +175,12 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'compact') return void compacted.add(id);
     if (e.kind === 'hook' || e.kind === 'authFailed') return;
     if (e.kind === 'identity' || e.kind === 'rateLimit') return onAccountFact(id, e);
+    if (e.kind === 'contextWindow') {
+      const r = running.get(id);
+      if (r) r.contextWindow = e.value;
+      // 使用量だけの変化では、一覧の並び（updatedAt）を動かさない。
+      return list?.publish(id);
+    }
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
     if (e.kind === 'init') {
@@ -397,7 +403,7 @@ export const createConversationsControl = (deps: Deps) => {
 
   const stateOf = (id: string): Live | undefined => {
     const r = running.get(id);
-    if (r) return { state: r.state, writer: 'sdk', ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}) };
+    if (r) return { state: r.state, writer: 'sdk', ...(r.reason ? { reason: r.reason } : {}), ...(r.pending?.length ? { pending: r.pending } : {}), ...(r.contextWindow ? { contextWindow: r.contextWindow } : {}) };
     const error = lastExit.get(id);
     return error ? { state: 'failed', reason: error } : undefined;
   };
