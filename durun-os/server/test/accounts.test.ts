@@ -107,8 +107,6 @@ const setup = () => {
   return s;
 };
 
-const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
-
 test('始めるときに選んだアカウントで起動し、一覧に出る。無いアカウントは断る', async () => {
   const s = setup();
   const p = (await s.call('POST', '/api/host/accounts', { label: '仕事', kind: 'profile', group: 'work' })).body as Account;
@@ -167,8 +165,7 @@ test('上限に達したら送信を held にし、別のアカウントで続�
   assert.equal((await s.conv(c.id))?.account, p.id);
   const page = (await s.call('GET', `/api/host/conversations/${c.id}/history`)).body as HistoryPage;
   assert.equal(page.items.at(-1)?.kind, 'account');
-  // held だった送信が、新しいアカウントで同じ id を起動して流れる。
-  await settle();
+  // held だった送信は、切り替えの答えが返る前に、新しいアカウントで同じ id を起動して流れる。
   assert.equal(s.launches.length, 2);
   assert.deepEqual(s.launches[1].opts.account, { kind: 'profile', dir: join(s.dir, 'data', 'accounts', p.id) });
   assert.equal(s.launches[1].opts.claudeSessionId, c.claudeSessionId);
