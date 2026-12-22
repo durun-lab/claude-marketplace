@@ -23,17 +23,19 @@ export const parseLink = (args: Record<string, unknown>): LinkArgs => {
   return { url: args.url, title: args.title, claim: args.claim !== false && args.claim !== 'false' };
 };
 
-/** 担当本人と、担当が始めた会話（その先で始めた会話を含む）は、担当の代わりに進められる。 */
-const actsFor = (members: MemberRow[], actor: ConversationId, owner: ConversationId): boolean => {
+/** actor と、actor を始めた会話を順にさかのぼった列。人間が始めた会話で終わる。 */
+export const startersOf = (members: Pick<MemberRow, 'conversation' | 'startedBy'>[], actor: ConversationId): ConversationId[] => {
   const seen = new Set<ConversationId>();
   for (let id: ConversationId | undefined = actor; id !== undefined && !seen.has(id); ) {
-    if (id === owner) return true;
     seen.add(id);
     const by: Sender | undefined = members.find((m) => m.conversation === id)?.startedBy;
     id = by?.kind === 'agent' ? by.id : undefined;
   }
-  return false;
+  return [...seen];
 };
+
+/** 担当本人と、担当が始めた会話（その先で始めた会話を含む）は、担当の代わりに進められる。 */
+const actsFor = (members: MemberRow[], actor: ConversationId, owner: ConversationId): boolean => startersOf(members, actor).includes(owner);
 
 /** 参照の担当が actor の代わりの利かない会話なら、その会話を返す。actor の無い人間の操作は止めない。 */
 export const ownedElsewhere = (refs: RefRow[], members: MemberRow[], actor: ConversationId | undefined, isAway: (conversation: ConversationId) => boolean) => (refId: string): ConversationId | undefined => {

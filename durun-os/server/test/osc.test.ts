@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { test } from 'node:test';
 import { createOscReceiver, oscValue, parseOsc, parseOscListen } from '../src/osc.ts';
+import { createWatch } from './watch.ts';
 
 const str = (s: string): Buffer => Buffer.concat([Buffer.from(s), Buffer.alloc(4 - (s.length % 4))]);
 const f32 = (n: number): Buffer => {
@@ -57,7 +58,22 @@ test('ポートの読み: 0・不正な値は無効', () => {
 test('UDP で受けて、ポート 0 で閉じる', async () => {
   const got: [string, number][] = [];
   const errors: Error[] = [];
-  const rx = createOscReceiver({ onInput: (a, v) => got.push([a, v]), onError: (e) => errors.push(e) });
+  const { changed, until } = createWatch();
+  let listening = false;
+  const rx = createOscReceiver({
+    onInput: (a, v) => {
+      got.push([a, v]);
+      changed();
+    },
+    onError: (e) => {
+      errors.push(e);
+      changed();
+    },
+    onListening: () => {
+      listening = true;
+      changed();
+    },
+  });
   const probe = dgram.createSocket('udp4');
   await new Promise<void>((r) => probe.bind(0, '127.0.0.1', r));
   const port = probe.address().port;
@@ -65,10 +81,10 @@ test('UDP で受けて、ポート 0 で閉じる', async () => {
   rx.listen(port);
   const tx = dgram.createSocket('udp4');
   const send = (b: Buffer) => new Promise<void>((r) => tx.send(b, port, '127.0.0.1', () => r()));
-  await new Promise((r) => setTimeout(r, 50));
+  await until(() => listening || errors.length > 0);
   await send(message('/fader', 'f', f32(0.5)));
   await send(bundle(message('/btn', 'T'), message('/skip', 's', str('x'))));
-  for (let i = 0; i < 50 && got.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+  await until(() => got.length >= 2 || errors.length > 0);
   assert.deepEqual(got, [['/fader', 0.5], ['/btn', 1]]);
   rx.listen(0);
   assert.equal(rx.port(), 0);

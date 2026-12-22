@@ -1,7 +1,7 @@
 // サーバーとの道。起動ごとのトークンをファイルから読み、SSE でエージェントの呼び出し（ペイン、アプリのコマンド、OS の問い）を受け、HTTP で答える。
 import { readFileSync } from 'node:fs';
 import type { BrokeredResponse, SessionLite } from '@durun-os/sdk';
-import { type AppCommands, AUTH_PATHS, type AuthFetchBody, type AuthState, type HostCall, type HostReply, type LiveSession, type PaneLease, PATHS, TOKEN_HEADER } from '@durun-os/server/protocol';
+import { type AppCommands, AUTH_PATHS, type AuthFetchBody, type AuthState, type ContextLimits, type HostCall, type HostReply, type LiveSession, type PaneLease, PATHS, TOKEN_HEADER } from '@durun-os/server/protocol';
 import type { ServerStatus } from '@durun-os/system/types';
 import { readSse } from './sse.ts';
 
@@ -27,6 +27,7 @@ export const linkServer = (opts: Options) => {
   let apps: AppCommands[] | undefined;
   let osc: { port: number; scope: 'local' | 'lan' } = { port: 0, scope: 'local' };
   let oscOut: { to: string; states: { address: string; value: number }[] } = { to: '', states: [] };
+  let contextLimits: ContextLimits | undefined;
   const headers = (): Record<string, string> => ({ [TOKEN_HEADER]: token, 'content-type': 'application/json' });
 
   const post = (path: string, body: unknown): Promise<Response | undefined> => fetch(`${opts.base}${path}`, { method: 'POST', headers: headers(), body: JSON.stringify(body) }).catch(() => undefined);
@@ -51,6 +52,11 @@ export const linkServer = (opts: Options) => {
   // OSC の受信口はサーバーが持つ。サーバーは切れると忘れるので、つなぐたびに送り直す。
   const pushOsc = (): void => {
     if (token) void post(PATHS.osc, osc);
+  };
+
+  // 上限はサーバーが会話を足すときに使う。サーバーは切れると忘れるので、つなぐたびに送り直す。
+  const pushContextLimits = (): void => {
+    if (token && contextLimits) void post(PATHS.contextLimits, contextLimits);
   };
 
   // つまみを動かす間は続けて届く。追い越して古い値が残らないよう、前の送信が終わってから最新を送る。
@@ -88,6 +94,7 @@ export const linkServer = (opts: Options) => {
       pushCommands();
       pushOsc();
       pushOscStates();
+      pushContextLimits();
       opts.onConnected();
       await readSse(res.body, handle);
     } catch {
@@ -111,6 +118,10 @@ export const linkServer = (opts: Options) => {
     setOscStates: (next: Partial<typeof oscOut>): void => {
       oscOut = { ...oscOut, ...next };
       pushOscStates();
+    },
+    setContextLimits: (next: ContextLimits): void => {
+      contextLimits = next;
+      pushContextLimits();
     },
     setLeases: (rows: PaneLease[]): void => {
       leases = rows;

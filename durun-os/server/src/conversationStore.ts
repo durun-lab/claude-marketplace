@@ -2,9 +2,11 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Attachment, Command, ConversationPlace, Sender } from '@durun-os/sdk/sessions';
+import type { Attachment, Command, ConversationPlace, Sender, StartOptions } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
+/** 会話を起こすときに人間か呼び手が指定した値。指定の無い項目は Claude Code の既定に任せる。 */
+export type LaunchChoice = Pick<StartOptions, 'model' | 'permissionMode'>;
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
 
 /**
@@ -36,7 +38,8 @@ export const SETTLED: readonly DeliveryState[] = ['recorded', 'failed', 'cancell
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY, claude_session_id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL,
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, labels TEXT NOT NULL DEFAULT '{}'
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, labels TEXT NOT NULL DEFAULT '{}',
+  model TEXT, permission_mode TEXT
 );
 CREATE TABLE IF NOT EXISTS segments (
   conversation TEXT NOT NULL, claude_session_id TEXT NOT NULL, transcript_path TEXT,
@@ -60,6 +63,17 @@ CREATE TABLE IF NOT EXISTS writers (
 );`;
 
 type Raw = Record<string, string | number | null>;
+
+// CREATE TABLE IF NOT EXISTS は今ある表に列を足さないので、後から増えた列が無い表にはここで足す。
+const ADDED_COLUMNS = [
+  ['conversations', 'model', 'TEXT'],
+  ['conversations', 'permission_mode', 'TEXT'],
+] as const;
+const addColumns = (db: DatabaseSync): void => {
+  for (const [table, column, type] of ADDED_COLUMNS) {
+    if (!(db.prepare(`PRAGMA table_info(${table})`).all() as Raw[]).some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+};
 
 const rowOf = (r: Raw): ConversationRow => {
   const labels = JSON.parse(String(r.labels)) as Record<string, string>;
@@ -115,6 +129,7 @@ export const openDatabase = (path: string): DatabaseSync => {
 export const createConversationStore = (target: string | DatabaseSync) => {
   const db = typeof target === 'string' ? openDatabase(target) : target;
   db.exec(SCHEMA);
+  addColumns(db);
   return {
     all: (): ConversationRow[] => (db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all() as Raw[]).map(rowOf),
     get: (id: string): ConversationRow | undefined => {
@@ -122,13 +137,21 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       return r && rowOf(r);
     },
     insert: (c: ConversationRow): void => {
-      db.prepare('INSERT INTO conversations VALUES (?, ?, ?, ?, ?, ?, ?)').run(c.id, c.claudeSessionId, c.cwd, c.title, c.createdAt, c.updatedAt, JSON.stringify(c.labels));
+      db.prepare('INSERT INTO conversations (id, claude_session_id, cwd, title, created_at, updated_at, labels) VALUES (?, ?, ?, ?, ?, ?, ?)').run(c.id, c.claudeSessionId, c.cwd, c.title, c.createdAt, c.updatedAt, JSON.stringify(c.labels));
     },
     touch: (id: string, patch: { title?: string; updatedAt: number }): void => {
       db.prepare('UPDATE conversations SET title = COALESCE(?, title), updated_at = ? WHERE id = ?').run(patch.title ?? null, patch.updatedAt, id);
     },
     setLabels: (id: string, labels: Record<string, string>): void => {
       db.prepare('UPDATE conversations SET labels = ? WHERE id = ?').run(JSON.stringify(labels), id);
+    },
+    launch: (id: string): LaunchChoice => {
+      const r = db.prepare('SELECT model, permission_mode FROM conversations WHERE id = ?').get(id) as Raw | undefined;
+      return { ...(r?.model ? { model: String(r.model) } : {}), ...(r?.permission_mode ? { permissionMode: String(r.permission_mode) } : {}) };
+    },
+    /** 指定をまるごと置き換える。省いた項目は指定なしに戻る。 */
+    setLaunch: (id: string, c: LaunchChoice): void => {
+      db.prepare('UPDATE conversations SET model = ?, permission_mode = ? WHERE id = ?').run(c.model ?? null, c.permissionMode ?? null, id);
     },
     addSegment: (s: SegmentRow): void => {
       db.prepare('INSERT OR IGNORE INTO segments VALUES (?, ?, ?, ?, ?, ?)').run(s.conversation, s.claudeSessionId, s.transcriptPath ?? null, s.startedBy, s.startedAt, s.endedBy ?? null);
