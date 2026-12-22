@@ -11,7 +11,7 @@
 .review-error { flex: none; padding: 3px 6px; color: #c00; }
 .review-compare { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 6px; border-bottom: 1px solid var(--sep-dark); }
 .review-compare-side { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.review-compare-side .ui-select { max-width: 11em; }
+.review-compare-side .ui-select { width: 16em; min-width: 0; }
 .review-compare-side .ui-input { width: 12em; }
 .review-body { display: flex; flex: 1; gap: 4px; min-height: 0; padding: 4px; }
 .review-files { display: flex; flex: 0 0 28%; flex-direction: column; min-width: 120px; max-width: 320px; }
