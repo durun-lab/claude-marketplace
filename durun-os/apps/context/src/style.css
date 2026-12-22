@@ -3,8 +3,9 @@
 .context-head .ui-select { flex: 1; min-width: 0; }
 .context-head .ui-button { flex: none; }
 /* 選ぶ欄と「閉じる」を上に残し、欄だけを流す。欄は中身の高さで並べ、縮めない。
-   一覧の上限は、小さい窓でも数行読めて、大きい窓では中身が多い欄が伸びる高さにする。 */
-.context-body { --context-list-max: max(120px, 30cqh); --context-meta-max: 12em; display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; container-type: size; }
+   一覧の上限は、小さい窓でも数行読めて、大きい窓では中身が多い欄が伸びる高さにする。
+   縦スクロールバーが後から出ると Chromium は一覧の横スクロールバーの高さを取らないので、幅を先に空ける。 */
+.context-body { --context-list-max: max(120px, 30cqh); --context-meta-max: 12em; display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; container-type: size; }
 .context-body > * { flex: none; }
 .context-body .ui-list, .context-body .ui-tree, .context-table-scroll { max-height: var(--context-list-max); }
 .context-closed { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 4px; }
