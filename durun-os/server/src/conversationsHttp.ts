@@ -4,7 +4,7 @@ import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { type Driver, isAttachable, type LaunchOptions, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { dirKey, isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
-import type { AddAccountOptions, Attachment, PageOptions, PendingAnswer, PtyInfo, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { AddAccountOptions, Attachment, PageOptions, PendingAnswer, PtyInfo, SeenIdentity, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Caller } from './commands.ts';
@@ -98,6 +98,13 @@ const isAnswer = (a: unknown): a is PendingAnswer => {
   const b = a as Partial<{ kind: string; allow: unknown; answers: unknown }> | undefined;
   if (b?.kind === 'permission') return typeof b.allow === 'boolean';
   return b?.kind === 'question' && typeof b.answers === 'object' && b.answers !== null;
+};
+
+/** 人間が画面で見た身元。文字列でない項目は、渡されなかったものとして扱う。 */
+const parseSeen = (v: unknown): SeenIdentity | undefined => {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const { email, organization } = v as Record<string, unknown>;
+  return { ...(typeof email === 'string' ? { email } : {}), ...(typeof organization === 'string' ? { organization } : {}) };
 };
 
 const parsePage = (q: URLSearchParams): PageOptions => {
@@ -237,9 +244,10 @@ export const createConversations = (opts: Options) => {
         return { status: 200 };
       }
       if (method === 'POST' && op === 'account') {
-        const b = (await body()) as { account?: unknown; confirm?: unknown };
+        const b = (await body()) as { account?: unknown; confirm?: unknown; identity?: unknown };
         if (typeof b?.account !== 'string') return { status: 400, body: { error: 'account が要ります' } };
-        return { status: 200, body: await control.switchAccount(id, b.account, { confirm: b.confirm === true }) };
+        const identity = parseSeen(b.identity);
+        return { status: 200, body: await control.switchAccount(id, b.account, { confirm: b.confirm === true, ...(identity ? { identity } : {}) }) };
       }
       if (method === 'POST' && op === 'interrupt') {
         await control.interrupt(id);

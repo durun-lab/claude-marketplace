@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { type Driver, type DriverEvent, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
+import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, SeenIdentity, Sender, SendMessage, StartOptions, SwitchAccountOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Contexts } from './contexts.ts';
@@ -121,6 +121,10 @@ export { NotFound, Refused };
 export class NoPending extends Error {}
 /** 動いていない会話には割り込めない。 */
 export class NotRunning extends Error {}
+const IDENTITY_CHANGED = '確かめている間に、届いた身元が変わりました。もう一度確かめてください';
+/** 画面に出した身元と、今届いている身元が同じか。片方だけが持つ項目も違いとみなす。 */
+const isShown = (shown: SeenIdentity, seen: SeenIdentity): boolean => shown.email === seen.email && shown.organization === seen.organization;
+
 /** 起動に使えないアカウント。 */
 export class BadAccount extends Error {}
 
@@ -570,7 +574,7 @@ export const createConversationsControl = (deps: Deps) => {
    * 別のアカウントで続ける。人間の操作でだけ呼ばれる。止まり終えてから、次の送信で同じ id を新しいアカウントで resume する。
    * 同じアカウントを confirm 付きで渡すと、違っていた身元を人間が確かめたことにする。
    */
-  const switchAccount = async (id: string, account: string, opts: { confirm?: boolean } = {}): Promise<SwitchAccountResult> => {
+  const switchAccount = async (id: string, account: string, opts: SwitchAccountOptions = {}): Promise<SwitchAccountResult> => {
     if (!deps.store.get(id)) throw new NotFound(id);
     if (handing.has(id)) return { ok: false, reason: MOVING };
     // 切り替えた後も同じ会話で続くので、途中に届いた送信は断らずに待たせる。
@@ -579,7 +583,7 @@ export const createConversationsControl = (deps: Deps) => {
     return result;
   };
 
-  const replaceAccount = async (id: string, account: string, opts: { confirm?: boolean }): Promise<SwitchAccountResult> => {
+  const replaceAccount = async (id: string, account: string, opts: SwitchAccountOptions): Promise<SwitchAccountResult> => {
     const refusal = parkedRefusal(id);
     if (refusal) return { ok: false, reason: refusal };
     const to = deps.accounts.get(account);
@@ -589,6 +593,7 @@ export const createConversationsControl = (deps: Deps) => {
     if (account === currentId) {
       if (!seen) return { ok: true };
       if (!opts.confirm) return { ok: false, reason: MISMATCHED, confirm: 'identity' };
+      if (opts.identity && !isShown(opts.identity, seen)) return { ok: false, reason: IDENTITY_CHANGED, confirm: 'identity' };
       deps.accounts.acceptIdentity(account, seen);
       deps.store.setMismatch(id);
       changed(id, { reason: undefined });

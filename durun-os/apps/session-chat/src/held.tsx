@@ -3,6 +3,7 @@ import { Button, type Conversation, type Delivery, TextArea } from '@durun-os/sd
 import { useEffect, useState } from 'preact/hooks';
 import { attachmentLabel } from './attachmentModel.ts';
 import type { Sessions } from './hooks.ts';
+import { HELD_BY_IDENTITY } from './identityModel.ts';
 import { applyDelivery, heldOf, type HeldDelivery, holdReasons, lostEdit, senderLabel } from './model.ts';
 
 /** 会話の送信の今の状態。 */
@@ -68,6 +69,7 @@ export const HeldList = ({ c, all, list, sessions, fill }: HeldListProps) => {
   const [error, setError] = useState('');
   const held = heldOf(all);
   if (!held.length && !editing) return null;
+  const reasons = holdReasons(held);
   const run = (op: () => Promise<unknown>, then?: () => void): void => {
     setBusy(true);
     setError('');
@@ -91,7 +93,7 @@ export const HeldList = ({ c, all, list, sessions, fill }: HeldListProps) => {
   return (
     <div class="session-chat-held">
       <div class="session-chat-heldhead">
-        待たせている送信<span class="session-chat-reason">{holdReasons(held)}</span>
+        待たせている送信<span class="session-chat-reason">{c.unverifiedIdentity && reasons ? `${reasons}。${HELD_BY_IDENTITY}` : reasons}</span>
       </div>
       {held.map((d) =>
         d.clientId === editing?.clientId ? (
