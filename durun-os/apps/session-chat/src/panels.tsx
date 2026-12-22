@@ -17,11 +17,11 @@ const guarded = (fail: Fail, run: () => Promise<unknown>): void => {
   run().catch((e: Error) => fail(reasonOf(e)));
 };
 
-export const Head = ({ c, accounts }: { c: Conversation; accounts: Account[] }) => {
+export const Head = ({ c, accounts, title }: { c: Conversation; accounts: Account[]; title: ComponentChildren }) => {
   const account = accountLabel(c, accounts);
   return (
     <div class="session-chat-head">
-      <span class="session-chat-title">{c.title}</span>
+      {title}
       <span class="session-chat-chip" title={account.detail}>
         {account.text}
       </span>

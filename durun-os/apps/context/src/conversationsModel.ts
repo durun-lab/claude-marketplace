@@ -31,12 +31,15 @@ export const remainingOf = (w: Conversation['contextWindow']): Remaining | undef
   return { percent: `${percent}%`, detail: `自動 compact まで ${left.toLocaleString('ja-JP')} / ${w.size.toLocaleString('ja-JP')} トークン` };
 };
 
+/** アーカイブかゴミ箱にある会話は、引き継ぎ済みかを問わず出さない。戻すのはアプリ「セッション」でする。 */
+const away = (c: Conversation | undefined): boolean => c?.place !== undefined;
+
 /** 並びは会話がコンテキストに加わった順。一覧にまだ届いていない会話は出さない。引き継ぎ済みの会話は handedOverRows で分けて出す。 */
 export const rowsOf = (members: ContextMember[], list: Conversation[]): ConversationRow[] => {
   const byId = new Map(list.map((c) => [c.id, c]));
   return members.flatMap((m) => {
     const c = byId.get(m.conversation);
-    if (!c || m.replacedBy) return [];
+    if (!c || m.replacedBy || away(c)) return [];
     const remaining = remainingOf(c.contextWindow);
     const can = c.can.handover;
     return [{ id: c.id, title: c.title, state: STATE_LABEL[c.state], ...(remaining ? { remaining } : {}), ...(can === true ? {} : { noHandover: can.no }) }];
@@ -45,9 +48,9 @@ export const rowsOf = (members: ContextMember[], list: Conversation[]): Conversa
 
 /** 新しく引き継いだものを上にする。 */
 export const handedOverRows = (members: ContextMember[], list: Conversation[]): HandedOverRow[] => {
-  const titles = new Map(list.map((c) => [c.id, c.title]));
+  const byId = new Map(list.map((c) => [c.id, c]));
   return members
-    .filter((m) => m.replacedBy)
+    .filter((m) => m.replacedBy && !away(byId.get(m.conversation)))
     .sort((a, b) => (b.leftAt ?? 0) - (a.leftAt ?? 0))
-    .map((m) => ({ id: m.conversation, title: titles.get(m.conversation) ?? m.conversation, at: new Date(m.leftAt ?? 0).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }));
+    .map((m) => ({ id: m.conversation, title: byId.get(m.conversation)?.title ?? m.conversation, at: new Date(m.leftAt ?? 0).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }));
 };

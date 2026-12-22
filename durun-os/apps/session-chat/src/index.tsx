@@ -8,6 +8,9 @@ import { useAccounts, useConversations, useHistory } from './hooks.ts';
 import { joinDraft, heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
 import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
+import { Placed, PlaceOps, ViewSelect } from './places.tsx';
+import { inView, type View } from './placesModel.ts';
+import { Title } from './rename.tsx';
 import { type Rewound, useRewind } from './rewind.tsx';
 import './style.css';
 
@@ -27,9 +30,9 @@ type Ctx = AppContext<typeof manifest, ChatState>;
 const NEAR_BOTTOM_PX = 40;
 
 /** 部品の ListBox は 1 行の高さに固定されているので、2 行の行は同じクラスで自前に並べる。 */
-const ConversationList = ({ list, selected, onSelect }: { list: Conversation[]; selected: string; onSelect: (c: Conversation) => void }) => (
+const ConversationList = ({ list, view, selected, onSelect }: { list: Conversation[]; view: View; selected: string; onSelect: (c: Conversation) => void }) => (
   <div class="ui-list" role="listbox" tabIndex={0}>
-    {list.map((c) => (
+    {inView(list, view).map((c) => (
       <div key={c.id} class="ui-list-item session-chat-row" role="option" aria-selected={c.id === selected} onPointerDown={() => onSelect(c)}>
         <span class="session-chat-rowtitle">{c.title}</span>
         <span class="session-chat-rowmeta">
@@ -98,13 +101,13 @@ const Pane = ({ ctx, c, list, next, choose, draft }: PaneProps) => {
   const deliveries = useDeliveries(ctx.host.sessions, c.id);
   return (
     <>
-      <Head c={c} accounts={accounts} />
+      <Head c={c} accounts={accounts} title={<Title key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} />} />
       <Ops c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} c={c} waiting={new Set(heldOf(deliveries).map((d) => d.item))} rewound={rewound} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
-      {!next && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
-      {next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer key={composer} c={c} sessions={ctx.host.sessions} draft={draft} />}
+      {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
+      {c.place ? <Placed c={c} sessions={ctx.host.sessions} fail={setError} /> : next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer key={composer} c={c} sessions={ctx.host.sessions} draft={draft} />}
     </>
   );
 };
@@ -115,6 +118,7 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
   const [selected, setSelected] = useState(ctx.intent.target ?? '');
   const [cwd, setCwd] = useState(ctx.state?.cwd ?? '');
   const [startError, setStartError] = useState('');
+  const [view, setView] = useState<View>('list');
   // 葉の Intent に会話のコンテキストを書き、資料などの同じコンテキストの葉がこの葉の隣に開くようにする。
   const intent = useRef(ctx.intent);
   const point = (c: Pick<Conversation, 'id' | 'context'>): void => {
@@ -141,7 +145,7 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
   const start = (opts: StartOptions): void => {
     if (!cwd.trim()) return;
     save({ cwd });
-    ctx.host.sessions.start(opts).then((c) => choose(c), (e: Error) => setStartError(e.message));
+    ctx.host.sessions.start(opts).then((c) => (setView('list'), choose(c)), (e: Error) => setStartError(e.message));
   };
   const conversation = list.find((c) => c.id === selected);
   useFollowHandover({ list, shown: selected, live: saved.current.live, keep: (live) => save({ live }), show });
@@ -153,7 +157,9 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
     <div class="session-chat-main">
       <div class="session-chat-side">
         <NewConversation cwd={cwd} setCwd={setCwd} onStart={start} error={startError} settings={ctx.host.settings} accounts={accounts} />
-        <ConversationList list={list} selected={selected} onSelect={(c) => choose(c)} />
+        <ViewSelect list={list} view={view} onChange={setView} />
+        <ConversationList list={list} view={view} selected={selected} onSelect={(c) => choose(c)} />
+        {conversation && <PlaceOps key={conversation.id} c={conversation} sessions={ctx.host.sessions} />}
       </div>
       <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} list={list} next={latestOf(list, conversation.id)} choose={choose} draft={draft} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
     </div>

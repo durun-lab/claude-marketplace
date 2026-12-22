@@ -86,7 +86,18 @@ export const createObserved = (deps: { store: ConversationStore; platform: Platf
     return { next, nextLive };
   };
 
+  /** 置いた後に端末で続きが書かれた会話は、使われているので一覧に戻す。続きの無い破棄済みの会話ログは出さない。 */
+  const settlePlaces = (next: Map<string, ConversationRow>, nextLive: Map<string, SessionRecord>): void => {
+    for (const [id, row] of [...next]) {
+      const p = deps.store.place(id);
+      if (!p) continue;
+      if (nextLive.has(id) || row.updatedAt > p.at) deps.store.clearPlace(id);
+      else if (p.place === 'discarded') next.delete(id);
+    }
+  };
+
   const apply = ({ next, nextLive }: Awaited<ReturnType<typeof read>>): ObservedChanges => {
+    settlePlaces(next, nextLive);
     const changed = [...next].filter(([id, row]) => JSON.stringify(rows.get(id)) !== JSON.stringify(row) || liveKey(live.get(id)) !== liveKey(nextLive.get(id))).map(([id]) => id);
     const removed = [...rows.keys()].filter((id) => !next.has(id));
     const liveChanged = [...new Set([...live.keys(), ...nextLive.keys()])].filter((id) => liveKey(live.get(id)) !== liveKey(nextLive.get(id)));

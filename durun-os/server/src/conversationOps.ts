@@ -4,7 +4,7 @@ import type { Driver } from '@durun-os/claude-link/driver';
 import type { PlatformEnv } from '@durun-os/claude-link/platform';
 import { type ItemPoint, locateItem } from '@durun-os/claude-link/transcript';
 import type { Conversation, ItemId } from '@durun-os/sdk/sessions';
-import type { ConversationRow, ConversationStore } from './conversationStore.ts';
+import { type ConversationRow, type ConversationStore, TITLE_LABEL } from './conversationStore.ts';
 import { type ConversationsControl, NotFound, Refused } from './conversationsControl.ts';
 import { type History, pendingLeaf, transcriptOf } from './conversationsRead.ts';
 
@@ -35,7 +35,9 @@ export const createConversationOps = (deps: Deps) => {
     const claudeSessionId = await deps.driver.fork(row.claudeSessionId, { upTo, title });
     // 分かれた会話は同じ仕事の別の案なので、元と同じコンテキストに入れる。
     const context = deps.contextOf(row.id);
-    const id = control.insert({ claudeSessionId, cwd: row.cwd, title, labels: { ...row.labels }, startedBy: kind, extrasFrom: row.id, ...(context ? { context } : {}) });
+    // 付けた題名を写すと、分かれたことを足した題名が隠れる。
+    const { [TITLE_LABEL]: _title, ...labels } = row.labels;
+    const id = control.insert({ claudeSessionId, cwd: row.cwd, title, labels, startedBy: kind, extrasFrom: row.id, ...(context ? { context } : {}) });
     // fork 先の行は uuid が振り直されるので、分かれ目は fork 先の最後の行の uuid でも覚える。
     const leaf = (await locateItem(transcriptOf(store, platform, rowOf(id))))?.last;
     store.setOrigin({ conversation: id, source: row.id, at, kind, sourceSession: row.claudeSessionId, sourcePoint: upTo, ...(leaf ? { leaf } : {}) });

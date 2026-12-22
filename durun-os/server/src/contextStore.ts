@@ -198,6 +198,17 @@ export const createContextStore = (db: DatabaseSync) => {
         db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(h.at, h.context);
         alongside();
       }),
+    /** 会話を列から外し、担当を空にする。次の会話が無ければ、前の会話は引き継いでいない状態に戻る。alongside は同じ取引の中で会話の表へ書く。 */
+    removeMember: (m: MemberRow, updatedAt: number, alongside: () => void): void =>
+      tx(() => {
+        db.prepare('DELETE FROM context_members WHERE conversation = ?').run(m.conversation);
+        db.prepare('UPDATE context_members SET replaced_by = ?, left_at = CASE WHEN ? IS NULL THEN NULL ELSE left_at END WHERE replaced_by = ?').run(m.replacedBy ?? null, m.replacedBy ?? null, m.conversation);
+        db.prepare('UPDATE context_members SET replaces = ? WHERE replaces = ?').run(m.replaces ?? null, m.conversation);
+        db.prepare('UPDATE context_tasks SET assignee = NULL WHERE context = ? AND assignee = ?').run(m.context, m.conversation);
+        db.prepare('UPDATE context_refs SET owner = NULL WHERE context = ? AND owner = ?').run(m.context, m.conversation);
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(updatedAt, m.context);
+        alongside();
+      }),
     ref: (id: string): RefRow | undefined => {
       const r = db.prepare('SELECT * FROM context_refs WHERE id = ?').get(id) as Raw | undefined;
       return r && refOf(r);

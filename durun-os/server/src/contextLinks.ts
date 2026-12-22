@@ -4,7 +4,7 @@ import type { ContextId, ContextPatch, ContextRef, LinkIntent } from '@durun-os/
 import type { ConversationId, Sender } from '@durun-os/sdk/sessions';
 import type { ContextStore, MemberRow, RefRow } from './contextStore.ts';
 
-type Options = { store: ContextStore; publish: (id: ContextId, patch: Omit<ContextPatch, 'summary'>) => void; now: () => number; newId: () => string };
+type Options = { store: ContextStore; publish: (id: ContextId, patch: Omit<ContextPatch, 'summary'>) => void; now: () => number; newId: () => string; isAway: (conversation: ConversationId) => boolean };
 
 export type LinkArgs = { url: string; title: string | undefined; claim: boolean };
 
@@ -36,12 +36,12 @@ const actsFor = (members: MemberRow[], actor: ConversationId, owner: Conversatio
 };
 
 /** 参照の担当が actor の代わりの利かない会話なら、その会話を返す。actor の無い人間の操作は止めない。 */
-export const ownedElsewhere = (refs: RefRow[], members: MemberRow[], actor: ConversationId | undefined) => (refId: string): ConversationId | undefined => {
+export const ownedElsewhere = (refs: RefRow[], members: MemberRow[], actor: ConversationId | undefined, isAway: (conversation: ConversationId) => boolean) => (refId: string): ConversationId | undefined => {
   const owner = refs.find((r) => r.id === refId)?.owner;
-  return actor && owner && !actsFor(members, actor, owner) ? owner : undefined;
+  return actor && owner && !isAway(owner) && !actsFor(members, actor, owner) ? owner : undefined;
 };
 
-export const createContextLinks = ({ store, publish, now, newId }: Options) => {
+export const createContextLinks = ({ store, publish, now, newId, isAway }: Options) => {
   const linksOf = (context: ContextId): RefRow[] => store.refs(context).filter((r) => r.kind === 'link');
 
   const emit = ({ context, ...ref }: RefRow): ContextRef => {
@@ -78,12 +78,13 @@ export const createContextLinks = ({ store, publish, now, newId }: Options) => {
     return emit({ ...rest, ...(owner ? { owner } : {}) });
   };
 
-  /** 担当が空の参照を取る。すでに自分が担当なら何も書かない。 */
+  /** 担当が空か、担当の会話がアーカイブかゴミ箱にある参照を取る。すでに自分が担当なら何も書かない。 */
   const claimRef = (context: ContextId, refId: string, conversation: ConversationId): ContextRef => {
     const row = found(context, refId);
     checkMember(context, conversation);
-    if (row.owner && row.owner !== conversation) throw new Error(`外の参照「${row.title}」は会話 ${row.owner} が担当しています。担当の会話へ context tell で伝えてください`);
-    if (!row.owner) return writeOwner(row, conversation);
+    const vacant = !row.owner || (row.owner !== conversation && isAway(row.owner));
+    if (!vacant && row.owner !== conversation) throw new Error(`外の参照「${row.title}」は会話 ${row.owner} が担当しています。担当の会話へ context tell で伝えてください`);
+    if (vacant) return writeOwner(row, conversation);
     const { context: _context, ...ref } = row;
     return ref;
   };
