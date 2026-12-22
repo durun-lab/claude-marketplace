@@ -2,7 +2,7 @@
 import { Button, type Conversation, Dialog, type PlaceOp, Select } from '@durun-os/sdk';
 import { useState } from 'preact/hooks';
 import type { Sessions } from './hooks.ts';
-import { reasonOf, whyNot } from './model.ts';
+import { whyNot } from './model.ts';
 import { type View, viewOptions } from './placesModel.ts';
 
 export const ViewSelect = ({ list, view, onChange }: { list: Conversation[]; view: View; onChange: (v: View) => void }) => (
@@ -40,7 +40,7 @@ export const PlaceOps = ({ c, sessions }: { c: Conversation; sessions: Sessions 
   const run = (op: PlaceOp): void => {
     setBusy(true);
     setError('');
-    (op === 'discard' ? sessions.discard(c.id, { confirm: true }) : sessions[op](c.id)).catch((e: Error) => setError(reasonOf(e))).finally(() => setBusy(false));
+    (op === 'discard' ? sessions.discard(c.id, { confirm: true }) : sessions[op](c.id)).catch((e: Error) => setError(e.message)).finally(() => setBusy(false));
   };
   return (
     <>
@@ -64,7 +64,7 @@ export const PlaceOps = ({ c, sessions }: { c: Conversation; sessions: Sessions 
 export const Placed = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions; fail: (message: string) => void }) => (
   <div class="session-chat-nosend session-chat-handed">
     <span>{whyNot(c, 'send')}</span>
-    <Button title={OPS.restore.help} onClick={() => void sessions.restore(c.id).catch((e: Error) => fail(reasonOf(e)))}>
+    <Button title={OPS.restore.help} onClick={() => void sessions.restore(c.id).catch((e: Error) => fail(e.message))}>
       元に戻す
     </Button>
   </div>

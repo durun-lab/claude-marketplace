@@ -2,7 +2,6 @@
 import { type Conversation, LinkButton, TextInput } from '@durun-os/sdk';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Sessions } from './hooks.ts';
-import { reasonOf } from './model.ts';
 import { TITLE_LABEL, titleChange, whyNotRename } from './placesModel.ts';
 
 const Editor = ({ value, save, close }: { value: string; save: (text: string) => void; close: () => void }) => {
@@ -39,7 +38,7 @@ export const Title = ({ c, sessions, fail }: { c: Conversation; sessions: Sessio
   const save = (text: string): void => {
     const next = titleChange(c, text);
     close();
-    if (next.save) sessions.label(c.id, TITLE_LABEL, next.value).catch((e: Error) => fail(reasonOf(e)));
+    if (next.save) sessions.label(c.id, TITLE_LABEL, next.value).catch((e: Error) => fail(e.message));
   };
   return <Editor value={c.title} save={save} close={close} />;
 };
