@@ -24,6 +24,7 @@ import { createOscSender, parseOscStates } from './oscOut.ts';
 import { BROWSER_COMMANDS, setLeases } from './panes.ts';
 import { AUTH_PATHS, type AuthFetchBody, BUS_PATHS, PATHS } from './protocol.ts';
 import { spawnPty } from './pty.ts';
+import { reviewCommands } from './reviewCommands.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
 import { createTerminals } from './terminals.ts';
 import { issueToken } from './token.ts';
@@ -74,7 +75,8 @@ const contextLook = { contexts: conversations.contexts, titleOf: conversations.t
 let contextLimits = DEFAULT_LIMITS;
 const contextCmds = [...contextCommands({ ...contextLook, open: (call) => callHost({ type: 'open', ...call }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control, limits: () => contextLimits }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
 const osCmds = [...OS_COMMANDS, ...osWindowCommands({ contexts: conversations.contexts, call: callHost, apps: hostApps })];
-const mcp = createMcp(() => [...osCmds, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
+const reviewCmds = reviewCommands({ reviews: conversations.reviews, changes: conversations.changes });
+const mcp = createMcp(() => [...osCmds, ...contextCmds, ...reviewCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => (terminals.closeAll(), conversations.close()));
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));

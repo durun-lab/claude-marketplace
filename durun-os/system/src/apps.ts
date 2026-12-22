@@ -8,6 +8,7 @@ import { registerAppCommands, stateArgs } from './commands.ts';
 import { contextsControl, contextsHost, followContextNames } from './contexts.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
 import { PTY_APP, ptyHost } from './pty.ts';
+import { reviewsHost } from './reviews.ts';
 import { sessionsControl, sessionsHost } from './sessions.ts';
 import { followAccounts } from './usage.ts';
 import { settingsHost } from './settingsClient.ts';
@@ -236,6 +237,7 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
     auth: caps.has('auth') ? { ...authHost(window.shell.auth, { id: appId, title: mod.manifest.title }), ...(caps.has('auth.manage') ? authManage(window.shell.auth, register) : {}) } : undefined,
     contexts: caps.has('contexts') ? { ...contextsHost(window.shell.contexts, bus.resources), ...(caps.has('contexts.control') ? contextsControl(window.shell.contexts) : {}) } : undefined,
     changes: caps.has('changes') ? window.shell.changes : undefined,
+    reviews: caps.has('reviews') ? reviewsHost(window.shell.reviews, bus.resources) : undefined,
     files: caps.has('files') ? window.shell.files : undefined,
     attention: caps.has('attention') ? attentionHost(register) : undefined,
     bindings: caps.has('bindings') ? bindingsHost(register, (id) => appOf(id)?.manifest.title, (fn) => void visibleFns.add((visible) => !visible && fn())) : undefined,

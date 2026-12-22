@@ -1,5 +1,5 @@
 // 指摘の形と、会話へ送る 1 通の文面。画面から切り離してテストする。
-import type { Conversation, DiffBase, DiffLine, FileStatus } from '@durun-os/sdk';
+import type { Conversation, DiffBase, DiffLine, DiffTarget, FileStatus, ReviewRequest, ReviewsPatch } from '@durun-os/sdk';
 
 /** 差分の 1 行への指摘。side は行番号がどちらの側のものか（消した行は比べた相手の行番号）。text は書いたときの行の中身。 */
 export type ReviewComment = { id: string; path: string; side: 'old' | 'new'; line: number; text: string; body: string };
@@ -20,6 +20,23 @@ export const pickable = (list: Conversation[]): Conversation[] => {
 };
 
 export const BASE_LABELS: Record<DiffBase, string> = { head: '作業ツリーと HEAD', branch: 'main との分岐点から' };
+/** 会話が決めたコミットの範囲を選ぶ項目の名前。 */
+export const RANGE_LABEL = '依頼の範囲';
+export const isRange = (b: DiffTarget): boolean => b !== 'head' && b !== 'branch';
+
+export const applyRequests = (list: ReviewRequest[], p: ReviewsPatch): ReviewRequest[] => {
+  const gone = new Set([...p.remove, ...p.upsert.map((r) => r.id)]);
+  return [...list.filter((r) => !gone.has(r.id)), ...p.upsert];
+};
+
+/** 送る前の指摘と見ている範囲。葉を休ませても失わないように覚え、target が替われば捨てる。request は、範囲を合わせ終えた頼み。 */
+export type ReviewState = { target: string; base: DiffTarget; path?: string; comments: ReviewComment[]; summary: string; request?: string; writings?: Writings };
+
+/** まだ合わせていない頼みの範囲に切り替える。書きかけの指摘があれば、行が動かないよう今の範囲のままにする。 */
+export const followRequest = (s: ReviewState, r: ReviewRequest | undefined): ReviewState => {
+  if (!r || s.request === r.id) return s;
+  return s.comments.length || s.writings?.add?.body.trim() ? { ...s, request: r.id } : { ...s, base: r.base, path: undefined, request: r.id };
+};
 
 const STATUS_MARKS: Record<FileStatus, string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', untracked: 'U' };
 export const statusMark = (s: FileStatus): string => STATUS_MARKS[s];
@@ -34,20 +51,28 @@ export const anchorKey = (path: string, side: 'old' | 'new', line: number): stri
 
 const byPlace = (a: ReviewComment, b: ReviewComment): number => a.path.localeCompare(b.path) || a.line - b.line || (a.side === b.side ? 0 : a.side === 'old' ? -1 : 1);
 
+/** 1 通の書き出し。何と何を比べた差分かと、行番号がどの版のものかを会話に伝える。 */
+type Where = { base: DiffTarget; baseLabel: string; requested?: boolean; summary?: string };
+const headOf = (o: Where, rest: string): string[] => {
+  const where = isRange(o.base) ? `範囲: ${o.baseLabel}。行番号は範囲の終わりのコミットのもの` : `比べた相手: ${o.baseLabel}`;
+  return [`${o.requested ? '頼まれた差分のレビューです' : '差分のレビューです'}（${where}）。${rest}`, ...(o.summary?.trim() ? [`全体: ${o.summary.trim()}`] : [])];
+};
+
+/** 指摘なしで返す 1 通。 */
+export const approveMessage = (o: Where): string => headOf(o, '指摘はありません。').join('\n\n');
+
 /**
  * 会話へ送る 1 通。GitHub のレビューのように、ファイル名と行番号を見出しにして、書いたときの行を引用で添える。
  * 行番号は会話が直すとずれるので、引用の行で場所を探せるようにする。
  */
-export const reviewMessage = (comments: readonly ReviewComment[], o: { baseLabel: string; summary?: string }): string => {
-  const head = `差分のレビューです（比べた相手: ${o.baseLabel}）。指摘 ${comments.length} 件に対応してください。`;
-  const summary = o.summary?.trim() ? [`全体: ${o.summary.trim()}`] : [];
+export const reviewMessage = (comments: readonly ReviewComment[], o: Where): string => {
   const items = [...comments].sort(byPlace).map((c, i) => {
     const where = `${c.path}:${c.line}${c.side === 'old' ? '（消した行。比べた相手の行番号）' : ''}`;
     const quoted = c.text.trim() ? `   > ${c.text.trim()}` : '   >（空の行）';
     const body = c.body.trim().split('\n').map((l) => `   ${l}`);
     return [`${i + 1}. ${where}`, quoted, ...body].join('\n');
   });
-  return [head, ...summary, ...items].join('\n\n');
+  return [...headOf(o, `指摘 ${comments.length} 件に対応してください。`), ...items].join('\n\n');
 };
 
 /** 送る前に空の指摘を捨てる。 */

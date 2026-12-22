@@ -1,17 +1,17 @@
 // アプリ「差分」。会話の作業フォルダで変わったファイルと差分を見て、行への指摘をまとめて 1 通で会話へ送る。
+// 会話に頼まれたレビューがあれば、その範囲を開き、送った答えで頼みを終える。
 // 葉の Intent の target が会話の id。会話の窓から開くと、会話の葉の隣に置かれる。
 import { render } from 'preact';
-import { useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile, type Conversation, type DiffBase, defineApp, ListBox, Select, TextInput, Toolbar } from '@durun-os/sdk';
+import { useEffect, useState } from 'preact/hooks';
+import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile, type Conversation, type DiffTarget, defineApp, ListBox, type ReviewRequest, Select, TextInput, Toolbar } from '@durun-os/sdk';
 import { DiffView } from './diff.tsx';
 import { useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
-import { BASE_LABELS, pickable, type ReviewComment, reviewMessage, sendable, statusMark, type Writings } from './model.ts';
+import { approveMessage, BASE_LABELS, followRequest, isRange, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, statusMark, type Writings } from './model.ts';
+import { ApproveButton, RequestBar, useRequests } from './request.tsx';
 import './style.css';
 
-const manifest = defineApp({ id: 'review', title: '差分', icon: '🔍', capabilities: ['changes', 'sessions', 'sessions.control', 'storage'], stateVersion: 1, defaultSize: [820, 560] });
+const manifest = defineApp({ id: 'review', title: '差分', icon: '🔍', capabilities: ['changes', 'sessions', 'sessions.control', 'reviews', 'storage'], stateVersion: 2, defaultSize: [820, 560] });
 
-/** 送る前の指摘を、葉を休ませても失わないように覚える。target が替われば捨てる。 */
-type ReviewState = { target: string; base: DiffBase; path?: string; comments: ReviewComment[]; summary: string; writings?: Writings };
 type Ctx = AppContext<typeof manifest, ReviewState>;
 
 /** VS Code のソース管理に倣い、ファイル名を先に、フォルダを薄く後ろに出す。狭い葉でも名前が切れないため。 */
@@ -33,33 +33,41 @@ const Picker = ({ list, choose }: { list: Conversation[]; choose: (id: string) =
   </div>
 );
 
-const SendBar = ({ ctx, c, s, set, baseLabel }: { ctx: Ctx; c: Conversation; s: ReviewState; set: (p: Partial<ReviewState>) => void; baseLabel: string }) => {
+type SendBarProps = { ctx: Ctx; c: Conversation; s: ReviewState; set: (p: Partial<ReviewState>) => void; baseLabel: string; request: ReviewRequest | undefined };
+
+const SendBar = ({ ctx, c, s, set, baseLabel, request }: SendBarProps) => {
   const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
   const ready = sendable(s.comments);
   const no = c.can.send === true ? undefined : c.can.send.no;
-  const send = (): void => {
+  const where = { base: s.base, baseLabel, summary: s.summary, requested: request !== undefined };
+  const send = (text: string): void => {
+    const msg = { clientId: crypto.randomUUID(), text };
+    setBusy(true);
     setStatus('送信中');
-    ctx.host.sessions.send(c.id, { clientId: crypto.randomUUID(), text: reviewMessage(ready, { baseLabel, summary: s.summary }) }).then(
+    (request ? ctx.host.reviews.answer(request.id, msg) : ctx.host.sessions.send(c.id, msg)).then(
       (d) => {
+        setBusy(false);
         if (d.state === 'failed') return setStatus(d.reason ?? '送れませんでした');
         set({ comments: [], summary: '' });
         setStatus('送りました');
       },
-      (e: Error) => setStatus(e.message),
+      (e: Error) => (setBusy(false), setStatus(e.message)),
     );
   };
   return (
     <div class="review-send">
       <TextInput value={s.summary} onInput={(summary) => set({ summary })} placeholder="全体へのひとこと" width="100%" />
       <span class="review-status">{no ?? status}</span>
-      <Button primary disabled={!ready.length || no !== undefined} title={no} onClick={send}>
+      {request && <ApproveButton comments={ready.length} no={busy ? '送信中' : no} onClick={() => send(approveMessage(where))} />}
+      <Button primary disabled={!ready.length || busy || no !== undefined} title={no} onClick={() => send(reviewMessage(ready, where))}>
         送る（{ready.length} 件）
       </Button>
     </div>
   );
 };
 
-const Review = ({ ctx, c, s, set }: { ctx: Ctx; c: Conversation; s: ReviewState; set: (p: Partial<ReviewState>) => void }) => {
+const Review = ({ ctx, c, s, set, request }: Omit<SendBarProps, 'baseLabel'>) => {
   const [tick, setTick] = useState(0);
   const settled = useSettled(c);
   const changes = useChangeSet(ctx.host.changes, c.id, s.base, tick + settled);
@@ -73,7 +81,9 @@ const Review = ({ ctx, c, s, set }: { ctx: Ctx; c: Conversation; s: ReviewState;
     writings: s.writings ?? {},
     write: (writings: Writings) => set({ writings }),
   };
-  const base = (b: DiffBase) => ({ id: b, label: BASE_LABELS[b], on: s.base === b, onClick: () => set({ base: b }) });
+  const base = (b: DiffTarget) => ({ id: b, label: b === 'head' || b === 'branch' ? BASE_LABELS[b] : RANGE_LABEL, on: s.base === b, onClick: () => set({ base: b }) });
+  // 答えた後も、見ている範囲が選ばれていることを示す。
+  const range = [request?.base, s.base].find((b) => b !== undefined && isRange(b));
   const error = changes.error || changes.value?.error;
   return (
     <div class="review-main">
@@ -81,7 +91,8 @@ const Review = ({ ctx, c, s, set }: { ctx: Ctx; c: Conversation; s: ReviewState;
         <span class="review-title">{c.title}</span>
         <span class="review-root">{changes.value?.root ?? c.cwd}</span>
       </div>
-      <Toolbar items={[base('head'), base('branch'), 'sep', { id: 'reload', label: '再読み込み', disabled: changes.loading, onClick: () => setTick((n) => n + 1) }]} />
+      {request && <RequestBar request={request} />}
+      <Toolbar items={[...(range ? [base(range)] : []), base('head'), base('branch'), 'sep', { id: 'reload', label: '再読み込み', disabled: changes.loading, onClick: () => setTick((n) => n + 1) }]} />
       {error && <div class="review-error">{error}</div>}
       <div class="review-body">
         <div class="review-files">
@@ -89,27 +100,29 @@ const Review = ({ ctx, c, s, set }: { ctx: Ctx; c: Conversation; s: ReviewState;
         </div>
         <div class="review-diff">{diff.value && diff.value.path === path ? <DiffView diff={diff.value} edit={edit} /> : <div class="review-note">{diff.error || (path ? '読み込み中' : '')}</div>}</div>
       </div>
-      <SendBar ctx={ctx} c={c} s={s} set={set} baseLabel={changes.value?.baseLabel || BASE_LABELS[s.base]} />
+      <SendBar ctx={ctx} c={c} s={s} set={set} baseLabel={changes.value?.baseLabel || (s.base === 'head' || s.base === 'branch' ? BASE_LABELS[s.base] : s.base)} request={request} />
     </div>
   );
 };
 
 type Held = { current: ReviewState | undefined };
 
-const Target = ({ ctx, c, held }: { ctx: Ctx; c: Conversation; held: Held }) => {
+const Target = ({ ctx, c, held, request }: { ctx: Ctx; c: Conversation; held: Held; request: ReviewRequest | undefined }) => {
   const initial = held.current?.target === c.id ? held.current : undefined;
-  const [s, setS] = useState<ReviewState>(initial ?? { target: c.id, base: 'head', comments: [], summary: '' });
+  const [s, setS] = useState<ReviewState>(() => followRequest(initial ?? { target: c.id, base: 'head', comments: [], summary: '' }, request));
   const set = (p: Partial<ReviewState>): void =>
     setS((o) => {
       held.current = { ...o, ...p };
       return held.current;
     });
-  return <Review ctx={ctx} c={c} s={s} set={set} />;
+  useEffect(() => set(followRequest(s, request)), [request?.id]);
+  return <Review ctx={ctx} c={c} s={s} set={set} request={request} />;
 };
 
 const View = ({ ctx, held }: { ctx: Ctx; held: Held }) => {
   const [target, setTarget] = useState(ctx.intent.target ?? '');
   const list = useConversations(ctx.host.sessions);
+  const requests = useRequests(ctx.host.reviews);
   const c = list.find((x) => x.id === target);
   const choose = (id: string): void => {
     const context = list.find((x) => x.id === id)?.context;
@@ -117,12 +130,16 @@ const View = ({ ctx, held }: { ctx: Ctx; held: Held }) => {
     ctx.setIntent({ action: 'view', type: manifest.id, target: id, ...(context ? { context } : {}) });
   };
   if (!target) return <Picker list={list} choose={choose} />;
+  // 頼みを読む前に開くと、頼まれていない範囲を一度読んでしまう。
+  if (!requests) return <div class="review-note">読み込み中</div>;
   if (!c) return <div class="review-note">{list.length ? 'この会話はありません' : '読み込み中'}</div>;
-  return <Target key={c.id} ctx={ctx} c={c} held={held} />;
+  return <Target key={c.id} ctx={ctx} c={c} held={held} request={requests.find((r) => r.conversation === c.id)} />;
 };
 
 export const reviewApp: AppModule<typeof manifest, ReviewState> = {
   manifest,
+  // 版 1 の値は、範囲と頼みの覚えが無いだけで、そのまま使える。
+  migrate: (old, from) => (from === 1 ? (old as ReviewState) : undefined),
   mount: (el, ctx) => {
     el.classList.add('review');
     const held: Held = { current: ctx.state };

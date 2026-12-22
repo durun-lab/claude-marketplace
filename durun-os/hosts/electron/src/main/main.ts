@@ -5,7 +5,7 @@ import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session, shell } from 'electron';
 import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, Context, ContextSummary, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
-import { ACCOUNT_PATHS, type AppCommands, CHANGES_PATHS, CONTEXT_PATHS, type ContextOp, CONVERSATION_OPS, CONVERSATION_PATHS, HANDOVER_TIMEOUT_MS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import { ACCOUNT_PATHS, type AppCommands, CHANGES_PATHS, CONTEXT_PATHS, type ContextOp, CONVERSATION_OPS, CONVERSATION_PATHS, HANDOVER_TIMEOUT_MS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, REVIEW_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { leavesOf, reduce, replacedLeaves, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { createAttentionHost } from './attention.ts';
@@ -327,6 +327,7 @@ const registerIpc = (): void => {
   const changesPath = (id: string, sub: string, q: Record<string, string>): string => `${CHANGES_PATHS.prefix}${encodeURIComponent(id)}${sub}?${new URLSearchParams(q)}`;
   ipcMain.handle('changes:list', (_e, id: string, base: string) => link.conversations('GET', changesPath(id, '', { base })));
   ipcMain.handle('changes:file', (_e, id: string, base: string, path: string) => link.conversations('GET', changesPath(id, '/file', { base, path })));
+  ipcMain.handle('reviews:answer', (_e, id: string, msg: SendMessage) => link.conversations('POST', `${REVIEW_PATHS.prefix}${encodeURIComponent(id)}/answer`, msg));
   ipcMain.handle('files:list', (_e, path: string) => listDir(path));
   ipcMain.handle('files:roots', () => rootsOf(process.platform, homedir()));
   ipcMain.handle('files:read', (_e, path: string) => readContent(path));

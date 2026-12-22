@@ -1,6 +1,6 @@
 // 会話の状態から、葉の印と OS へ出す知らせを決める。素の TS で書き、メインが会話の一覧と木と OS の窓のフォーカスを渡す。
 // 知らせの出どころは会話の持ち主（サーバー）で、葉は休んでいても開いていなくてもよい（端末のベルと Slack の通知と同じ向き）。
-import type { AttentionItem, AttentionKind, AttentionList, Conversation, ConversationId, Intent } from '@durun-os/sdk';
+import type { AttentionItem, AttentionKind, AttentionList, Conversation, ConversationId, Intent, ReviewRequest } from '@durun-os/sdk';
 import { activeWorkspace, frontLeaves } from './layout.ts';
 import { CONVERSATION_APP, outerOf, parentOf, showsConversation, subtreeIds, workspaceOf } from './tree.ts';
 import type { FreeProps, LayoutAction, LayoutDoc } from './types.ts';
@@ -18,10 +18,14 @@ export type AttentionView = { marks: Marks; list: AttentionList };
 export const emptyAttention = (): AttentionView => ({ marks: {}, list: { needs: [], working: [] } });
 
 export { CONVERSATION_APP };
+/** 会話の差分を見せるアプリ。target は会話と同じく会話の id。 */
+export const REVIEW_APP = 'review';
 /** 要対応を並べるアプリ。タスクバーの件数から開く先。 */
 export const INBOX_APP = 'inbox';
 
 export const conversationIntent = (c: Pick<Conversation, 'id' | 'context'>): Intent => ({ action: 'view', type: CONVERSATION_APP, target: c.id, ...(c.context ? { context: c.context } : {}) });
+
+export const reviewIntent = (c: Pick<Conversation, 'id' | 'context'>): Intent => ({ ...conversationIntent(c), type: REVIEW_APP });
 
 /** その会話を出している葉。返答を読み、確認に答えられる会話のアプリの葉だけで、同じ会話を指す「差分」の葉は入らない。 */
 export const leavesShowing = (doc: LayoutDoc, id: ConversationId): string[] =>
@@ -47,10 +51,11 @@ export const noticeOf = (prev: Conversation | undefined, next: Conversation): At
 const BODY_LIMIT = 80;
 const short = (s: string): string => (s.length > BODY_LIMIT ? `${s.slice(0, BODY_LIMIT - 1)}…` : s);
 
-export const noticeText = (c: Conversation, kind: AttentionKind): { title: string; body: string } => {
+export const noticeText = (c: Conversation, kind: AttentionKind, review?: Pick<ReviewRequest, 'summary'>): { title: string; body: string } => {
   const title = c.title || c.cwd.split(/[\\/]/).filter(Boolean).at(-1) || '会話';
   if (kind === 'done') return { title, body: '返答が終わりました' };
   if (kind === 'failed') return { title, body: 'エラーで止まりました' };
+  if (kind === 'review') return { title, body: `${short((review?.summary ?? '').replace(/\s+/g, ' '))}（レビューの依頼）` };
   const p = c.pending.at(-1);
   if (p?.kind === 'permission') return { title, body: short(`${p.tool} の許可を待っています`) };
   if (p?.kind === 'question') return { title, body: short(p.questions[0]?.question ?? '質問の答えを待っています') };
@@ -97,6 +102,13 @@ const nearest = (doc: LayoutDoc, leaves: string[]): string | undefined => {
 /** 知らせから飛ぶ先の葉。 */
 export const targetLeaf = (doc: LayoutDoc, id: ConversationId): string | undefined => nearest(doc, leavesShowing(doc, id));
 
+/** その会話の差分を出している葉。 */
+const reviewLeaves = (doc: LayoutDoc, id: ConversationId): string[] =>
+  Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && n.app === REVIEW_APP && n.intent.target === id ? [n.id] : []));
+
+/** 頼まれたレビューから飛ぶ先の、その会話の差分の葉。 */
+export const reviewLeaf = (doc: LayoutDoc, id: ConversationId): string | undefined => nearest(doc, reviewLeaves(doc, id));
+
 /** タスクバーの件数から飛ぶ先の、要対応の葉。 */
 export const inboxLeaf = (doc: LayoutDoc): string | undefined => nearest(doc, Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && n.app === INBOX_APP ? [n.id] : [])));
 
@@ -123,42 +135,66 @@ type Options = {
 
 /**
  * 会話の一覧と木と「人間が見ている葉」から、印と知らせを決める。
+ * 頼まれたレビューは、見ても残し、答えるか取り消されるまで要対応に数える。止まって待っているものとエラーは、レビューより先に出す。
  * アーカイブとゴミ箱の会話と、引き継いだ前の会話は、葉があっても数えない。
  * 持つセッションは葉が無くても知らせる。見るだけのセッションは葉を開いているときだけ知らせる（端末が自分でベルを鳴らすため）。
  */
 export const createAttention = (opts: Options) => {
   let convs = new Map<ConversationId, Conversation>();
   let replaced = new Set<ConversationId>();
-  const alerts = new Map<ConversationId, { kind: AttentionKind; at: number }>();
+  /** byReview は、レビューの頼みとして知らせたもの。差分の葉を見れば用が足りる。 */
+  const alerts = new Map<ConversationId, { kind: AttentionKind; at: number; byReview: boolean }>();
+  let reviews = new Map<ConversationId, ReviewRequest>();
+  let reviewsLoaded = false;
+  /** このターンでレビューの頼みを知らせた会話。続くターンの終わりは、同じことを 2 度知らせないために OS の通知を出さない。 */
+  const askedInTurn = new Set<ConversationId>();
   let doc: LayoutDoc | undefined;
   let looking: (leaf: string) => boolean = () => false;
   let mode: NotifyMode = 'unseen';
   let last = '';
 
   const relevant = (c: Conversation): boolean => !c.place && !replaced.has(c.id) && (c.ownership === 'owned' || (!!doc && leavesShowing(doc, c.id).length > 0));
-  const seen = (id: ConversationId): boolean => !!doc && leavesShowing(doc, id).some(looking);
+  const seen = (id: ConversationId, byReview: boolean): boolean => !!doc && [...leavesShowing(doc, id), ...(byReview ? reviewLeaves(doc, id) : [])].some(looking);
+
+  const kindOf = (c: Conversation): AttentionKind | undefined => {
+    const told = alerts.get(c.id)?.kind;
+    if (stateMark(c) === 'waiting') return 'waiting';
+    if (told === 'failed') return told;
+    return reviews.has(c.id) ? 'review' : told;
+  };
+
+  const tell = (c: Conversation, kind: AttentionKind, at: number, quiet = false): void => {
+    const byReview = kind === 'review' || quiet;
+    const looked = seen(c.id, byReview);
+    if (!looked) alerts.set(c.id, { kind, at, byReview });
+    if (!quiet && (mode === 'always' || (mode === 'unseen' && !looked))) opts.notify({ conversation: c.id, kind, ...noticeText(c, kind, reviews.get(c.id)) });
+  };
 
   const publish = (): void => {
     const marks: Marks = {};
     const needs: AttentionItem[] = [];
     const working: AttentionList['working'] = [];
     let alerted = 0;
+    let running = 0;
     for (const c of convs.values()) {
       if (!relevant(c)) continue;
       const state = stateMark(c);
       const told = alerts.get(c.id);
       const alert = told !== undefined;
-      const kind = state === 'waiting' ? 'waiting' : told?.kind;
+      const kind = kindOf(c);
+      const review = kind === 'review' ? reviews.get(c.id) : undefined;
       const where = { conversation: c.id, ...(c.context ? { context: c.context } : {}) };
       if (alert) alerted += 1;
-      if (kind) needs.push({ ...where, kind, ...noticeText(c, kind), at: told?.at ?? c.updatedAt });
+      if (state === 'working') running += 1;
+      if (kind) needs.push({ ...where, kind, ...noticeText(c, kind, review), at: review?.at ?? told?.at ?? c.updatedAt });
       else if (state) working.push(where);
+      if (told?.byReview) for (const leaf of doc ? reviewLeaves(doc, c.id) : []) marks[leaf] = { alert: true };
       if (!state && !alert) continue;
       for (const leaf of doc ? leavesShowing(doc, c.id) : []) marks[leaf] = { ...(state ? { state } : {}), ...(alert ? { alert } : {}) };
     }
     // 同じ印を何度も配らない。木やフォーカスは印と関係なく頻繁に変わる。
     const view: AttentionView = { marks, list: { needs, working } };
-    const summary: AttentionSummary = { working: working.length, waiting: needs.filter((n) => n.kind === 'waiting').length, alert: alerted, needs: needs.length };
+    const summary: AttentionSummary = { working: running, waiting: needs.filter((n) => n.kind === 'waiting').length, alert: alerted, needs: needs.length };
     const key = JSON.stringify(view);
     if (key === last) return;
     last = key;
@@ -167,7 +203,7 @@ export const createAttention = (opts: Options) => {
 
   /** 見ている会話の、見ていない印を外す。 */
   const clearSeen = (): void => {
-    for (const id of [...alerts.keys()]) if (seen(id)) alerts.delete(id);
+    for (const [id, a] of [...alerts]) if (seen(id, a.byReview)) alerts.delete(id);
   };
 
   return {
@@ -177,18 +213,37 @@ export const createAttention = (opts: Options) => {
       replaced = handedOver(list);
       for (const c of list) {
         const kind = noticeOf(convs.get(c.id), c);
-        // 次のターンが始まったら、前のターンの知らせは用済み。
-        if (stateMark(c) === 'working') alerts.delete(c.id);
+        // 次のターンが始まったら、前のターンの知らせは用済み。レビューの頼みは、ターンの途中で届く。
+        if (stateMark(c) === 'working' && alerts.get(c.id)?.kind !== 'review') alerts.delete(c.id);
         // 答える前に止めた会話は、待っていたものがもう無い。
         if (alerts.get(c.id)?.kind === 'waiting' && stateMark(c) !== 'waiting') alerts.delete(c.id);
         if (!kind || !relevant(c)) continue;
-        const looked = seen(c.id);
-        if (!looked) alerts.set(c.id, { kind, at: c.updatedAt });
-        if (mode === 'always' || (mode === 'unseen' && !looked)) opts.notify({ conversation: c.id, kind, ...noticeText(c, kind) });
+        // 確認待ちはターンの途中なので、覚えを残す。
+        const asked = kind !== 'waiting' && askedInTurn.delete(c.id);
+        tell(c, kind, c.updatedAt, asked && kind === 'done');
       }
       for (const id of [...alerts.keys()]) if (!next.has(id)) alerts.delete(id);
       convs = next;
       publish();
+    },
+    /** 頼まれたレビューの全量。初めに受けた頼みは、覚えるだけにする。 */
+    reviews: (list: ReviewRequest[]): void => {
+      const known = new Set([...reviews.values()].map((r) => r.id));
+      reviews = new Map(list.map((r) => [r.conversation, r]));
+      for (const r of list) {
+        const c = convs.get(r.conversation);
+        if (!reviewsLoaded || known.has(r.id) || !c || !relevant(c)) continue;
+        if (stateMark(c) === 'working') askedInTurn.add(c.id);
+        tell(c, 'review', r.at);
+      }
+      for (const [id, a] of [...alerts]) if (a.kind === 'review' && !reviews.has(id)) alerts.delete(id);
+      reviewsLoaded = true;
+      publish();
+    },
+    /** 要対応に出している種類。要対応に無ければ undefined。 */
+    kindOf: (id: ConversationId): AttentionKind | undefined => {
+      const c = convs.get(id);
+      return c && relevant(c) ? kindOf(c) : undefined;
     },
     /** 木か、OS の窓のフォーカスが変わったとき。 */
     view: (d: LayoutDoc, isLooking: (leaf: string) => boolean): void => {

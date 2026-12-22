@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { AttentionList, Conversation, Pending } from '@durun-os/sdk';
-import { type AttentionSummary, createAttention, inboxLeaf, type Marks, markUnder, type Notice, noticeOf, noticeText, openInboxAction, revealLeaf, targetLeaf } from '../src/attention.ts';
+import type { AttentionList, Conversation, Pending, ReviewRequest } from '@durun-os/sdk';
+import { type AttentionSummary, createAttention, inboxLeaf, type Marks, markUnder, type Notice, noticeOf, noticeText, openInboxAction, revealLeaf, reviewLeaf, targetLeaf } from '../src/attention.ts';
 import type { LayoutDoc } from '../src/types.ts';
 
 const conv = (id: string, state: Conversation['state'], extra: Partial<Conversation> = {}): Conversation =>
@@ -206,4 +206,77 @@ test('知らせから飛ぶ先は会話の葉で、「差分」の葉しか無�
   assert.equal(targetLeaf(d, 'c1'), 'a');
   d.nodes.a = leaf('a');
   assert.equal(targetLeaf(d, 'c1'), undefined);
+});
+
+const asked = (conversation: string, id = `r-${conversation}`): ReviewRequest => ({ id, conversation, context: 'k', summary: '検索を直した。\n並び順を見てほしい', base: 'branch', at: 7 });
+
+test('ターンの途中でレビューを頼まれたら知らせ、続くターンの終わりは重ねて知らせない。次のターンの終わりは知らせる', () => {
+  const { att, notices, last } = setup();
+  att.view(doc(), () => false);
+  att.reviews([]);
+  att.update([conv('c1', 'working', { title: '検索' })]);
+  att.reviews([asked('c1')]);
+  assert.deepEqual(notices, [{ conversation: 'c1', kind: 'review', title: '検索', body: '検索を直した。 並び順を見てほしい（レビューの依頼）' }]);
+  assert.deepEqual(last()?.marks, { a: { state: 'working', alert: true } });
+  assert.deepEqual(last()?.summary, { working: 1, waiting: 0, alert: 1, needs: 1 });
+  assert.deepEqual(last()?.list.working, []);
+  att.update([conv('c1', 'idle', { title: '検索' })]);
+  assert.equal(notices.length, 1);
+  assert.deepEqual(kinds(last()?.list), [['c1', 'review']]);
+  att.update([conv('c1', 'working')]);
+  att.update([conv('c1', 'idle')]);
+  assert.deepEqual(notices.map((n) => n.kind), ['review', 'done']);
+});
+
+test('頼まれたレビューは見ても残り、答えると消える。初めに受けた頼みは知らせずに数える', () => {
+  const { att, notices, last } = setup();
+  att.view(doc(), (l) => l === 'a');
+  att.reviews([asked('c1'), asked('c2')]);
+  att.update([conv('c1', 'idle'), conv('c2', 'idle')]);
+  assert.deepEqual(kinds(last()?.list), [['c1', 'review'], ['c2', 'review']]);
+  assert.equal(last()?.list.needs[0]?.at, 7);
+  assert.equal(notices.length, 0);
+  att.reviews([asked('c2')]);
+  assert.deepEqual(kinds(last()?.list), [['c2', 'review']]);
+  assert.equal(att.kindOf('c2'), 'review');
+  assert.equal(att.kindOf('c1'), undefined);
+});
+
+test('答え待ちとエラーは、頼まれたレビューより先に出す。片付けた会話の頼みは数えず、戻すと出る', () => {
+  const { att, last } = setup();
+  att.view(doc(), () => false);
+  att.update([conv('c1', 'working'), conv('c2', 'working')]);
+  att.reviews([asked('c1'), asked('c2')]);
+  att.update([conv('c1', 'waiting', { pending: [perm('p')] }), conv('c2', 'failed')]);
+  assert.deepEqual(kinds(last()?.list), [['c1', 'waiting'], ['c2', 'failed']]);
+  att.update([conv('c1', 'idle'), conv('c2', 'stopped', { place: 'archive' })]);
+  assert.deepEqual(kinds(last()?.list), [['c1', 'review']]);
+  assert.equal(att.kindOf('c2'), undefined);
+  att.update([conv('c1', 'idle'), conv('c2', 'stopped')]);
+  assert.deepEqual(kinds(last()?.list).map(([id]) => id), ['c1', 'c2']);
+});
+
+test('レビューからは差分の葉へ、ほかの知らせからは会話の葉へ飛ぶ', () => {
+  const d = doc();
+  assert.equal(reviewLeaf(d, 'c1'), undefined);
+  d.nodes.b = { ...leaf('b', 'c1'), app: 'review' };
+  assert.equal(reviewLeaf(d, 'c1'), 'b');
+  assert.equal(targetLeaf(d, 'c1'), 'a');
+});
+
+test('レビューの頼みと、続くターンの終わりは、「差分」の葉を見れば見たことになる。次のターンの終わりは会話を見るまで残る', () => {
+  const { att, notices, last } = setup();
+  const d = docWithReview();
+  att.view(d, () => false);
+  att.reviews([]);
+  att.update([conv('c1', 'working')]);
+  att.reviews([asked('c1')]);
+  att.update([conv('c1', 'idle')]);
+  assert.deepEqual(last()?.marks, { a: { alert: true }, b: { alert: true } });
+  att.view(d, (l) => l === 'b');
+  assert.deepEqual(last()?.marks, {});
+  att.update([conv('c1', 'working')]);
+  att.update([conv('c1', 'idle')]);
+  assert.deepEqual(notices.map((n) => n.kind), ['review', 'done']);
+  assert.deepEqual(last()?.marks, { a: { alert: true } });
 });
