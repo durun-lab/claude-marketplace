@@ -15,6 +15,7 @@ const why = (leaf: Parameters<typeof docWith>[0]) => closeProblem(docWith(leaf),
 test('自分が開いた葉と、自分のコンテキストの葉は閉じられる', () => {
   assert.equal(why({ app: 'explorer', by: 'c1' }), undefined, 'アプリがコンテキストを外しても、開いた印で分かる');
   assert.equal(why({ app: 'browser', by: 'c1', context: 'k1' }), undefined);
+  assert.equal(why({ app: 'review', by: 'c1', context: 'k1' }), undefined);
   assert.equal(why({ app: 'doc', context: 'k1' }), undefined);
 });
 
@@ -28,6 +29,7 @@ test('人間の入力が失われる葉は、自分のコンテキストでも�
   assert.match(why({ app: 'session-chat', by: 'c1', context: 'k1' }) ?? '', /書きかけ/);
   assert.match(why({ app: 'terminal', context: 'k1' }) ?? '', /書きかけ/);
   assert.match(why({ app: 'browser', context: 'k1' }) ?? '', /ページへの入力/);
+  assert.match(why({ app: 'review', context: 'k1' }) ?? '', /書きかけの指摘/);
 });
 
 test('無い id と枝の id は断る', () => {

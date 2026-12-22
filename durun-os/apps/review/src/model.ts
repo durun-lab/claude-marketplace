@@ -4,6 +4,15 @@ import type { DiffBase, DiffLine, FileStatus } from '@durun-os/sdk';
 /** 差分の 1 行への指摘。side は行番号がどちらの側のものか（消した行は比べた相手の行番号）。text は書いたときの行の中身。 */
 export type ReviewComment = { id: string; path: string; side: 'old' | 'new'; line: number; text: string; body: string };
 
+/** 書いている途中の指摘。id があれば、付けた指摘を直している。 */
+export type Writing = Omit<ReviewComment, 'id'> & { id?: string };
+/** add は新しく付ける指摘、fix は付けた指摘の直し。それぞれ 1 つまで開ける。 */
+export type Writings = { add?: Writing; fix?: Writing };
+
+/** 行を押したとき。同じ行に書きかけがあれば、そのまま続ける。 */
+export const startAdd = (w: Writings, at: Omit<Writing, 'id' | 'body'>): Writings =>
+  w.add && anchorKey(w.add.path, w.add.side, w.add.line) === anchorKey(at.path, at.side, at.line) ? w : { ...w, add: { ...at, body: '' } };
+
 export const BASE_LABELS: Record<DiffBase, string> = { head: '作業ツリーと HEAD', branch: 'main との分岐点から' };
 
 const STATUS_MARKS: Record<FileStatus, string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', untracked: 'U' };

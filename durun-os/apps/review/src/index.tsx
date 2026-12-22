@@ -5,13 +5,13 @@ import { useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile, type Conversation, type DiffBase, defineApp, ListBox, Select, TextInput, Toolbar } from '@durun-os/sdk';
 import { DiffView } from './diff.tsx';
 import { useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
-import { BASE_LABELS, type ReviewComment, reviewMessage, sendable, statusMark } from './model.ts';
+import { BASE_LABELS, type ReviewComment, reviewMessage, sendable, statusMark, type Writings } from './model.ts';
 import './style.css';
 
 const manifest = defineApp({ id: 'review', title: '差分', icon: '🔍', capabilities: ['changes', 'sessions', 'sessions.control', 'storage'], stateVersion: 1, defaultSize: [820, 560] });
 
 /** 送る前の指摘を、葉を休ませても失わないように覚える。target が替われば捨てる。 */
-type ReviewState = { target: string; base: DiffBase; path?: string; comments: ReviewComment[]; summary: string };
+type ReviewState = { target: string; base: DiffBase; path?: string; comments: ReviewComment[]; summary: string; writings?: Writings };
 type Ctx = AppContext<typeof manifest, ReviewState>;
 
 /** VS Code のソース管理に倣い、ファイル名を先に、フォルダを薄く後ろに出す。狭い葉でも名前が切れないため。 */
@@ -70,6 +70,8 @@ const Review = ({ ctx, c, s, set }: { ctx: Ctx; c: Conversation; s: ReviewState;
     comments: s.comments,
     save: (x: Omit<ReviewComment, 'id'>, id?: string) => set({ comments: id ? s.comments.map((o) => (o.id === id ? { ...x, id } : o)) : [...s.comments, { ...x, id: crypto.randomUUID() }] }),
     remove: (id: string) => set({ comments: s.comments.filter((o) => o.id !== id) }),
+    writings: s.writings ?? {},
+    write: (writings: Writings) => set({ writings }),
   };
   const base = (b: DiffBase) => ({ id: b, label: BASE_LABELS[b], on: s.base === b, onClick: () => set({ base: b }) });
   const error = changes.error || changes.value?.error;

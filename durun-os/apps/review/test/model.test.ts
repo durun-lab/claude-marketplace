@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { anchorOf, type ReviewComment, reviewMessage, sendable } from '../src/model.ts';
+import { anchorOf, type ReviewComment, reviewMessage, sendable, startAdd } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
@@ -31,4 +31,12 @@ test('消した行は比べた相手の行番号、ほかは作業ツリーの�
   assert.deepEqual(anchorOf({ kind: 'del', text: '', old: 4 }), { side: 'old', line: 4 });
   assert.deepEqual(anchorOf({ kind: 'add', text: '', new: 5 }), { side: 'new', line: 5 });
   assert.deepEqual(anchorOf({ kind: 'context', text: '', old: 3, new: 6 }), { side: 'new', line: 6 });
+});
+
+test('書きかけの指摘は、同じ行をもう一度押しても消えず、直している途中の指摘とも別に持つ', () => {
+  const at = { path: 'a', side: 'new' as const, line: 3, text: 'x' };
+  const fix = { ...c('b', 1, '直し'), id: 'k' };
+  const w = { add: { ...at, body: '書きかけ' }, fix };
+  assert.equal(startAdd(w, at), w);
+  assert.deepEqual(startAdd(w, { ...at, line: 4 }), { add: { ...at, line: 4, body: '' }, fix });
 });
