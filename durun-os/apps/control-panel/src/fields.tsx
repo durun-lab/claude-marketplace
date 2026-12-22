@@ -25,6 +25,21 @@ const NumberField = ({ schema, value, set }: FieldProps & { schema: { type: 'num
   </div>
 );
 
+/** 文字の項目。打っている途中の値で動かないよう、Enter を押すか欄を離れたときに書く。 */
+const StringField = ({ value, set }: FieldProps) => {
+  const [draft, setDraft] = useState<string | undefined>();
+  const saved = String(value ?? '');
+  const commit = (): void => {
+    if (draft !== undefined && draft !== saved) set(draft);
+    setDraft(undefined);
+  };
+  return (
+    <div class="control-panel-grow" onFocusOut={commit}>
+      <TextInput value={draft ?? saved} onInput={setDraft} onEnter={commit} />
+    </div>
+  );
+};
+
 /** 画像の項目。見本と、選ぶボタン、外すボタンを並べる。 */
 const ImageField = ({ schema, settings }: { schema: SettingSchema; settings: SettingsHost }) => {
   const input = useRef<HTMLInputElement>(null);
@@ -60,19 +75,22 @@ const ImageField = ({ schema, settings }: { schema: SettingSchema; settings: Set
 
 type Props = { schema: SettingSchema; settings: SettingsHost; onActive: (key: string | undefined) => void };
 
-/** 項目 1 つ。真偽はチェックボックスの文字が名前を兼ね、ほかは名前の後ろに部品を置く。フォーカスが入るか押すと、その項目を操作中として知らせる。 */
+/** 項目の行。フォーカスが入るか押すと、その項目を操作中として知らせる。 */
+export const rowProps = (key: string, onActive: (key: string | undefined) => void) => ({
+  class: 'control-panel-row',
+  'data-key': key,
+  onFocusIn: () => onActive(key),
+  onPointerDown: () => onActive(key),
+  onFocusOut: (e: FocusEvent) => {
+    if (!e.currentTarget || !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) onActive(undefined);
+  },
+});
+
+/** 項目 1 つ。真偽はチェックボックスの文字が名前を兼ね、ほかは名前の後ろに部品を置く。 */
 export const Field = ({ schema, settings, onActive }: Props) => {
   const value = settings.get(schema.key);
   const set = (v: SettingValue): void => settings.set(schema.key, v);
-  const row = {
-    class: 'control-panel-row',
-    'data-key': schema.key,
-    onFocusIn: () => onActive(schema.key),
-    onPointerDown: () => onActive(schema.key),
-    onFocusOut: (e: FocusEvent) => {
-      if (!e.currentTarget || !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) onActive(undefined);
-    },
-  };
+  const row = rowProps(schema.key, onActive);
   if (schema.type === 'boolean') {
     return (
       <div {...row}>
@@ -86,7 +104,7 @@ export const Field = ({ schema, settings, onActive }: Props) => {
       {schema.type === 'enum' && <EnumField schema={schema} value={value} set={set} />}
       {schema.type === 'number' && <NumberField schema={schema} value={value} set={set} />}
       {schema.type === 'image' && <ImageField schema={schema} settings={settings} />}
-      {schema.type === 'string' && <TextInput value={String(value ?? '')} onInput={set} />}
+      {schema.type === 'string' && <StringField schema={schema} value={value} set={set} />}
     </div>
   );
 };
