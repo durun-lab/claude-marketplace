@@ -1,5 +1,5 @@
 // 画面が読むもの。差分は資源として配られないので、会話が働き終えたときと「再読み込み」で読み直す。
-import type { ChangeSet, ChangesHost, Conversation, ConversationsPatch, DiffBase, FileDiff, SessionsHost } from '@durun-os/sdk';
+import type { ChangeSet, ChangesHost, Conversation, ConversationsPatch, DiffTarget, FileDiff, SessionsHost } from '@durun-os/sdk';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 const applyList = (list: Conversation[], p: ConversationsPatch): Conversation[] => {
@@ -44,10 +44,10 @@ const useLoad = <T>(load: (() => Promise<T>) | undefined, deps: unknown[]): Load
   return state;
 };
 
-export const useChangeSet = (changes: ChangesHost, id: string, base: DiffBase, tick: number): Loaded<ChangeSet> =>
+export const useChangeSet = (changes: ChangesHost, id: string, base: DiffTarget, tick: number): Loaded<ChangeSet> =>
   useLoad(id ? () => changes.list(id, base) : undefined, [id, base, tick]);
 
-export const useFileDiff = (changes: ChangesHost, id: string, base: DiffBase, path: string | undefined, set: ChangeSet | undefined): Loaded<FileDiff> => {
+export const useFileDiff = (changes: ChangesHost, id: string, base: DiffTarget, path: string | undefined, set: ChangeSet | undefined): Loaded<FileDiff> => {
   const known = path !== undefined && set?.files.some((f) => f.path === path);
   return useLoad(known ? () => changes.file(id, base, path) : undefined, [id, base, path, known, set]);
 };

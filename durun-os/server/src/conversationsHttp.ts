@@ -24,6 +24,8 @@ import { CONVERSATIONS, createConversationList, createHistory, historyIdOf, isRe
 import { deliveriesIdOf } from './deliveryQueue.ts';
 import { ACCOUNT_PATHS, CONVERSATION_PATHS, PTY_PATHS } from './protocol.ts';
 import { createPtyRoutes, sizeOf } from './ptyHttp.ts';
+import { createReviews } from './reviews.ts';
+import { handleReviews } from './reviewsHttp.ts';
 import type { Terminals } from './terminals.ts';
 
 type Reply = { status: number; body?: unknown };
@@ -157,6 +159,7 @@ export const createConversations = (opts: Options) => {
   control.bindList(list);
   const contextHandover = createContextHandover({ store, contexts, accounts, history, control, look: { titleOf: (id) => store.get(id)?.title, conversationOf: list.conversationOf, dirKey: (dir) => dirKey(opts.platform, dir) }, ...(opts.handoverNoteMs === undefined ? {} : { noteMs: opts.handoverNoteMs }) });
   control.bindHandover(contextHandover);
+  const reviews = createReviews({ db, bus: opts.bus, contexts, send: control.send });
   const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf });
   const places = createConversationPlaces({ store, contexts, history, control, conversationOf: list.conversationOf });
   // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
@@ -199,6 +202,11 @@ export const createConversations = (opts: Options) => {
     if (ctx) return ctx;
     const ch = await handleChanges(changes, method, url);
     if (ch) return ch;
+    const rv = await handleReviews(reviews, method, path, body).catch((e: unknown) => {
+      if (e instanceof Refused) return { status: 409, body: { error: e.message } };
+      throw e;
+    });
+    if (rv) return rv;
     if (path === CONVERSATION_PATHS.root) {
       if (method === 'GET') {
         await refreshObserved().catch(() => undefined);
@@ -327,6 +335,9 @@ export const createConversations = (opts: Options) => {
     handle,
     /** コンテキストの権威。MCP の命令 context が使う。 */
     contexts,
+    /** 頼まれたレビューと、会話の作業フォルダの差分。MCP の命令 review が使う。 */
+    reviews,
+    changes,
     titleOf: (conversation: string): string | undefined => store.get(conversation)?.title,
     /** 会話の今の値。見るだけの会話も返す。 */
     conversationOf: list.conversationOf,
