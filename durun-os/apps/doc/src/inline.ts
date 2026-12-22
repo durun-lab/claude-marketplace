@@ -1,4 +1,6 @@
 // 行内の Markdown の読み手。描く木だけを返し、HTML の文字列は作らない。読めない書き方は文字のまま残す。
+import { LINK_SCAN_MAX, MAX_NEST } from './limits.ts';
+
 export type Inline =
   | { type: 'text' | 'code'; text: string }
   | { type: 'strong' | 'em' | 'del'; children: Inline[] }
@@ -9,10 +11,6 @@ type Delim = { type: 'delim'; mark: string; size: number; count: number; opens: 
 type Frame = { delim?: Delim; children: Inline[] };
 type Read = { node: Inline | Delim; end: number };
 
-/** 重なりの深さの限り。描画の再帰があふれないよう、これより深い印は文字のまま出す。 */
-const MAX_NEST = 20;
-/** リンクの文と URL を探す長さの限り。閉じない括弧が並んでも、読む時間を本文の長さに比例させる。 */
-const LINK_SCAN_MAX = 2000;
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const WORD = /[\p{L}\p{N}_]/u;

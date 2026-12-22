@@ -139,6 +139,14 @@ const BlockView = ({ block }: { block: Block }) => {
   }
 };
 
+/** 本文を文字のまま出す。why は、整形を選んだのに原文を出している訳。 */
+export const Source = ({ body, why }: { body: string; why?: string }) => (
+  <>
+    {why && <div class="doc-note">{why}</div>}
+    <div class="doc-source">{body}</div>
+  </>
+);
+
 const Blocks = ({ blocks }: { blocks: Block[] }) => (
   <>
     {blocks.map((b, i) => (
@@ -147,9 +155,10 @@ const Blocks = ({ blocks }: { blocks: Block[] }) => (
   </>
 );
 
-/** 資料の本文を整形して描く。リンクを押すと open に URL を渡す。 */
+/** 本文を整形して描く。限りを超えた本文は、訳を添えて原文で出す。リンクを押すと open に URL を渡す。 */
 export const MarkdownView = ({ body, open }: { body: string; open: OpenUrl }) => {
   const blocks = useMemo(() => parseMarkdown(body), [body]);
+  if (!blocks) return <Source body={body} why="長いため、原文を表示しています" />;
   return (
     <OpenContext.Provider value={open}>
       <div class="doc-md">

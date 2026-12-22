@@ -4,7 +4,7 @@ import { type ComponentChildren, render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type ContextDoc, type ContextRef, defineApp, Toolbar } from '@durun-os/sdk';
 import { type DocState, type DocView, viewOf } from './model.ts';
-import { MarkdownView } from './view.tsx';
+import { MarkdownView, Source } from './view.tsx';
 import './style.css';
 
 const manifest = defineApp({ id: 'doc', title: '資料', icon: '📄', capabilities: ['contexts', 'open', 'storage'], stateVersion: 1, defaultSize: [560, 480] });
@@ -75,7 +75,7 @@ const View = ({ ctx, initial, save }: Props) => {
           ]}
         />
       </div>
-      <Body key={view}>{view === 'rendered' ? <MarkdownView body={doc.body} open={openUrl} /> : <div class="doc-source">{doc.body}</div>}</Body>
+      <Body key={view}>{view === 'rendered' ? <MarkdownView body={doc.body} open={openUrl} /> : <Source body={doc.body} />}</Body>
     </div>
   );
 };
