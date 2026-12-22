@@ -209,6 +209,44 @@ test('会話が受けられないときは理由を返し、頼みを残す', as
   t.s.close();
 });
 
+test('compare で頼むと、分岐点から比較先までが頼んだ時点のコミットで固定される', async () => {
+  const t = await service();
+  git(t.dir, 'checkout', '-q', 'main');
+  git(t.dir, 'commit', '-q', '--allow-empty', '-m', 'main が先に進む');
+  git(t.dir, 'checkout', '-q', 'feature');
+  const asked = await t.run('request', { summary: 's', compare: 'main...feature' });
+  assert.equal(asked.error, false, asked.text);
+  assert.equal(t.open()[0]?.base, `${t.base}..${t.second}`);
+  git(t.dir, 'commit', '-q', '--allow-empty', '-m', '頼んだ後の作業');
+  assert.equal(t.open()[0]?.base, `${t.base}..${t.second}`);
+  t.s.close();
+});
+
+test('compare が断る場合: 書き方、ほかの指定との併用、オプションの形、無いコミット、共通のコミットが無い、変更が無い', async () => {
+  const t = await service();
+  const refused = async (args: Record<string, unknown>, why: RegExp) => {
+    const r = await t.run('request', { summary: 's', ...args });
+    assert.equal(r.error, true, JSON.stringify(args));
+    assert.match(r.text, why);
+  };
+  git(t.dir, 'checkout', '-q', '--orphan', 'alone');
+  git(t.dir, 'commit', '-q', '--allow-empty', '-m', 'alone');
+  git(t.dir, 'checkout', '-q', '-f', 'feature');
+  await refused({ compare: 'main' }, /比較元\.\.\.比較先/);
+  await refused({ compare: 'main..feature' }, /比較元\.\.\.比較先/);
+  await refused({ compare: 3 }, /compare は文字列/);
+  await refused({ compare: 'main...HEAD', base: 'head' }, /一緒に渡せません/);
+  await refused({ compare: 'main...HEAD', from: 'HEAD' }, /一緒に渡せません/);
+  await refused({ compare: 'main...HEAD', to: 'HEAD' }, /一緒に渡せません/);
+  await refused({ compare: '--output=x...HEAD' }, /比較元 には/);
+  await refused({ compare: 'main...--all' }, /比較先 には/);
+  await refused({ compare: 'none...HEAD' }, /比較元 のコミットが見つかりません/);
+  await refused({ compare: 'alone...HEAD' }, /共通のコミットがありません/);
+  await refused({ compare: 'HEAD...main' }, /変更がない/);
+  assert.deepEqual(t.open(), []);
+  t.s.close();
+});
+
 test('命令が断る場合: 会話でない呼び手、summary、範囲の渡し方、変更なし、取り消すものが無い', async () => {
   const t = await service();
   const refused = async (args: Record<string, unknown>, why: RegExp) => {
