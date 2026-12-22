@@ -12,7 +12,7 @@ const FORK_MARK = '（分岐）';
 const NOT_HERE = 'その項目は今の会話にありません（clear より前か、別の枝です）';
 const FILES_BEFORE_FORK = '分岐より前の時点には、ファイルを戻せません。分岐した会話はファイルの変更の履歴を持ちません';
 
-type Deps = { store: ConversationStore; platform: PlatformEnv; driver: Driver; history: History; control: ConversationsControl; contextOf: (conversation: string) => string | undefined; now?: () => number };
+type Deps = { store: ConversationStore; platform: PlatformEnv; driver: Driver; history: History; control: ConversationsControl; contextOf: (conversation: string) => string | undefined; accountOf: (conversation: string) => string; now?: () => number };
 
 export type RewindOptions = { to: ItemId; files: boolean; as: 'inPlace' | 'fork' };
 
@@ -29,15 +29,17 @@ export const createConversationOps = (deps: Deps) => {
   /** 今の枝の上で項目を引く。その場の rewind の後で続きがまだ無ければ、戻った先までの枝で引く。 */
   const locate = (row: ConversationRow, item?: string): Promise<ItemPoint | undefined> => locateItem(transcriptOf(store, platform, row), item, pendingLeaf(store, row));
 
-  /** 元の会話ログを upTo の行まで写して新しい会話にする。起動しないので stopped で一覧に出る。題名には分かれたことを足し、情報は写す。 */
+  /** 元の会話ログを upTo の行まで写して新しい会話にする。起動しないので stopped で一覧に出る。題名には分かれたことを足し、情報とアカウントは写す。 */
   const branch = async (row: ConversationRow, kind: 'fork' | 'rewind', at: ItemId, upTo: string): Promise<Conversation> => {
+    // ファイルを戻すために起こしている間などに、身元の違いが届くことがある。
+    control.requireCan(row.id, 'fork');
     const title = row.title.endsWith(FORK_MARK) ? row.title : `${row.title}${FORK_MARK}`;
     const claudeSessionId = await deps.driver.fork(row.claudeSessionId, { upTo, title });
     // 分かれた会話は同じ仕事の別の案なので、元と同じコンテキストに入れる。
     const context = deps.contextOf(row.id);
     // 付けた題名を写すと、分かれたことを足した題名が隠れる。
     const { [TITLE_LABEL]: _title, ...labels } = row.labels;
-    const id = control.insert({ claudeSessionId, cwd: row.cwd, title, labels, startedBy: kind, extrasFrom: row.id, ...(context ? { context } : {}) });
+    const id = control.insert({ claudeSessionId, cwd: row.cwd, title, labels, startedBy: kind, extrasFrom: row.id, account: { id: deps.accountOf(row.id), by: 'fork' }, ...(context ? { context } : {}) });
     // fork 先の行は uuid が振り直されるので、分かれ目は fork 先の最後の行の uuid でも覚える。
     const leaf = (await locateItem(transcriptOf(store, platform, rowOf(id))))?.last;
     store.setOrigin({ conversation: id, source: row.id, at, kind, sourceSession: row.claudeSessionId, sourcePoint: upTo, ...(leaf ? { leaf } : {}) });
