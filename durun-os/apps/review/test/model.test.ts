@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Conversation, ReviewRequest } from '@durun-os/sdk';
-import { anchorOf, applyRequests, approveMessage, followRequest, migrateState, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
+import { anchorOf, applyRequests, approveMessage, comparable, compareTarget, defaultCompare, followRequest, isCompare, isRange, migrateState, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
@@ -71,6 +71,26 @@ test('頼みが届くとその範囲に切り替え、書きかけの指摘が�
 
 test('頼みの差分を id ごとに置き換える', () => {
   assert.deepEqual(applyRequests([request('r1'), request('r2')], { upsert: [request('r2', { conversation: 'c2' }), request('r3')], remove: ['r1'] }).map((r) => [r.id, r.conversation]), [['r2', 'c2'], ['r3', 'c1']]);
+});
+
+test('比較の欄は、既定のブランチと HEAD から始め、git の参照になりえない値は送らない', () => {
+  assert.deepEqual(defaultCompare({ local: ['main', 'x'], remote: ['origin/main'] }), { from: 'origin/main', to: 'HEAD' });
+  assert.deepEqual(defaultCompare(undefined), { from: '', to: 'HEAD' });
+  for (const ok of ['main', 'origin/feature/x', 'HEAD~2', 'abc1234']) assert.ok(comparable(ok), ok);
+  for (const no of ['', '-p', 'a..b', 'a b']) assert.ok(!comparable(no), no);
+});
+
+test('比較の選び方は、コミットの id の範囲と分けて扱う', () => {
+  const picked = compareTarget({ from: 'main', to: 'origin/x' });
+  assert.equal(picked, 'main...origin/x');
+  assert.ok(isCompare(picked) && isRange(picked));
+  assert.ok(!isCompare('abc..def'));
+});
+
+test('版 3 の保存値は比較が無いだけなのでそのまま使い、版 4 の形の違う比較は捨てる', () => {
+  const v3: ReviewState = { target: 'c1', base: 'main...feature', compare: { from: 'main', to: 'feature' }, comments: [], summary: '' };
+  assert.deepEqual(migrateState(v3, 3), v3);
+  assert.equal(migrateState({ ...v3, compare: { from: 1 } }, 3), undefined);
 });
 
 test('古い版の保存値は形が合えばそのまま使い、違えば捨てる', () => {

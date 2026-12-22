@@ -94,12 +94,77 @@ test('git のリポジトリでなければ、空の一覧に理由を付ける'
   assert.match(set?.error ?? '', /git のリポジトリではありません/);
 });
 
+/** main と feature が分かれ、feature は取得済みのリモートにだけある別のブランチも持つ。作業フォルダは main。 */
+const diverged = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'compare-'));
+  git(dir, 'init', '-q', '-b', 'main');
+  const commit = (file: string): void => {
+    writeFileSync(join(dir, file), `${file}\n`);
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', file);
+  };
+  commit('base.txt');
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  commit('feature.txt');
+  git(dir, 'update-ref', 'refs/remotes/origin/review-me', 'HEAD');
+  git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/review-me');
+  git(dir, 'checkout', '-q', 'main');
+  commit('main.txt');
+  return dir;
+};
+
+test('比較: 分かれた 2 つは、分岐点から比較先までを出す。作業フォルダに無いリモートのブランチも見られる', async () => {
+  const dir = diverged();
+  const changes = createChanges({ cwdOf: () => dir });
+  for (const to of ['feature', 'origin/review-me']) {
+    const set = await changes.list('c1', `main...${to}`);
+    assert.equal(set?.error, undefined);
+    // main だけのコミットは含めない。
+    assert.deepEqual(set?.files.map((f) => f.path), ['feature.txt']);
+    assert.match(set?.baseLabel ?? '', new RegExp(`^main\\.\\.\\.${to}（[0-9a-f]{7}\\.\\.[0-9a-f]{7}、1 コミット）$`));
+  }
+  assert.equal((await changes.file('c1', 'main...feature', 'feature.txt'))?.hunks[0]?.lines[0]?.text, 'feature.txt');
+  assert.deepEqual((await changes.list('c1', 'feature...main'))?.files.map((f) => f.path), ['main.txt']);
+});
+
+test('比較: ブランチの一覧はローカルと取得済みのリモートで、origin/HEAD は並べない', async () => {
+  const changes = createChanges({ cwdOf: (id) => (id === 'c1' ? diverged() : undefined) });
+  const list = await changes.branches('c1');
+  assert.deepEqual([...(list?.local ?? [])].sort(), ['feature', 'main']);
+  assert.deepEqual(list?.remote, ['origin/review-me']);
+  assert.equal(await changes.branches('nope'), undefined);
+});
+
+test('比較: オプションと読まれる値と、コミット 1 つにならない書き方は git に渡す前に断る', async () => {
+  const dir = diverged();
+  const calls: string[][] = [];
+  const changes = createChanges({ cwdOf: () => dir, git: async (cwd, args) => (calls.push(args), git(cwd, ...args)) });
+  for (const [from, to] of [['--output=x', 'main'], ['main', '-p'], ['main', 'HEAD:base.txt'], ['main', 'a b'], ['main', '.hidden']]) {
+    const set = await changes.list('c1', `${from}...${to}`);
+    assert.ok(set?.error, `${from}...${to}`);
+    assert.deepEqual(set?.files, []);
+  }
+  assert.ok(!calls.flat().some((a) => a.startsWith('--output') || a === '-p' || a.includes(':') || a === 'a b^{commit}'), JSON.stringify(calls));
+  assert.match((await changes.list('c1', 'main...nope'))?.error ?? '', /比較先 のコミットが見つかりません/);
+});
+
+test('比較: 共通のコミットが無ければ、理由を出す', async () => {
+  const dir = diverged();
+  git(dir, 'checkout', '-q', '--orphan', 'other');
+  git(dir, 'commit', '-q', '-m', 'other');
+  assert.match((await createChanges({ cwdOf: () => dir }).list('c1', 'main...other'))?.error ?? '', /共通のコミットがありません/);
+});
+
 test('HTTP: base を確かめ、一覧に無いファイルは 404', async () => {
   const dir = repo();
   const changes = createChanges({ cwdOf: (id) => (id === 'c1' ? dir : undefined) });
   const url = (p: string) => new URL(`http://localhost/api/host/changes/${p}`);
   assert.equal((await handleChanges(changes, 'GET', url('c1?base=x')))?.status, 400);
   assert.equal((await handleChanges(changes, 'GET', url('c1?base=head')))?.status, 200);
+  assert.equal((await handleChanges(changes, 'GET', url('c1?base=main...HEAD')))?.status, 200);
+  assert.equal((await handleChanges(changes, 'GET', url('c1?base=...HEAD')))?.status, 400);
+  assert.equal((await handleChanges(changes, 'GET', url('c1/refs')))?.status, 200);
+  assert.equal((await handleChanges(changes, 'GET', url('c2/refs')))?.status, 404);
   assert.equal((await handleChanges(changes, 'GET', url('c2?base=head')))?.status, 404);
   assert.equal((await handleChanges(changes, 'GET', url('c1/file?base=head&path=a.txt')))?.status, 200);
   assert.equal((await handleChanges(changes, 'GET', url('c1/file?base=head&path=zzz')))?.status, 404);

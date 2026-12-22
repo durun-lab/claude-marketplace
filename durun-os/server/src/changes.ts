@@ -3,8 +3,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runGit } from '@durun-os/claude-link/platform';
-import type { ChangedFile, ChangeSet, DiffHunk, DiffLine, DiffRange, DiffTarget, FileDiff, FileStatus } from '@durun-os/sdk/changes';
-import { EMPTY_TREE, parseRange, rangeLabel, resolveRange } from './changeRange.ts';
+import type { BranchList, ChangedFile, ChangeSet, DiffHunk, DiffLine, DiffRange, DiffTarget, FileDiff, FileStatus } from '@durun-os/sdk/changes';
+import { compareLabel, EMPTY_TREE, parseCompare, parseRange, rangeLabel, resolveCompare, resolveRange } from './changeRange.ts';
 
 /** git を作業フォルダで実行して標準出力を返す。テストは差し替えずに本物の git を使う。 */
 export type Git = (cwd: string, args: string[]) => Promise<string>;
@@ -16,6 +16,8 @@ const MAX_UNTRACKED_BYTES = 2 * 1024 * 1024;
 /** 既定のブランチの候補。origin/HEAD が無いときに順に探す。worktree では手元の main が古いことが多いので origin を先に見る。 */
 const DEFAULT_BRANCHES = ['origin/main', 'origin/master', 'main', 'master'];
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '-M'];
+/** 選び欄に並べるブランチの数の上限。 */
+const MAX_BRANCHES = 200;
 
 export class UnknownFile extends Error {}
 
@@ -130,9 +132,20 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
 
   type Base = { commit: string; label: string; real: boolean; to?: string };
 
+  const compared = async (root: string, names: { from: string; to: string }): Promise<Base | { error: string }> => {
+    try {
+      const range = await resolveCompare(tryGit, root, names.from, names.to);
+      return { commit: range.base, to: range.to, label: await compareLabel(tryGit, root, names, range), real: true };
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  };
+
   /** 比べる相手のコミットと名前。to は範囲の終わりのコミットで、無ければ作業ツリーと比べる。決められなければ理由を返す。 */
   const resolveBase = async (root: string, base: DiffTarget): Promise<Base | { error: string }> => {
     if (base !== 'head' && base !== 'branch') {
+      const names = parseCompare(base);
+      if (names) return compared(root, names);
       const range = parseRange(base);
       return range ? { commit: range.base, to: range.to, label: await rangeLabel(tryGit, root, range), real: range.base !== EMPTY_TREE } : { error: '範囲の書き方が違います' };
     }
@@ -219,7 +232,27 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
     return resolveRange(tryGit, root, from, to);
   };
 
-  return { list, file, range };
+  /** 会話が無ければ undefined。取得済みのものだけを読み、fetch はしない。 */
+  const branches = async (conversation: string): Promise<BranchList | undefined> => {
+    const cwd = deps.cwdOf(conversation);
+    if (cwd === undefined) return undefined;
+    const read = async (prefix: string): Promise<string[]> => {
+      const out = await git(cwd, ['for-each-ref', '--sort=-committerdate', `--count=${MAX_BRANCHES}`, '--format=%(refname)%09%(refname:short)', prefix]);
+      // origin/HEAD は既定のブランチの別名なので並べない。
+      return out.split('\n').flatMap((line) => {
+        const [full = '', short = ''] = line.trim().split('\t');
+        return short && !full.endsWith('/HEAD') ? [short] : [];
+      });
+    };
+    try {
+      const [local, remote] = await Promise.all([read('refs/heads'), read('refs/remotes')]);
+      return { local, remote };
+    } catch (e) {
+      return { local: [], remote: [], error: `ブランチを読めませんでした（${errorText(e)}）` };
+    }
+  };
+
+  return { list, file, range, branches };
 };
 
 export type Changes = ReturnType<typeof createChanges>;

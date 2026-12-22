@@ -4,9 +4,10 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile, type Conversation, type DiffTarget, defineApp, ListBox, type ReviewRequest, Select, TextInput, Toolbar } from '@durun-os/sdk';
+import { CompareBar } from './compare.tsx';
 import { DiffView } from './diff.tsx';
-import { useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
-import { approveMessage, BASE_LABELS, followRequest, isRange, migrateState, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, STATE_VERSION, statusMark, type Writings } from './model.ts';
+import { useBranches, useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
+import { approveMessage, BASE_LABELS, compareTarget, followRequest, isCompare, isRange, migrateState, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, STATE_VERSION, statusMark, type Writings } from './model.ts';
 import { ApproveButton, RequestBar, useRequests } from './request.tsx';
 import './style.css';
 
@@ -71,6 +72,10 @@ const Review = ({ ctx, c, s, set, request }: Omit<SendBarProps, 'baseLabel'>) =>
   const [tick, setTick] = useState(0);
   const settled = useSettled(c);
   const changes = useChangeSet(ctx.host.changes, c.id, s.base, tick + settled);
+  // 比較の欄は、選んで見ている間と、選ぼうとして開いた間だけ出す。
+  const [picking, setPicking] = useState(false);
+  const comparing = picking || isCompare(s.base);
+  const branches = useBranches(ctx.host.changes, c.id, comparing, tick + settled);
   const files = changes.value?.files ?? [];
   const path = files.some((f) => f.path === s.path) ? s.path : files[0]?.path;
   const diff = useFileDiff(ctx.host.changes, c.id, s.base, path, changes.value);
@@ -81,9 +86,10 @@ const Review = ({ ctx, c, s, set, request }: Omit<SendBarProps, 'baseLabel'>) =>
     writings: s.writings ?? {},
     write: (writings: Writings) => set({ writings }),
   };
-  const base = (b: DiffTarget) => ({ id: b, label: b === 'head' || b === 'branch' ? BASE_LABELS[b] : RANGE_LABEL, on: s.base === b, onClick: () => set({ base: b }) });
+  const base = (b: DiffTarget) => ({ id: b, label: b === 'head' || b === 'branch' ? BASE_LABELS[b] : RANGE_LABEL, on: !picking && s.base === b, onClick: () => (setPicking(false), set({ base: b })) });
+  const compare = { id: 'compare', label: '比較', on: comparing, onClick: () => (s.compare ? set({ base: compareTarget(s.compare) }) : setPicking(true)) };
   // 答えた後も、見ている範囲が選ばれていることを示す。
-  const range = [request?.base, s.base].find((b) => b !== undefined && isRange(b));
+  const range = [request?.base, s.base].find((b) => b !== undefined && isRange(b) && !isCompare(b));
   const error = changes.error || changes.value?.error;
   return (
     <div class="review-main">
@@ -92,7 +98,8 @@ const Review = ({ ctx, c, s, set, request }: Omit<SendBarProps, 'baseLabel'>) =>
         <span class="review-root">{changes.value?.root ?? c.cwd}</span>
       </div>
       {request && <RequestBar request={request} />}
-      <Toolbar items={[...(range ? [base(range)] : []), base('head'), base('branch'), 'sep', { id: 'reload', label: '再読み込み', disabled: changes.loading, onClick: () => setTick((n) => n + 1) }]} />
+      <Toolbar items={[...(range ? [base(range)] : []), base('head'), base('branch'), compare, 'sep', { id: 'reload', label: '再読み込み', disabled: changes.loading, onClick: () => setTick((n) => n + 1) }]} />
+      {comparing && <CompareBar key={String(s.compare && compareTarget(s.compare))} value={s.compare} branches={branches.value} error={branches.error} onShow={(picked) => (setPicking(false), set({ compare: picked, base: compareTarget(picked), path: undefined }))} />}
       {error && <div class="review-error">{error}</div>}
       <div class="review-body">
         <div class="review-files">

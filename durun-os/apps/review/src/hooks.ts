@@ -1,5 +1,5 @@
 // 画面が読むもの。差分は資源として配られないので、会話が働き終えたときと「再読み込み」で読み直す。
-import type { ChangeSet, ChangesHost, Conversation, ConversationsPatch, DiffTarget, FileDiff, SessionsHost } from '@durun-os/sdk';
+import type { BranchList, ChangeSet, ChangesHost, Conversation, ConversationsPatch, DiffTarget, FileDiff, SessionsHost } from '@durun-os/sdk';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 const applyList = (list: Conversation[], p: ConversationsPatch): Conversation[] => {
@@ -46,6 +46,9 @@ const useLoad = <T>(load: (() => Promise<T>) | undefined, deps: unknown[]): Load
 
 export const useChangeSet = (changes: ChangesHost, id: string, base: DiffTarget, tick: number): Loaded<ChangeSet> =>
   useLoad(id ? () => changes.list(id, base) : undefined, [id, base, tick]);
+
+/** active の間だけ読む。tick が進むと読み直す。 */
+export const useBranches = (changes: ChangesHost, id: string, active: boolean, tick: number): Loaded<BranchList> => useLoad(active ? () => changes.branches(id) : undefined, [id, active, tick]);
 
 export const useFileDiff = (changes: ChangesHost, id: string, base: DiffTarget, path: string | undefined, set: ChangeSet | undefined): Loaded<FileDiff> => {
   const known = path !== undefined && set?.files.some((f) => f.path === path);
