@@ -532,7 +532,7 @@ stateDiagram-v2
 
 - アカウントの表。durun-os は id、ラベル、種類、区分（仕事・個人など）、最後に見た身元を持つ。種類は「既定」（環境変数を渡さない。端末のいつものログイン）、「プロファイル」（A）、「API キー」（E）。
 - 置き場所は durun-os のデータディレクトリの `accounts/<id>/` にする。人間が今使っている退避先（`~/.claude-accounts`）とは分ける。退避先は切り替えのたびに項目を消す決まりなので、同じ場所を使うと durun-os のログインが消える。
-- サインインでは、置き場所を指した対話の `claude` を durun-os の端末で開き、人間が `/login` する。サインインは Anthropic の画面で終わり、durun-os が知るのは端末のプロセスが終わったことだけで、身元はそのアカウントで初めて会話を起動したときに覚える。サインアウトも人間が `/logout` する。
+- サインインでは、置き場所を指した引数なしの対話の `claude` を durun-os の端末で開き、人間が `/login` する。サインインは Anthropic の画面で終わり、durun-os が知るのは端末のプロセスが終わったことだけで、身元はそのアカウントで初めて会話を起動したときに覚える。サインアウトも人間が `/logout` する。
 - `/login` で今のログインを失わない仕組み（要点集 03）は要らなくなる。A では置き場所が別なので、足したアカウントへのサインインがほかのログインを上書きしない。既定の項目に対する端末の `/login` は今までどおり上書きするが、durun-os は既定の項目に触れず、守りもしない。フックを足さないので、「環境に置くもの」と「フック」の節の決まりは変わらない。
 - 身元は持つセッションを起動したついでに `accountInfo()`（`email`、組織の uuid の `organization`、`subscriptionType`。最初の送信の前から返る）で聞いて覚える。聞き直すのは起動、resume、認証の失敗、上限の知らせのときで、身元を読むためだけの起動はしない。覚えている身元と違えば会話に印を出し、次の送信を `held` にして人間に確かめる。既定のアカウントは、外のスクリプトが入れ替えることがあるため。見分けるキーはメールと組織の組にする。
 - 排他（要点集 05）。入れ替えをしないので、資格情報のロックは持たない。サインイン中の置き場所でセッションを起動しないことだけを、サーバーの中で守る。
@@ -547,10 +547,12 @@ export type Account = {
   identity?: { email?: string; organization?: string; plan?: string; seenAt: number };
   /** ストリームに出た上限の知らせ。動いていないアカウントは最後に見た値。 */
   limit?: { state: 'ok' | 'warning' | 'reached'; utilization?: number; resetsAt?: number; seenAt: number };
+  /** 足したアカウントのログインの様子。無ければ、身元を確かめた後。 */
+  login?: 'needed' | 'open' | 'unchecked';
 };
 // Conversation に account（Account の id）を、Op に 'switchAccount' を、Item の kind に 'account'（区切り）を足す。
 // SessionsHost に accounts.list と accounts.watch を足す。
-// SessionsControl の start と fork の opts に account を足し、switchAccount(id, account)、accounts.add、accounts.remove を足す。
+// SessionsControl の start の opts に account を足し、switchAccount(id, account)、addAccount、loginAccount、removeAccount を足す。
 ```
 
 アプリにはトークンも置き場所のパスも渡さない。
@@ -579,10 +581,25 @@ export type Account = {
 | 上限 | `rate_limit_event` の `rejected` だけを上限とし、`resetsAt`（秒）を ms に揃えて覚える。戻る時刻を過ぎたら止めない。止めた送信は、切り替えか次の知らせで流す | Claude Code の表示（5 時間・7 日の区分を `kind` に残す） |
 | 区分 | 区分の無いアカウントも 1 つの区分として扱い、区分の無いものとあるものの間の移動も確かめる | |
 | 別のアカウントで続ける | `switchAccount` は値（`SwitchAccountResult`）で返す。ターンの途中は断り、区分をまたぐときは `confirm: 'crossGroup'` を返す。止まり終えを 10 秒待ち、履歴に `account` の区切りを入れ、次の送信で同じ id を新しいアカウントで resume する。起動に失敗しても既定で代わりに起動せず、送信を `failed` にする | 要点集 04 |
-| 書く口の名前 | `SessionsControl` は `addAccount`・`removeAccount`。画面側で `SessionsHost` と重ねるので、読む口の `accounts` と名前を分ける | |
+| 書く口の名前 | `SessionsControl` は `addAccount`・`loginAccount`・`removeAccount`。画面側で `SessionsHost` と重ねるので、読む口の `accounts` と名前を分ける | |
 | テストの隔離 | `pnpm test` は `scripts/test-env.mjs` を先に読み、2 つの変数を一時ディレクトリへ向けてから `platform.isolationProblem` で実体のパスを確かめる。sandbox は資格情報の置き場所を設定と同じ一時ディレクトリへ向ける | 要点集 05 |
 
-残り: API キー（保管庫が無いので起動は断る）、サインイン中の置き場所で起動しない守り（サインインの端末は単位 K）、ディレクトリごとに使ってよい区分、履歴の `account` の区切りはサーバーを起こし直すと消える（会話ログに無いため）、Mac の偽の `security`。
+#### 足す・ログインする・外す
+
+画面はコントロールパネルの分野「アカウント」（`apps/control-panel/src/accounts.tsx`）で、サーバーの口は `server/src/accountsHttp.ts`。MCP の命令からは呼べない。先行事例は durun-dashboard の `Accounts.tsx` で、名前で足す・一覧から外す形を採り、トークンを貼らせる形は採らない。
+
+| 点 | 決めたこと |
+|---|---|
+| 一覧 | 名前、区分、覚えている身元、ログインの様子、使用量 |
+| 足す | 名前と、任意の区分。同じ名前は画面で断る。空の置き場所を作る |
+| ログイン | `loginAccount` が置き場所を指した端末を開き、画面は端末の葉を開く。開いている端末があれば、それを出す。画面は認証情報を受け取らない |
+| 端末が開いている間 | そのアカウントで会話を起動せず、送信は待たせる。端末を終えると流す。外すのも断る |
+| ログインの様子（`Account.login`） | 端末を開いた事実と、会話で身元を聞けた時刻だけで決め、認証情報は読まない。`needed`（未ログイン。端末を開いたことも身元を聞いたことも無い）、`open`（ログインの途中）、`unchecked`（未確認。端末を開いた後に身元を聞けていない）。無ければ確認済み。既定と API キーには付けない |
+| 外せないとき | 既定のアカウント、ログインの端末が開いている間、使っている会話があるとき（件数と題名を出す。アーカイブ、ゴミ箱、引き継ぎ済みの会話は数えない）。使っている会話を黙って既定へ移すと区分をまたぐので、移さない |
+| 外す | 確認の窓を挟み、既定のボタンは「やめる」。置き場所は空のときだけ消し、中身があれば残して、人間が消す場所を画面に出す。ログアウトはしない |
+| 会話のアカウントを替える | 会話の見出しのアカウントの表示を押すと欄が開く。替えられない間も開き、理由を文で出す。区分をまたぐときは確認の窓。部品は「アカウントの確認」の欄と共有する（`apps/session-chat/src/accountSwitch.tsx`） |
+
+残り: API キー（保管庫が無いので起動は断る）、足した後に名前と区分を変える操作（「既定」には区分を付けられない）、Mac で `/logout` せずに外すとキーチェーンに項目が残りうること、ログインの端末の claude が会話の一覧に「見るだけ」で出ないかの確かめ、ディレクトリごとに使ってよい区分、履歴の `account` の区切りはサーバーを起こし直すと消える（会話ログに無いため）、Mac の偽の `security`。
 
 ### セッションとアカウントの結び付き
 
