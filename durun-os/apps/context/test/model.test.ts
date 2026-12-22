@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Context, ContextNote, ContextRef, ContextSummary, ContextTask } from '@durun-os/sdk';
-import { applyContext, applyContexts, contextOptions, orderNotes, type TaskBranch, taskTree } from '../src/model.ts';
+import { aboutChange, applyContext, applyContexts, contextOptions, orderNotes, type TaskBranch, taskTree } from '../src/model.ts';
 
 const summary = (id: string, updatedAt: number, name = id): ContextSummary => ({ id, name, state: 'open', conversations: [], progress: { completed: 0, total: 0 }, updatedAt });
 const ref = (id: string, title = id): ContextRef => ({ id, kind: 'doc', intent: { action: 'view', type: 'doc', target: id, context: 'k' }, title, addedBy: { kind: 'human' }, addedAt: 0 });
@@ -50,4 +50,11 @@ test('メモの差分は後ろに足し、欄は決めたことを先に並べ�
   assert.deepEqual(next.notes.map((n) => n.id), ['n1', 'd1', 'n2', 'd2']);
   assert.deepEqual(orderNotes(next.notes).map((n) => n.id), ['d1', 'd2', 'n1', 'n2']);
   assert.equal(applyContext(c, {}).notes, c.notes);
+});
+
+test('名前と目的は、変えた項目だけを送る', () => {
+  const before = { name: '仕事', goal: '目的' };
+  assert.equal(aboutChange(before, { name: ' 仕事 ', goal: '目的' }), undefined);
+  assert.deepEqual(aboutChange(before, { name: '別の仕事', goal: '目的' }), { name: '別の仕事' });
+  assert.deepEqual(aboutChange(before, { name: '仕事', goal: '' }), { goal: '' });
 });
