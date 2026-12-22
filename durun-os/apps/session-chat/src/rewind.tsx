@@ -3,7 +3,7 @@ import { Button, type Conversation, type Item, LinkButton, Radio } from '@durun-
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Sessions } from './hooks.ts';
-import { reasonOf, type RewindAs, textOfItem, whyNotRewind } from './model.ts';
+import { type RewindAs, textOfItem, whyNotRewind } from './model.ts';
 
 /** 戻した後に続きを話す会話と、送信欄に戻す発言の本文。 */
 export type Rewound = (next: Conversation, as: RewindAs, text: string) => void;
@@ -32,7 +32,7 @@ const RewindPanel = ({ c, item, sessions, done, close }: PanelProps) => {
       },
       (e: Error) => {
         setBusy(false);
-        setError(reasonOf(e));
+        setError(e.message);
       },
     );
   };
