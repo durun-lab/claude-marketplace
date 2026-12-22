@@ -3,8 +3,10 @@
 import type { AppEvent, ResourceSnapshot, ResourceWatcher } from '@durun-os/sdk';
 import type { BusLink, BusMessage } from './types.ts';
 
-type Watchers = Set<ResourceWatcher<unknown, unknown>>;
-type Tracked = { rev?: number; loading: boolean; stale?: boolean; watchers: Watchers; queued: Extract<BusMessage, { kind: 'delta' }>[] };
+type Watcher = ResourceWatcher<unknown, unknown>;
+type Delta = Extract<BusMessage, { kind: 'delta' }>;
+/** watchers の値は、その受け手へ渡し終えた版。全量を待っている受け手は undefined。 */
+type Tracked = { loading: boolean; stale?: boolean; watchers: Map<Watcher, number | undefined>; queued: Delta[] };
 
 export const createBusClient = (link: Pick<BusLink, 'read'>) => {
   const resources = new Map<string, Tracked>();
@@ -13,25 +15,24 @@ export const createBusClient = (link: Pick<BusLink, 'read'>) => {
 
   const trackedOf = (resource: string): Tracked => {
     let t = resources.get(resource);
-    if (!t) resources.set(resource, (t = { loading: false, watchers: new Set(), queued: [] }));
+    if (!t) resources.set(resource, (t = { loading: false, watchers: new Map(), queued: [] }));
     return t;
   };
 
-  const applyDelta = (resource: string, t: Tracked, d: Extract<BusMessage, { kind: 'delta' }>): void => {
-    // 手元より古い差分は読み済み。続きでなければ、間が抜けたので全量に戻る。
-    if (t.rev === undefined || d.to <= t.rev) return;
-    if (d.from !== t.rev) return void refresh(resource);
-    t.rev = d.to;
-    for (const w of t.watchers) w.delta(d.patch, d.to);
+  const applyDelta = (resource: string, t: Tracked, d: Delta): void => {
+    // 続きでない受け手が 1 つでもあれば、間が抜けたので全量に戻る。渡した版より古い差分は読み済み。
+    if ([...t.watchers.values()].some((rev) => rev !== undefined && d.to > rev && d.from !== rev)) return refresh(resource);
+    for (const [w, rev] of t.watchers) {
+      if (rev === undefined || d.to <= rev) continue;
+      t.watchers.set(w, d.to);
+      w.delta(d.patch, d.to);
+    }
   };
 
-  const refresh = (resource: string): void => {
-    const t = trackedOf(resource);
-    if (!t.watchers.size) return;
-    // 読んでいる最中にもう一度求められたら、いまの読みが古い恐れがあるので、終わってから読み直す。
-    if (t.loading) return void (t.stale = true);
+  /** 全量を読み、全量を待っている受け手にだけ渡す。ほかの受け手は、読む間も差分を受け続ける。 */
+  const load = (resource: string, t: Tracked): void => {
+    if (!t.watchers.size || t.loading) return;
     t.loading = true;
-    t.rev = undefined;
     void link
       .read(resource)
       .catch(() => undefined)
@@ -40,14 +41,26 @@ export const createBusClient = (link: Pick<BusLink, 'read'>) => {
         const queued = t.queued.splice(0);
         if (t.stale) {
           t.stale = false;
-          return refresh(resource);
+          return load(resource, t);
         }
         if (!snap) return;
-        t.rev = snap.rev;
-        for (const w of t.watchers) w.snapshot(snap.value, snap.rev);
+        for (const [w, rev] of t.watchers) {
+          if (rev !== undefined) continue;
+          t.watchers.set(w, snap.rev);
+          w.snapshot(snap.value, snap.rev);
+        }
         // 全量を待つ間に届いた差分のうち、全量より新しいものを続けて当てる。
         for (const d of queued) applyDelta(resource, t, d);
       });
+  };
+
+  /** 手元の版を捨て、全員に全量を配り直す。 */
+  const refresh = (resource: string): void => {
+    const t = trackedOf(resource);
+    for (const w of t.watchers.keys()) t.watchers.set(w, undefined);
+    // 読んでいる最中にもう一度求められたら、いまの読みが古い恐れがあるので、終わってから読み直す。
+    if (t.loading) t.stale = true;
+    else load(resource, t);
   };
 
   const dispatch = (e: Extract<BusMessage, { kind: 'event' }>): void => {
@@ -66,16 +79,14 @@ export const createBusClient = (link: Pick<BusLink, 'read'>) => {
       else if (m.kind === 'delta') {
         const t = resources.get(m.resource);
         if (t?.loading) t.queued.push(m);
-        else if (t) applyDelta(m.resource, t, m);
+        if (t) applyDelta(m.resource, t, m);
       }
     },
     read: <V>(resource: string): Promise<ResourceSnapshot<V> | undefined> => link.read(resource) as Promise<ResourceSnapshot<V> | undefined>,
     watch: (resource: string, w: ResourceWatcher<unknown, unknown>): (() => void) => {
       const t = trackedOf(resource);
-      t.watchers.add(w);
-      // 先に見ていた受け手にも同じ全量が届くが、値は同じなので描き直しで済む。
-      t.rev = undefined;
-      refresh(resource);
+      t.watchers.set(w, undefined);
+      load(resource, t);
       return () => void t.watchers.delete(w);
     },
     /** app が name を受ける。解除の関数を返す。 */
