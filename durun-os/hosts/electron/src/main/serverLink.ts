@@ -26,6 +26,7 @@ export const linkServer = (opts: Options) => {
   let leases: PaneLease[] = [];
   let apps: AppCommands[] | undefined;
   let osc: { port: number; scope: 'local' | 'lan' } = { port: 0, scope: 'local' };
+  let oscOut: { to: string; states: { address: string; value: number }[] } = { to: '', states: [] };
   const headers = (): Record<string, string> => ({ [TOKEN_HEADER]: token, 'content-type': 'application/json' });
 
   const post = (path: string, body: unknown): Promise<Response | undefined> => fetch(`${opts.base}${path}`, { method: 'POST', headers: headers(), body: JSON.stringify(body) }).catch(() => undefined);
@@ -50,6 +51,12 @@ export const linkServer = (opts: Options) => {
   // OSC の受信口はサーバーが持つ。サーバーは切れると忘れるので、つなぐたびに送り直す。
   const pushOsc = (): void => {
     if (token) void post(PATHS.osc, osc);
+  };
+
+  // つまみを動かす間は続けて届く。追い越して古い値が残らないよう、前の送信が終わってから最新を送る。
+  let oscQueue: Promise<unknown> = Promise.resolve();
+  const pushOscStates = (): void => {
+    if (token) oscQueue = oscQueue.then(() => post(PATHS.oscStates, oscOut));
   };
 
   const status = (state: ServerStatus['state']): void => opts.onStatus({ base: opts.base, state });
@@ -80,6 +87,7 @@ export const linkServer = (opts: Options) => {
       pushLeases();
       pushCommands();
       pushOsc();
+      pushOscStates();
       opts.onConnected();
       await readSse(res.body, handle);
     } catch {
@@ -98,6 +106,11 @@ export const linkServer = (opts: Options) => {
     setOsc: (port: number, scope: 'local' | 'lan'): void => {
       osc = { port, scope };
       pushOsc();
+    },
+    /** 送り返す状態の全量と送り先。変わった分だけを送るのはサーバーがする。 */
+    setOscStates: (next: Partial<typeof oscOut>): void => {
+      oscOut = { ...oscOut, ...next };
+      pushOscStates();
     },
     setLeases: (rows: PaneLease[]): void => {
       leases = rows;

@@ -2,7 +2,7 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { AppModule } from '@durun-os/sdk';
-import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startAttention, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
+import { activeWorkspace, configureLeaves, type History, type LayoutDoc, leavesUnder, type Metrics, imageUrl, onSettings, pruneLeaves, registerApp, registerSystemCommands, type ServerStatus, schedulePanes, setFailureView, setting, startAttention, startBindings, startBus, startLeafWatch, startPaneWatch, startSettings, syncLeafIntent } from '@durun-os/system';
 import { startContextNames } from './contextNames.ts';
 import { ConfirmLayer, startAgentConfirm } from './Confirm.tsx';
 import { handleKey, startAgentCommands, startMouseNav } from './commands.ts';
@@ -99,6 +99,7 @@ export const startShell = async (list: AppModule[], root: HTMLElement): Promise<
   shellState.doc = shellState.boot.doc;
   shellState.view = shellState.doc;
   startSettings(shellState.boot.settings, list.map((a) => a.manifest));
+  startBindings(shellState.boot.bindings);
   // スキンの見た目は data-skin を見る CSS が持つ。ここでは全部の窓の画面で属性を当てるだけにする。
   const applySkin = (): void => {
     const root = document.documentElement;

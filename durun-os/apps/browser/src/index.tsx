@@ -115,7 +115,10 @@ export const browserApp: AppModule<typeof manifest, undefined> = {
   mount: (el, ctx) => {
     // マウスの戻る・進むは、ペインの履歴があるときだけ効かせる（無いときは何もしない）。
     let view: PaneView | undefined;
-    ctx.host.browserPane.onView((v) => (view = v));
+    ctx.host.browserPane.onView((v) => {
+      view = v;
+      ctx.statesChanged();
+    });
     const go = (op: 'back' | 'forward', can: boolean | undefined): boolean => {
       if (can) ctx.host.browserPane.history(op);
       return !!can;
@@ -126,6 +129,6 @@ export const browserApp: AppModule<typeof manifest, undefined> = {
       </AppBoundary>,
       el,
     );
-    return { suspend: () => undefined, dispose: () => render(null, el), commands: { back: () => go('back', view?.canGoBack), forward: () => go('forward', view?.canGoForward) } };
+    return { suspend: () => undefined, dispose: () => render(null, el), commands: { back: () => go('back', view?.canGoBack), forward: () => go('forward', view?.canGoForward) }, states: { back: () => ({ on: !!view?.canGoBack }), forward: () => ({ on: !!view?.canGoForward }) } };
   },
 };
