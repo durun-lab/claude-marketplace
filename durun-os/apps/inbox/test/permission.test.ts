@@ -33,6 +33,17 @@ test('ファイルはパス、検索は語と場所を要点にする', () => {
   assert.equal(describe('Grep', { pattern: 'token', path: '/w' })?.line, 'token  /w');
 });
 
+test('書き込む中身の行数を添える。中身が空でも、読むだけのツールとは分ける', () => {
+  const lines = (tool: string, input: object): number | undefined => describe(tool, { file_path: '/a', notebook_path: '/a', ...input })?.bodyLines;
+  assert.equal(lines('Write', { content: 'a\nb\n' }), 2);
+  assert.equal(lines('Write', { content: '' }), 0);
+  assert.equal(lines('Edit', { old_string: 'a\nb', new_string: 'c' }), 1);
+  assert.equal(lines('MultiEdit', { edits: [{ old_string: 'a', new_string: 'b\rc' }, { old_string: 'd', new_string: 'e' }] }), 3);
+  assert.equal(lines('NotebookEdit', { edit_mode: 'delete' }), 0);
+  assert.equal(lines('Read', {}), undefined);
+  assert.equal(describe('Bash', { command: 'ls' })?.bodyLines, undefined);
+});
+
 test('知らないツールと、要点の値が無い入力は、要点を出さない', () => {
   assert.equal(describe('mcp__slack__send_message', { text: 'x' }), undefined);
   assert.equal(describe('ExitPlanMode', { plan: 'x' }), undefined);
