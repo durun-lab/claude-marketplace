@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Conversation, ReviewRequest } from '@durun-os/sdk';
-import { anchorOf, applyRequests, approveBlock, approveMessage, comparable, compareTarget, defaultCompare, followRequest, isCompare, isRange, migrateState, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
+import { afterSent, anchorOf, applyRequests, approveBlock, approveMessage, comparable, compareTarget, defaultCompare, followRequest, isCompare, isRange, migrateState, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
@@ -115,4 +115,12 @@ test('頼まれた範囲の差分が出るまでと、書いた指摘や書き�
   const at = { path: 'a', side: 'new' as const, line: 1, text: 'x' };
   assert.match(approveBlock({ ...ready, writings: { add: { ...at, body: '書きかけ' } } }) ?? '', /書きかけ/);
   assert.equal(approveBlock({ ...ready, writings: { add: { ...at, body: ' ' } } }), undefined, '開いただけの欄では止めない');
+});
+
+test('送り終えたら送った分だけを外し、送る間に足した指摘・直した指摘・ひとことを残す', () => {
+  const [a, b, added] = [c('a', 1, '1'), c('a', 2, '2'), c('a', 3, '3')];
+  const s: ReviewState = { target: 'c1', base: 'head', comments: [a, { ...b, body: '2 を直した' }, added], summary: 'よい' };
+  assert.deepEqual(afterSent(s, { comments: [a, b], summary: 'よい' }), { comments: [{ ...b, body: '2 を直した' }, added], summary: '' });
+  assert.equal(afterSent(s, { comments: [], summary: '' }).summary, 'よい');
+  assert.deepEqual(afterSent({ ...s, writings: { fix: { ...a, body: '1 の直し' } } }, { comments: [a], summary: '' }).comments[0], a, '直している途中の指摘も残す');
 });

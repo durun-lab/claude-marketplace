@@ -7,7 +7,7 @@ import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile,
 import { CompareBar } from './compare.tsx';
 import { DiffView } from './diff.tsx';
 import { useBranches, useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
-import { approveBlock, approveMessage, BASE_LABELS, compareTarget, followRequest, isCompare, isRange, migrateState, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, STATE_VERSION, statusMark, type Writings } from './model.ts';
+import { afterSent, approveBlock, approveMessage, BASE_LABELS, compareTarget, followRequest, isCompare, isRange, migrateState, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, STATE_VERSION, statusMark, type Writings } from './model.ts';
 import { ApproveButton, RequestBar, useRequests, useSeen } from './request.tsx';
 import './style.css';
 
@@ -34,7 +34,8 @@ const Picker = ({ list, choose }: { list: Conversation[]; choose: (id: string) =
   </div>
 );
 
-type SetState = (p: Partial<ReviewState>) => void;
+/** 関数を渡すと、呼んだ時点ではなく今の値から差し替える分を作る。 */
+type SetState = (p: Partial<ReviewState> | ((s: ReviewState) => Partial<ReviewState>)) => void;
 /** noApprove は、指摘なしで返せない理由。 */
 type SendBarProps = { ctx: Ctx; c: Conversation; s: ReviewState; set: SetState; baseLabel: string; request: ReviewRequest | undefined; noApprove: string | undefined };
 
@@ -44,7 +45,8 @@ const SendBar = ({ ctx, c, s, set, baseLabel, request, noApprove }: SendBarProps
   const ready = sendable(s.comments);
   const no = c.can.send === true ? undefined : c.can.send.no;
   const where = { base: s.base, baseLabel, summary: s.summary, requested: request !== undefined };
-  const send = (text: string): void => {
+  const send = (text: string, comments: ReviewComment[]): void => {
+    const sent = { comments, summary: s.summary };
     const msg = { clientId: crypto.randomUUID(), text };
     setBusy(true);
     setStatus('送信中');
@@ -52,7 +54,7 @@ const SendBar = ({ ctx, c, s, set, baseLabel, request, noApprove }: SendBarProps
       (d) => {
         setBusy(false);
         if (d.state === 'failed') return setStatus(`送れませんでした: ${d.reason ?? '理由は分かりません'}`);
-        set({ comments: [], summary: '' });
+        set((now) => afterSent(now, sent));
         setStatus('送りました');
       },
       (e: Error) => (setBusy(false), setStatus(`送れませんでした: ${e.message}`)),
@@ -62,8 +64,8 @@ const SendBar = ({ ctx, c, s, set, baseLabel, request, noApprove }: SendBarProps
     <div class="review-send">
       <TextInput value={s.summary} onInput={(summary) => set({ summary })} placeholder="全体へのひとこと" width="100%" />
       <span class="review-status" title={no ?? status}>{no ?? status}</span>
-      {request && <ApproveButton no={busy ? '送信中' : (no ?? noApprove)} onClick={() => send(approveMessage(where))} />}
-      <Button primary disabled={!ready.length || busy || no !== undefined} title={no} onClick={() => send(reviewMessage(ready, where))}>
+      {request && <ApproveButton no={busy ? '送信中' : (no ?? noApprove)} onClick={() => send(approveMessage(where), [])} />}
+      <Button primary disabled={!ready.length || busy || no !== undefined} title={no} onClick={() => send(reviewMessage(ready, where), ready)}>
         送る（{ready.length} 件）
       </Button>
     </div>
@@ -124,7 +126,7 @@ const Target = ({ ctx, c, held, request }: { ctx: Ctx; c: Conversation; held: He
   const [s, setS] = useState<ReviewState>(() => followRequest(initial ?? { target: c.id, base: 'head', comments: [], summary: '' }, request));
   const set: SetState = (p) =>
     setS((o) => {
-      held.current = { ...o, ...p };
+      held.current = { ...o, ...(typeof p === 'function' ? p(o) : p) };
       return held.current;
     });
   useEffect(() => set(followRequest(s, request)), [request?.id]);
