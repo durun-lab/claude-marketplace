@@ -2,8 +2,9 @@
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
 import { findTranscript, type PlatformEnv, type SessionRecord } from '@durun-os/claude-link/platform';
 import { type HistoryRead, type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
-import type { Can, ContextWindow, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, Writer } from '@durun-os/sdk/sessions';
+import type { Can, ContextWindow, Conversation, ConversationPlace, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, PlaceOp, Writer } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
+import { withPlace } from './conversationPlaces.ts';
 import type { ConversationRow, ConversationStore, OriginRow, SegmentRow } from './conversationStore.ts';
 import type { Observed, ObservedChanges } from './conversationsObserved.ts';
 
@@ -31,7 +32,13 @@ const RUNNING: readonly ConversationState[] = ['starting', 'idle', 'working', 'w
 export const isBusy = (state: ConversationState | undefined): boolean => state === 'starting' || state === 'working' || state === 'waiting';
 
 /** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。 */
-export type Facts = { hasLog: boolean; origin?: OriginRow };
+export type Facts = { hasLog: boolean; origin?: OriginRow; place?: ConversationPlace };
+
+/** 破棄した会話の印は一覧の置き場所ではないので、除いて読む。 */
+const placeOf = (store: ConversationStore, id: string): { place?: ConversationPlace } => {
+  const p = store.place(id);
+  return p && p.place !== 'discarded' ? { place: p.place } : {};
+};
 
 /** 引き継ぎの様子。pending は引き継ぎの途中、next は引き継ぎ済みで、その先の会話の題名。 */
 export type HandoverState = { pending: true } | { next: string };
@@ -49,10 +56,17 @@ const handoverCan = (h: HandoverState): Partial<Can> => {
 const canHandover = (state: ConversationState | undefined): Can['handover'] =>
   state === 'waiting' ? { no: '確認への答えを待っています。答えてターンが終わると引き継げます' } : isBusy(state) ? { no: '作業中です。ターンが終わると引き継げます' } : true;
 
+/** 一覧から外すと止めるので、ターンの途中と答え待ちの間は断る。発言をまだ受けていない起動中（starting）は、止めても失うものが無い。 */
+const mustStay = (live: Live | undefined, handover: HandoverState | undefined): { stay?: string } => {
+  if (live?.state === 'waiting') return { stay: '確認への答えを待っています。答えてターンが終わると一覧から外せます' };
+  if (live?.state === 'working') return { stay: '作業中です。ターンが終わると一覧から外せます' };
+  return handover && 'pending' in handover ? { stay: HANDING_OVER } : {};
+};
+
 /** 操作ごとにできるかを決める。断る理由は画面がそのまま出せる文にする。 */
 export const canOf = (live: Live | undefined, facts: Facts, handover?: HandoverState): Can => {
   const busy = live?.state === 'working' || live?.state === 'waiting';
-  return {
+  const can: Omit<Can, PlaceOp> = {
     send: true,
     command: true,
     answer: live?.pending?.length ? true : { no: '答えを待っているものがありません' },
@@ -68,6 +82,7 @@ export const canOf = (live: Live | undefined, facts: Facts, handover?: HandoverS
     handover: canHandover(live?.state),
     ...(handover ? handoverCan(handover) : {}),
   };
+  return withPlace(can, { ...(facts.place ? { place: facts.place } : {}), ...mustStay(live, handover), inTable: true });
 };
 
 const RUNNING_IN_TERMINAL = '端末で動いています。終了すると引き取れます';
@@ -78,11 +93,13 @@ export const AWAITING_TERMINAL = '端末の起動を待っています。端末�
 /**
  * 端末に書き手がいる会話。送ると会話が 2 つの枝に分かれるので、引き取るまでは読むだけにする。
  * opening は OS の端末へ渡したが、端末の claude の記録をまだ見ていない間。記録が無くても止まったとはみなさない。
+ * at は置き場所と、durun-os の表にある会話か。
  */
-const observedCan = (rec: SessionRecord | undefined, inDurunTerminal: boolean, opening = false): Can => {
+const observedCan = (rec: SessionRecord | undefined, inDurunTerminal: boolean, opening: boolean, at: { place?: ConversationPlace; inTable: boolean }): Can => {
   const no = { no: inDurunTerminal ? IN_DURUN_TERMINAL : rec ? RUNNING_IN_TERMINAL : opening ? AWAITING_TERMINAL : '見るだけのセッションです。引き取ると操作できます' };
   const adopt = inDurunTerminal ? { no: BACK_FROM_DURUN_TERMINAL } : rec ? { no: RUNNING_IN_TERMINAL } : opening ? { no: AWAITING_TERMINAL } : true;
-  return { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' }, switchAccount: no, handover: no };
+  const can: Omit<Can, PlaceOp> = { send: no, command: no, answer: no, interrupt: no, compact: no, clear: no, fork: no, rewind: no, resume: no, adopt, release: { no: inDurunTerminal ? BACK_FROM_DURUN_TERMINAL : '持つセッションではありません' }, switchAccount: no, handover: no };
+  return withPlace(can, { ...at, ...(inDurunTerminal || rec || opening ? { stay: '端末で動いています。終了すると一覧から外せます' } : {}) });
 };
 
 /** セッション記録の status から状態を出す。知らない値は unknown にする。 */
@@ -92,7 +109,7 @@ const stateOfRecord = (rec: SessionRecord | undefined): ConversationState => {
 };
 
 /** 見るだけの会話。rec はその会話を今動かしている端末のプロセスの記録、terminal は durun-os の端末で続けているときの端末の id。 */
-export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined, terminal?: string, account = 'default', opening = false): Conversation => ({
+export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined, terminal?: string, account = 'default', opening = false, at: { place?: ConversationPlace; inTable: boolean } = { inTable: false }): Conversation => ({
   id: row.id,
   ownership: 'observed',
   // 外の端末のプロセスは durun-os がアカウントを選んで起動したものではないので既定と出す。durun-os の端末は持つ会話のアカウントで開く。
@@ -106,7 +123,8 @@ export const toObserved = (row: ConversationRow, rec: SessionRecord | undefined,
   title: row.title,
   labels: row.labels,
   pending: [],
-  can: observedCan(rec, terminal !== undefined, opening),
+  can: observedCan(rec, terminal !== undefined, opening, at),
+  ...(at.place ? { place: at.place } : {}),
   hooks: { state: 'off', byEvent: {} },
   updatedAt: Math.max(row.updatedAt, rec?.updatedAt ?? 0),
 });
@@ -128,6 +146,7 @@ export const toConversation = (row: ConversationRow, live: Live | undefined, fac
   labels: row.labels,
   pending: live?.pending ?? [],
   can: canOf(live, facts, handover),
+  ...(facts.place ? { place: facts.place } : {}),
   hooks: live?.hooks ?? { state: 'off', byEvent: {} },
   ...(handover && 'pending' in handover ? { reason: HANDING_OVER } : live?.reason ? { reason: live.reason } : {}),
   ...(live?.contextWindow ? { contextWindow: live.contextWindow } : {}),
@@ -145,7 +164,7 @@ export const transcriptOf = (store: ConversationStore, platform: PlatformEnv, ro
 
 export const factsOf = (store: ConversationStore, platform: PlatformEnv, row: ConversationRow): Facts => {
   const origin = store.origin(row.id);
-  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(origin ? { origin } : {}) };
+  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(origin ? { origin } : {}), ...placeOf(store, row.id) };
 };
 
 /** その場の rewind をした後、続きが書かれるまでは、戻った先を葉として読む。 */
@@ -227,15 +246,16 @@ export const createConversationList = ({
     const terminal = terminalOf(row.id);
     // 端末で続けている間も表の会話なので、コンテキストに属したままにする。
     const context = contextOf(row.id);
-    return { ...toObserved(row, observed.liveOf(row.claudeSessionId), terminal, terminal === undefined ? undefined : accountOf(row.id), openingTerminal(row.id)), ...(context ? { context } : {}) };
+    return { ...toObserved(row, observed.liveOf(row.claudeSessionId), terminal, terminal === undefined ? undefined : accountOf(row.id), openingTerminal(row.id), { ...placeOf(store, row.id), inTable: true }), ...(context ? { context } : {}) };
   };
+  const watched = (row: ConversationRow): Conversation => toObserved(row, observed.liveOf(row.claudeSessionId), undefined, undefined, false, { ...placeOf(store, row.id), inTable: false });
   const conversationOf = (id: string): Conversation | undefined => {
     const row = store.get(id);
     if (row) return fromRow(row);
     const o = observed.get(id);
-    return o && toObserved(o, observed.liveOf(o.claudeSessionId));
+    return o && watched(o);
   };
-  const list = (): Conversation[] => [...store.all().map(fromRow), ...observed.rows().map((r) => toObserved(r, observed.liveOf(r.claudeSessionId)))].sort((a, b) => b.updatedAt - a.updatedAt);
+  const list = (): Conversation[] => [...store.all().map(fromRow), ...observed.rows().map(watched)].sort((a, b) => b.updatedAt - a.updatedAt);
   bus.defineResource(CONVERSATIONS, list);
   const publish = (ids: string[], removed: string[] = []): void => {
     const upsert = ids.flatMap((id) => conversationOf(id) ?? []);
@@ -310,6 +330,16 @@ export const createHistory = ({ store, bus, platform, rowOf = store.get, observe
 
   return {
     open,
+    /** 破棄した会話の手元の項目を捨てる。資源の登録は外せないので、中身を空にする。 */
+    forget: (id: string): void => {
+      const cache = caches.get(id);
+      if (!cache) return;
+      clearTimeout(cache.timer);
+      cache.drafts.clear();
+      if (cache.items.length) publish(id, cache, { remove: cache.items.splice(0).map((i) => i.id) });
+      cache.hasMore = false;
+      caches.delete(id);
+    },
     /** ストリームや送信から届いた項目を当てる。開いていない会話は会話ログから読み直すので捨てる。 */
     apply: (id: string, body: ItemBody): void => {
       const cache = caches.get(id);

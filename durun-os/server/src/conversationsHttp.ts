@@ -17,6 +17,7 @@ import { createContextStore } from './contextStore.ts';
 import { createHooks, type Hooks } from './hooks.ts';
 import { createConversationStore, openDatabase } from './conversationStore.ts';
 import { createConversationOps } from './conversationOps.ts';
+import { createConversationPlaces } from './conversationPlaces.ts';
 import { BadAccount, createConversationsControl, defaultHandover, type Handover, NoPending, NotFound, NotRunning, Refused } from './conversationsControl.ts';
 import { createObserved, type ObservedSources } from './conversationsObserved.ts';
 import { CONVERSATIONS, createConversationList, createHistory, historyIdOf, isReleased } from './conversationsRead.ts';
@@ -124,7 +125,7 @@ export const createConversations = (opts: Options) => {
   // コンテキストの表は会話の表と同じファイルに置き、会話の id で結ぶ。
   const db = openDatabase(memory ? ':memory:' : join(opts.dataDir, 'conversations.db'));
   const store = createConversationStore(db);
-  const contexts = createContexts({ store: createContextStore(db), bus: opts.bus, docs: memory ? memoryDocFiles() : docFilesIn(join(opts.dataDir, 'contexts')) });
+  const contexts = createContexts({ isAway: (id) => store.place(id) !== undefined, store: createContextStore(db), bus: opts.bus, docs: memory ? memoryDocFiles() : docFilesIn(join(opts.dataDir, 'contexts')) });
   // 足したアカウントの置き場所は、人間が使っている退避先と分けてデータディレクトリの下に置く。
   const accounts = createAccounts({ path: memory ? ':memory:' : join(opts.dataDir, 'accounts.db'), ...(memory ? {} : { root: join(opts.dataDir, 'accounts') }), bus: opts.bus });
   // 一覧の「端末で動いている」と引き取りの「生きている」は、同じ判定（同じ OS の開始時刻の覚え）を使う。
@@ -142,6 +143,7 @@ export const createConversations = (opts: Options) => {
   const contextHandover = createContextHandover({ store, contexts, accounts, history, control, look: { titleOf: (id) => store.get(id)?.title, conversationOf: list.conversationOf, dirKey: (dir) => dirKey(opts.platform, dir) }, ...(opts.handoverNoteMs === undefined ? {} : { noteMs: opts.handoverNoteMs }) });
   control.bindHandover(contextHandover);
   const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf });
+  const places = createConversationPlaces({ store, contexts, history, control, conversationOf: list.conversationOf });
   // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
   const reconciled = control
     .recoverWriters(opts.writerAlive ?? ((pid) => Promise.resolve(isPidAlive(pid))))
@@ -267,14 +269,19 @@ export const createConversations = (opts: Options) => {
       const note = str('note')?.trim();
       return { status: 200, body: await contextHandover.begin(id, note ? { note } : {}) };
     }
-    const simple: Record<string, () => void> = {
+    if (op === 'discard' && b.confirm !== true) return { status: 400, body: { error: '破棄は戻せないので、人間に確かめてから confirm: true を渡してください' } };
+    const simple: Record<string, () => void | Promise<void>> = {
       compact: () => ops.compact(id, str('instructions')),
       clear: () => ops.clear(id),
       resume: () => control.resume(id),
       stop: () => control.stop(id),
+      archive: () => places.archive(id),
+      trash: () => places.trash(id),
+      restore: () => places.restore(id),
+      discard: () => places.discard(id),
     };
     if (op && simple[op]) {
-      simple[op]();
+      await simple[op]();
       return { status: 200 };
     }
     if (op === 'fork') {

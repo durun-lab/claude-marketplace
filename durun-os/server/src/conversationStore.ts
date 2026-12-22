@@ -2,7 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Sender } from '@durun-os/sdk/sessions';
+import type { ConversationPlace, Sender } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
@@ -16,6 +16,15 @@ export type OriginRow = { conversation: string; source: string; at: string; kind
 export type RewindRow = { conversation: string; claudeSessionId: string; at: string };
 /** 会話ログに今書いているプロセス。行が無ければ書き手は none。 */
 export type WriterRow = { conversation: string; kind: 'sdk' | 'terminal'; pid?: number; startedAt: number; terminal?: string };
+
+/**
+ * 一覧の外に置いた会話。at は置いた時刻。id は会話の表の id か、表に無い見るだけの会話の session id。
+ * discarded は破棄した会話が持っていた session id で、残った会話ログが見るだけの会話として一覧に戻るのを防ぐ。
+ */
+export type PlaceRow = { place: ConversationPlace | 'discarded'; at: number };
+
+/** 人間が付けた題名を入れる labels のキー。会話ログには書かず、消すと Claude Code の題名に戻る。 */
+export const TITLE_LABEL = 'session-chat.title';
 
 export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled';
 export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: Sender; state: DeliveryState; reason?: string; createdAt: number };
@@ -41,21 +50,25 @@ CREATE TABLE IF NOT EXISTS deliveries (
   client_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, conversation TEXT NOT NULL, text TEXT NOT NULL, sender TEXT NOT NULL,
   state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS places (id TEXT PRIMARY KEY, archived_at INTEGER, trashed_at INTEGER, discarded_at INTEGER);
 CREATE TABLE IF NOT EXISTS writers (
   conversation TEXT PRIMARY KEY, kind TEXT NOT NULL, pid INTEGER, started_at INTEGER NOT NULL, terminal TEXT
 );`;
 
 type Raw = Record<string, string | number | null>;
 
-const rowOf = (r: Raw): ConversationRow => ({
-  id: String(r.id),
-  claudeSessionId: String(r.claude_session_id),
-  cwd: String(r.cwd),
-  title: String(r.title),
-  createdAt: Number(r.created_at),
-  updatedAt: Number(r.updated_at),
-  labels: JSON.parse(String(r.labels)) as Record<string, string>,
-});
+const rowOf = (r: Raw): ConversationRow => {
+  const labels = JSON.parse(String(r.labels)) as Record<string, string>;
+  return {
+    id: String(r.id),
+    claudeSessionId: String(r.claude_session_id),
+    cwd: String(r.cwd),
+    title: labels[TITLE_LABEL] ?? String(r.title),
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
+    labels,
+  };
+};
 
 const segmentOf = (r: Raw): SegmentRow => ({
   conversation: String(r.conversation),
@@ -151,6 +164,34 @@ export const createConversationStore = (target: string | DatabaseSync) => {
     rewind: (conversation: string): RewindRow | undefined => {
       const r = db.prepare('SELECT * FROM rewinds WHERE conversation = ?').get(conversation) as Raw | undefined;
       return r ? { conversation, claudeSessionId: String(r.claude_session_id), at: String(r.at) } : undefined;
+    },
+    place: (id: string): PlaceRow | undefined => {
+      const r = db.prepare('SELECT * FROM places WHERE id = ?').get(id) as Raw | undefined;
+      if (!r) return undefined;
+      const [place, at] = r.discarded_at !== null ? (['discarded', r.discarded_at] as const) : r.trashed_at !== null ? (['trash', r.trashed_at] as const) : (['archive', r.archived_at] as const);
+      return { place, at: Number(at) };
+    },
+    /** アーカイブからゴミ箱へ移しても、アーカイブした時刻は残す。戻すときに元の場所が分かるようにするため。 */
+    putPlace: (id: string, place: ConversationPlace, at: number): void => {
+      const column = place === 'archive' ? 'archived_at' : 'trashed_at';
+      db.prepare(`INSERT INTO places (id, ${column}) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET ${column} = excluded.${column}`).run(id, at);
+    },
+    /** 置いた場所から 1 つ戻す。ゴミ箱なら、アーカイブにあったものはアーカイブへ、ほかは一覧へ戻る。 */
+    takeBack: (id: string): void => {
+      db.prepare('DELETE FROM places WHERE id = ? AND (trashed_at IS NULL OR archived_at IS NULL)').run(id);
+      db.prepare('UPDATE places SET trashed_at = NULL WHERE id = ?').run(id);
+    },
+    clearPlace: (id: string): void => void db.prepare('DELETE FROM places WHERE id = ?').run(id),
+    /** 会話の行を全部消し、持っていた session id を破棄済みとして残す。呼び手の取引の中で呼ぶ。引き継ぎの途中の会話を消すときは、次の会話の元を前の会話に付け替える。 */
+    forget: (id: string, at: number): void => {
+      const sessions = (db.prepare('SELECT claude_session_id FROM segments WHERE conversation = ?').all(id) as Raw[]).map((r) => String(r.claude_session_id));
+      db.prepare(
+        "UPDATE origins SET source = prev.source, at = prev.at, source_session = prev.source_session FROM (SELECT * FROM origins WHERE conversation = ? AND kind = 'handover') AS prev WHERE origins.source = ? AND origins.kind = 'handover'",
+      ).run(id, id);
+      db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+      db.prepare('DELETE FROM places WHERE id = ?').run(id);
+      for (const table of ['segments', 'origins', 'rewinds', 'deliveries', 'writers']) db.prepare(`DELETE FROM ${table} WHERE conversation = ?`).run(id);
+      for (const s of sessions) db.prepare('INSERT OR REPLACE INTO places (id, discarded_at) VALUES (?, ?)').run(s, at);
     },
     segments: (conversation: string): SegmentRow[] => (db.prepare('SELECT * FROM segments WHERE conversation = ? ORDER BY started_at').all(conversation) as Raw[]).map(segmentOf),
     /** 表に載っている Claude Code の session id の全部。見るだけの一覧から、持つ会話を外すのに使う。 */

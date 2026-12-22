@@ -97,6 +97,7 @@ const tell = (deps: Deps, own: Own, args: Record<string, unknown>) => {
   if (!to || !body) throw new Error('conversation（送る先の会話の id）と text（発言）を渡してください。');
   if (to === own.conversation) throw new Error('自分の会話には送れません。');
   if (deps.contexts.contextOf(to) !== own.context) throw new Error(`会話 ${to} は自分のコンテキストにいません。送れるのは同じコンテキストの会話だけです。`);
+  if (deps.conversationOf(to)?.place) throw new Error(`会話 ${to} は人間が一覧から外しているので、発言を受けません。続けて任せるなら context start で会話を足してください。`);
   // 送り手を頭に添える。受け手が人間の指示と見分けられ、/ で始まる発言もスラッシュコマンドとして動かない。
   const d = deliver(deps, to, `[durun-os 会話${nameOf(deps.titleOf(own.conversation), own.conversation)}のエージェントからの発言]\n${body}`, own.conversation);
   if (d.state === 'failed') throw new Error(`会話 ${to} へ送れませんでした: ${d.reason ?? '理由は分かりません'}`);
@@ -120,7 +121,7 @@ export const contextConversationCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'tell',
-    summary: '同じコンテキストの会話へ発言を送る。作業中なら作業を止めずに渡し、止まっていれば起こす。確認待ちなら答えの後に届く（delivery: held）。引き継ぎ済みの会話なら次の会話へ送る。人間が端末で続けている会話には送れない',
+    summary: '同じコンテキストの会話へ発言を送る。作業中なら作業を止めずに渡し、止まっていれば起こす。確認待ちなら答えの後に届く（delivery: held）。引き継ぎ済みの会話なら次の会話へ送る。人間が端末で続けている会話と、アーカイブかゴミ箱にある会話（show の place）には送れない',
     args: { conversation: '送る先の会話の id（show で分かる）', text: '発言' },
     run: write(deps.contexts, (own, args) => tell(deps, own, args)),
   },

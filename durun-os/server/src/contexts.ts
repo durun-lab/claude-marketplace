@@ -39,7 +39,8 @@ export const memoryDocFiles = (): DocFiles => {
   return { write: (c, r, body) => void files.set(`${c}/${r}`, body), read: (c, r) => files.get(`${c}/${r}`) };
 };
 
-type Options = { store: ContextStore; bus: Bus; docs: DocFiles; now?: () => number; newId?: () => string };
+/** isAway は、アーカイブかゴミ箱にある会話か。働けないので、その担当はほかの会話が取れる。 */
+type Options = { store: ContextStore; bus: Bus; docs: DocFiles; isAway?: (conversation: ConversationId) => boolean; now?: () => number; newId?: () => string };
 
 const strip = <T extends { context: string }>({ context: _context, ...rest }: T): Omit<T, 'context'> => rest;
 
@@ -47,6 +48,7 @@ export const createContexts = (opts: Options) => {
   const { store, bus, docs } = opts;
   const now = opts.now ?? Date.now;
   const newId = opts.newId ?? randomUUID;
+  const isAway = opts.isAway ?? (() => false);
 
   const progressOf = (tasks: ContextTask[]): ContextSummary['progress'] => ({ completed: tasks.filter((t) => t.state === 'completed').length, total: tasks.length });
   const summaryOf = (row: ContextRow): ContextSummary => ({ id: row.id, name: row.name, state: row.state, conversations: store.members(row.id).filter((m) => !m.replacedBy).map((m) => m.conversation), progress: progressOf(store.tasks(row.id)), updatedAt: row.updatedAt });
@@ -165,6 +167,26 @@ export const createContexts = (opts: Options) => {
     return strip(row);
   };
 
+  /**
+   * 破棄する会話を列から外し、担当を空にする。引き継ぎの途中の会話なら、前と次をつなぐ。資料・メモ・引き継ぎの記録とコンテキストは残す。
+   * alongside は同じ取引の中で会話の表を消す。戻り値は、つなぎ替えた前と次の会話。
+   */
+  const forget = (conversation: ConversationId, alongside: () => void): ConversationId[] => {
+    const gone = store.memberOf(conversation);
+    if (!gone) throw new Error(`会話 ${conversation} はコンテキストにいません`);
+    const { context } = gone;
+    const tasks = new Set(store.tasks(context).filter((t) => t.assignee === conversation).map((t) => t.id));
+    const refs = new Set(store.refs(context).filter((r) => r.owner === conversation).map((r) => r.id));
+    const neighbors = [gone.replaces, gone.replacedBy].filter((c) => c !== undefined);
+    store.removeMember(gone, now(), alongside);
+    publish(context, {
+      members: { upsert: store.members(context).filter((m) => neighbors.includes(m.conversation)).map(strip), remove: [conversation] },
+      ...(tasks.size ? { tasks: { upsert: store.tasks(context).filter((t) => tasks.has(t.id)).map(strip), remove: [] } } : {}),
+      ...(refs.size ? { refs: { upsert: store.refs(context).filter((r) => refs.has(r.id)).map(strip), remove: [] } } : {}),
+    });
+    return neighbors;
+  };
+
   /** タスクを足す・変える。1 つでも断る理由があれば、どれも書かない。actor は書く会話で、人間の操作では省く。 */
   const setTasks = (context: ContextId, given: TaskInput[], actor?: ConversationId): ContextTask[] => {
     if (!store.get(context)) throw new Error(`コンテキスト ${context} はありません`);
@@ -172,7 +194,7 @@ export const createContexts = (opts: Options) => {
     const inputs = given.map((t) => (t.assignee ? { ...t, assignee: latestOf(t.assignee) } : t));
     const refs = store.refs(context);
     const members = store.members(context);
-    const rows = planTasks({ inputs, context, current: store.tasks(context), refs: refs.map((r) => r.id), members: members.map((m) => m.conversation), actor, newId, heldBy: ownedElsewhere(refs, members, actor) });
+    const rows = planTasks({ inputs, context, current: store.tasks(context), refs: refs.map((r) => r.id), members: members.map((m) => m.conversation), actor, newId, isAway, heldBy: ownedElsewhere(refs, members, actor, isAway) });
     return writeTasks(context, rows);
   };
 
@@ -181,7 +203,7 @@ export const createContexts = (opts: Options) => {
     const row = store.tasks(context).find((t) => t.id === taskId);
     if (!row) throw new Error(`このコンテキストにタスク ${taskId} はありません`);
     if (row.assignee === conversation) throw new Error(`タスク「${row.title}」は、すでにあなたが担当です`);
-    if (row.assignee) throw new Error(`タスク「${row.title}」は会話 ${row.assignee} が担当しています。取れるのは担当が空のタスクだけです`);
+    if (row.assignee && !isAway(row.assignee)) throw new Error(`タスク「${row.title}」は会話 ${row.assignee} が担当しています。取れるのは担当が空のタスクだけです`);
     return writeTasks(context, [{ ...row, assignee: conversation }])[0] as ContextTask;
   };
 
@@ -195,7 +217,7 @@ export const createContexts = (opts: Options) => {
   };
 
   return {
-    ...createContextLinks({ store, publish, now, newId }),
+    ...createContextLinks({ store, publish, now, newId, isAway }),
     addNote,
     setTasks,
     claimTask,
@@ -206,6 +228,7 @@ export const createContexts = (opts: Options) => {
     setState,
     doc,
     handOver,
+    forget,
     latestOf,
     /** 会話の列の 1 行。引き継ぎの前と次の会話をたどるのに読む。 */
     memberOf: (conversation: ConversationId): MemberRow | undefined => store.memberOf(conversation),

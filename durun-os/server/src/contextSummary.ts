@@ -1,6 +1,6 @@
 // コンテキストの要約。命令 show の答えと、足した会話の最初の発言が、同じ材料をここで組み立てる。
 import type { Context, ContextTaskState } from '@durun-os/sdk/contexts';
-import type { Conversation, ConversationState } from '@durun-os/sdk/sessions';
+import type { Conversation, ConversationPlace, ConversationState } from '@durun-os/sdk/sessions';
 import { notesSummary } from './contextNotes.ts';
 
 /** 会話の題名・状態・作業フォルダを引く口。読むだけで claude を起動しない。 */
@@ -11,7 +11,7 @@ export type Look = {
   dirKey: (dir: string) => string;
 };
 
-type MemberSummary = { id: string; title?: string; role?: string; state?: ConversationState; cwd?: string; you?: true; replaces?: string; replacedBy?: string };
+type MemberSummary = { id: string; title?: string; role?: string; state?: ConversationState; cwd?: string; you?: true; replaces?: string; replacedBy?: string; place?: ConversationPlace };
 /** 同じ作業フォルダで動く 2 つ以上の会話。 */
 export type SharedCwd = { cwd: string; conversations: string[] };
 type LinkSummary = { id: string; title: string; url: string; owner?: string };
@@ -41,7 +41,7 @@ const sharedCwdOf = (members: MemberSummary[], dirKey: Look['dirKey']): SharedCw
 export const summarize = (c: Context, look: Look, you?: string): Summary => {
   const conversations = c.members.map((m): MemberSummary => {
     const now = look.conversationOf(m.conversation);
-    return { id: m.conversation, title: look.titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(now ? { state: now.state, cwd: now.cwd } : {}), ...(m.conversation === you ? { you: true } : {}), ...(m.replaces ? { replaces: m.replaces } : {}), ...(m.replacedBy ? { replacedBy: m.replacedBy } : {}) };
+    return { id: m.conversation, title: look.titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(now ? { state: now.state, cwd: now.cwd } : {}), ...(now?.place ? { place: now.place } : {}), ...(m.conversation === you ? { you: true } : {}), ...(m.replaces ? { replaces: m.replaces } : {}), ...(m.replacedBy ? { replacedBy: m.replacedBy } : {}) };
   });
   const sharedCwd = sharedCwdOf(conversations, look.dirKey);
   const docs = c.refs.filter((r) => r.kind === 'doc').map((r) => ({ id: r.id, title: r.title }));
@@ -77,7 +77,7 @@ const latest = (title: string, lines: string[]): string[] => {
 /** 要約の後に添える、続きの読み方。 */
 export const READ_MORE = '今の中身は durun-os ツールの context show、会話の発言は context history で読めます。';
 
-/** 要約を最初の発言に載せる文にする。引き継ぎ済みの会話は働かないので載せない。中身のある列だけを並べるので、列が増えたら section を 1 つ足す。 */
+/** 要約を最初の発言に載せる文にする。引き継ぎ済みの会話と、アーカイブかゴミ箱にある会話は働かないので載せない。中身のある列だけを並べるので、列が増えたら section を 1 つ足す。 */
 export const summaryText = (s: Summary): string => {
   const titles = new Map(s.conversations.map((c) => [c.id, c.title]));
   const you = s.conversations.find((c) => c.you);
@@ -88,10 +88,10 @@ export const summaryText = (s: Summary): string => {
     `コンテキスト: ${oneLine(s.name)}`,
     ...(s.goal ? [`目的: ${s.goal}`] : []),
     ...(you?.role ? [`あなたの役割: ${you.role}`] : []),
-    ...section('会話', s.conversations.filter((c) => !c.replacedBy).map((c) => [nameOf(c.title, c.id), ...(c.you ? ['あなた'] : []), ...(c.role ? [`役割 ${c.role}`] : []), ...(c.cwd ? [`作業フォルダ ${c.cwd}`] : [])].join('、'))),
+    ...section('会話', s.conversations.filter((c) => !c.replacedBy && !c.place).map((c) => [nameOf(c.title, c.id), ...(c.you ? ['あなた'] : []), ...(c.role ? [`役割 ${c.role}`] : []), ...(c.cwd ? [`作業フォルダ ${c.cwd}`] : [])].join('、'))),
     ...(sharing.length ? [`同じ作業フォルダで動いている会話: ${sharing.map((id) => nameOf(titles.get(id), id)).join('、')}。同じファイルを同時に書くと上書きになるので、書くファイルを分けてください。`] : []),
     ...section(`終わっていないタスク（完了 ${s.progress.completed}/${s.progress.total}）`, open.map((t) => `${oneLine(t.title)}（task: ${t.id}）、${TASK_STATE[t.state]}${t.assignee ? `、${holder(t.assignee)}` : ''}`)),
-    ...section('資料', s.docs.map((d) => oneLine(d.title))),
+    ...section('資料（本文は context read-doc の doc に id を渡すと読めます）', s.docs.map((d) => `${oneLine(d.title)}（doc: ${d.id}）`)),
     ...section('外の参照', s.links.map((l) => `${oneLine(l.title)} ${l.url}${l.owner ? `、${holder(l.owner)}` : ''}`)),
     ...latest('決めたこと', s.decisions.map((n) => oneLine(n.text))),
     ...latest('メモ', s.notes.map((n) => oneLine(n.text))),

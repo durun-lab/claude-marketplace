@@ -165,7 +165,10 @@ export type Item = {
 };
 export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
 export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
-export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed'; reason?: string; item?: ItemId };
+/** まだ流していない送信の中身と、人間ができること。できないときは理由を持つ。 */
+export type UnsentDelivery = { text: string; sender: Sender; can: Record<'edit' | 'cancel', true | { no: string }> };
+/** unsent は queued と held の間だけ付く。cancelled は、流す前に人間が取り消したもの。 */
+export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery };
 export type HookEvent = { conversation: ConversationId; name: string; at: number; payload: unknown; from: 'callback' | 'stream' | 'http' };
 /** byEvent はフックの種類ごとの、来るはずだった数と来た数。 */
 type HookCount = { expected: number; received: number; failed: number; lastAt?: number; lastError?: string };
@@ -190,6 +193,9 @@ export type SessionsControl = {
   /** ユーザーの発言として送る。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
   send: (id: ConversationId, msg: { clientId: string; text: string; attachments?: Attachment[] }) => Promise<Delivery>;
   onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
+  /** まだ流していない送信の本文を直す・取り消す。もう流していれば、理由を message に入れて reject する。 */
+  editDelivery: (id: ConversationId, clientId: string, text: string) => Promise<Delivery>;
+  cancelDelivery: (id: ConversationId, clientId: string) => Promise<Delivery>;
   /** その会話で使えるスラッシュコマンドの一覧と、その実行。一覧は覚えた値を返し、起動しない。 */
   commands: (id: ConversationId) => Promise<{ name: string; description: string; argumentHint?: string }[]>;
   command: (id: ConversationId, name: string, args?: string) => Promise<Delivery>;
@@ -282,7 +288,7 @@ id を後から追わないために、次の 3 つを組み合わせる。
 | compact と clear の戻り | 送信の列に `/compact`・`/clear` を載せた時点で返す。終わりは一覧の状態と履歴の区切りで分かる（圧縮は数十秒かかり、HTTP を待たせない） | |
 | fork の題名と情報 | 題名の末尾に「（分岐）」を足し（重ねない）、`forkSession` の `title` にも渡す。`labels` と model・permissionMode を写す | durun-dashboard の「複製へ情報を写す」 |
 | 断る理由 | `can` と同じ文を 409 の `error` で返す。アプリはどちらもそのまま出せる | |
-| ホストの口 | compact・clear・fork・rewind・resume・stop・command・label は 1 つの口（`conversations:op`、`CONVERSATION_OPS`）で中継する。先に入った adopt・release・account は専用の口のまま残す | |
+| ホストの口 | compact・clear・fork・rewind・resume・stop・command・label・edit-delivery・cancel-delivery は 1 つの口（`conversations:op`、`CONVERSATION_OPS`）で中継する。先に入った adopt・release・account は専用の口のまま残す | |
 | 履歴の読み直し | `history.reload` を 1 つにし、手元の 1 ページを会話ログから読み直して remove・append・update で流す。枝の替わり（その場の rewind）と、見るだけの会話の端末の書き足しの両方に使う | |
 | 止めて起こし直すときの書き手 | rewind・resume で止めたプロセス（`stopProcess`）は exit を捨てるので、止めた時点で書き手の表の `sdk` を外す。止まり終えを待つ手続き（端末で続ける・アカウントの切り替え）は `stopOwned` で exit を待つ | |
 
@@ -342,6 +348,8 @@ stateDiagram-v2
   [*] --> queued: 列に入れて保存
   queued --> held: 答え待ちがある
   held --> queued: 答えが済んだ
+  queued --> cancelled: 人間が取り消す
+  held --> cancelled: 人間が取り消す
   queued --> writing: 子プロセスへ書き始める
   writing --> accepted: 同じ uuid の発言がストリームに返る
   accepted --> recorded: 会話ログに同じ uuid の行がある
@@ -368,6 +376,17 @@ stateDiagram-v2
 ### 新しく設計するもの
 
 - 照合を本文ではなく `uuid` でする。同じ文を 2 回送っても取り違えない。
+
+### 流す前の送信を直す・取り消す
+
+まだ流していない送信（`queued` と `held`）は、ホストの口の `edit-delivery`（`clientId`、`text`）と `cancel-delivery`（`clientId`）で変える。流した後は Claude Code の側にあり取り戻せないので断る。
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 直せる範囲 | 直せるのは人間の送信だけ。取り消しは送り手を問わない。引き継ぎの最初の発言は、直すのも取り消すのも断る | — |
+| 直した送信 | 待つ順番と `uuid` は変えず、履歴の項目の本文も替える | — |
+| 取り消した送信 | 状態 `cancelled` で行を残し、同じ `clientId` の送り直しでも届けない。履歴の項目は消す | — |
+| 画面 | 会話の葉の送信欄の上に、`held` の送信を並べる | durun-dashboard の保留の一覧 |
 - 届け方を 1 通りにする。状態で経路を変えず、止まっていれば起こす、答え待ちなら待たせる、の 2 つだけを列が決める。
 
 ## フック

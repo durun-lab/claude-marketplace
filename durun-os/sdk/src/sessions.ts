@@ -12,7 +12,9 @@ export type ResourceWatcher<V, P> = {
 export type ConversationId = string;
 export type ItemId = string;
 export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
-export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'handover';
+/** 会話を一覧とアーカイブとゴミ箱の間で移す操作と、ゴミ箱から消す破棄。 */
+export type PlaceOp = 'archive' | 'trash' | 'restore' | 'discard';
+export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'handover' | PlaceOp;
 /** その会話に今できること。できないときは理由を持つ。 */
 export type Can = Record<Op, true | { no: string }>;
 
@@ -54,6 +56,9 @@ export type Writer = 'sdk' | 'terminal' | 'none';
 /** コンテキストウィンドウの使用量（トークン）。size は自動 compact が走る位置で、残量（自動 compact までの残り）は size から used を引いた値。 */
 export type ContextWindow = { used: number; size: number };
 
+/** 一覧の外の置き場所。archive は一覧から外しただけ、trash は破棄を待つ。どちらも戻せる。 */
+export type ConversationPlace = 'archive' | 'trash';
+
 export type Conversation = {
   id: ConversationId;
   ownership: 'owned' | 'observed';
@@ -79,6 +84,8 @@ export type Conversation = {
   context?: ContextId;
   /** 最後の応答の時点の使用量。動いている持つセッションだけが持つ。まだ応答が無い、compact の直後、自動 compact を切っているときは持たない。 */
   contextWindow?: ContextWindow;
+  /** アーカイブかゴミ箱にあるときだけ付く。その間は止まっていて、読むことと戻すことのほかはできない。 */
+  place?: ConversationPlace;
   /** 止まった理由など、state だけでは伝わらないこと。 */
   reason?: string;
   updatedAt: number;
@@ -141,6 +148,7 @@ export type SessionsHost = {
   };
   /** 起きたフックを受ける。受けるだけで、Claude Code の動きは変えない。 */
   hooks: { on: (name: string, fn: (e: HookEvent) => void) => void };
+  /** キー「session-chat.title」は人間が付けた題名で、会話の title に出る。消すと Claude Code の題名に戻る。 */
   label: (id: ConversationId, key: string, value: string | undefined) => Promise<void>;
   /** アカウントの表。身元と上限は起動のついでに覚えた値で、読むために起動しない。 */
   accounts: { list: () => Promise<Account[]>; watch: (w: ResourceWatcher<Account[], AccountsPatch>) => void };
@@ -194,6 +202,12 @@ export type SessionsControl = {
   rewind: (id: ConversationId, opts: { to: ItemId; files: boolean; as: 'inPlace' | 'fork' }) => Promise<Conversation>;
   resume: (id: ConversationId) => Promise<void>;
   stop: (id: ConversationId) => Promise<void>;
+  /** 一覧から外してアーカイブかゴミ箱に置く。動いていればプロセスを止める。会話も会話ログも残り、restore で元の場所に戻る。 */
+  archive: (id: ConversationId) => Promise<void>;
+  trash: (id: ConversationId) => Promise<void>;
+  restore: (id: ConversationId) => Promise<void>;
+  /** ゴミ箱の会話を、durun-os の表から消す。戻せないので、人間に確かめてから confirm を渡す。Claude Code の会話ログは消さない。 */
+  discard: (id: ConversationId, opts: { confirm: true }) => Promise<void>;
   /** 見るだけのセッションを引き取る。release は逆向きで、durun-os の端末か OS の端末で続ける。 */
   adopt: (id: ConversationId) => Promise<Conversation>;
   release: (id: ConversationId, opts: { to: 'terminal' | 'external' }) => Promise<void>;
