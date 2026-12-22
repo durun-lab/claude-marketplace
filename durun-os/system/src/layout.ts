@@ -2,11 +2,13 @@
 import type { Intent, Rect } from '@durun-os/sdk';
 import { alignRects, fitRects } from './arrange.ts';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
+import { cleanShelf, contextLeaves, shelfProblem, shelve, unshelve, withCurrentIntents } from './shelf.ts';
 import { cloneSubtree, closeNode, containerOf, detach, dropSubtree, isRoot, type NewId, parentOf, place, relocate, subtreeIds, workspaceOf } from './tree.ts';
 import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type Place, type SplitProps, type TabsProps, type Workspace } from './types.ts';
 
 export { outerOf, parentOf, workspaceOf, within } from './tree.ts';
 export { PANE_EDGE, paneZoneAt } from './arrange.ts';
+export { contextLeaves, shelvedIds } from './shelf.ts';
 
 const leaf = (id: string, app: string, intent: Intent = { action: 'view', type: app }): LayoutNode => ({ id, kind: 'leaf', app, intent });
 const box = (id: string, layout: ContainerNode['layout'], children: string[], props?: ContainerNode['props']): ContainerNode => ({ id, kind: 'container', layout, children, props: props ?? opsOf(layout).init(children) });
@@ -50,7 +52,7 @@ const freeRoots = (d: LayoutDoc): LayoutDoc => {
 /** 古い版の木を今の版に上げる。上げられない形はそのまま返し、validate に落としてもらう。 */
 export const migrate = (doc: unknown): unknown => {
   const d = doc as DocV1 | LayoutDoc;
-  if (d?.version === 2) return freeRoots(d);
+  if (d?.version === 2) return d.nodes ? cleanShelf(freeRoots(d)) : d;
   if (d?.version !== 1 || !Array.isArray(d.windows)) return doc;
   const workspaces = d.windows.map((w, i) => ({ id: `ws${i + 1}`, name: `デスクトップ ${i + 1}`, rootId: w.rootId }));
   return freeRoots({ version: 2, windows: d.windows.slice(0, 1).map((w) => ({ bounds: w.bounds, workspace: 'ws1' })), workspaces, nodes: d.nodes });
@@ -90,7 +92,7 @@ export const validate = (doc: unknown): string | undefined => {
       seen.add(cur);
     }
   }
-  return undefined;
+  return shelfProblem(d);
 };
 
 const put = (doc: LayoutDoc, node: LayoutNode): LayoutDoc => ({ ...doc, nodes: { ...doc.nodes, [node.id]: node } });
@@ -194,6 +196,21 @@ const tidyOuter = (doc: LayoutDoc): LayoutDoc => {
   return next;
 };
 
+/** しまった配置を戻す。戻すものが何も無ければ、渡された Intent を左から並べて開く。 */
+const reopenContext = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'context/reopen' }>, newId: NewId): LayoutDoc => {
+  if (doc.shelf?.[a.id]) return unshelve(doc, a.id, newId);
+  if (contextLeaves(doc, a.id).length) return doc;
+  let next = doc;
+  let last: string | undefined;
+  for (const intent of a.intents) {
+    const id = newId();
+    const to: Place = last ? { kind: 'dock', target: last, zone: 'right' } : { kind: 'float', parent: activeWorkspace(doc).rootId, rect: INTENT_RECT };
+    next = place(put(next, leaf(id, intent.type, intent)), id, to, newId);
+    last = id;
+  }
+  return next;
+};
+
 const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc => {
   switch (a.type) {
     case 'move':
@@ -253,6 +270,10 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       const w = doc.outer?.find((o) => o.id === a.id);
       return w ? { ...dropSubtree(doc, w.rootId), outer: doc.outer?.filter((o) => o.id !== a.id) } : doc;
     }
+    case 'context/close':
+      return shelve(doc, a.id);
+    case 'context/reopen':
+      return reopenContext(doc, a, newId);
     case 'outer/rejoin':
       return rejoinOuter(doc, a, newId);
     case 'outer/bounds':
@@ -318,18 +339,13 @@ export const leavesUnder = (doc: LayoutDoc, roots: string[]): string[] => roots.
 
 /** undo で前の木に戻すとき、今も残っている葉の Intent と、今見ているデスクトップは今のものを使う。ペインが前の URL へ戻らないようにするため。 */
 export const restore = (past: LayoutDoc, now: LayoutDoc): LayoutDoc => {
-  const nodes = { ...past.nodes };
-  for (const [id, n] of Object.entries(now.nodes)) {
-    const p = nodes[id];
-    if (n.kind === 'leaf' && p?.kind === 'leaf' && p.app === n.app) nodes[id] = { ...p, intent: n.intent };
-  }
   const windows = past.windows.map((w, i) => {
     const cur = now.windows[i]?.workspace;
     return cur && past.workspaces.some((s) => s.id === cur) ? { ...w, workspace: cur } : w;
   });
   // 外の窓は、今も開いているものは今の位置のまま。
   const outer = past.outer?.map((o) => ({ ...o, bounds: now.outer?.find((n) => n.id === o.id)?.bounds ?? o.bounds }));
-  return { ...past, nodes, outer, windows: windows.map((w, i) => ({ ...w, bounds: now.windows[i]?.bounds ?? w.bounds })) };
+  return { ...withCurrentIntents(past, now), outer, windows: windows.map((w, i) => ({ ...w, bounds: now.windows[i]?.bounds ?? w.bounds })) };
 };
 
 /** 木に含まれる、ある種類のアプリの葉。 */

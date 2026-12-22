@@ -4,14 +4,15 @@ import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, ListBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
 import { Links } from './links.tsx';
-import { applyContext, applyContexts, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
+import { applyContext, applyContexts, contextOptions, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
 import { Notes } from './notes.tsx';
 import { Conversations } from './conversations.tsx';
+import { Closed, CloseButton } from './state.tsx';
 import './style.css';
 
-const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'sessions', 'open'], stateVersion: 1, defaultSize: [360, 420] });
+const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'contexts.control', 'sessions', 'open'], stateVersion: 1, defaultSize: [360, 420] });
 
-type Ctx = AppContext<typeof manifest, never>;
+export type Ctx = AppContext<typeof manifest, never>;
 
 const useContexts = (ctx: Ctx): ContextSummary[] => {
   const [list, setList] = useState<ContextSummary[]>([]);
@@ -91,19 +92,29 @@ const Docs = ({ ctx, context }: { ctx: Ctx; context: Context }) => {
 const View = ({ ctx }: { ctx: Ctx }) => {
   const list = useContexts(ctx);
   const [selected, setSelected] = useState(ctx.intent.context ?? '');
+  /** この葉の Intent が指すコンテキスト。 */
+  const [own, setOwn] = useState(selected);
   const context = useContext(ctx, selected);
+  const [error, setError] = useState('');
   const titles = useTitles(ctx);
   const choose = (id: string): void => {
     setSelected(id);
+    // 閉じているコンテキストを選んだだけの葉は、そのコンテキストの葉にしない。開き直すと、しまった葉のほうが戻る。
+    if (list.find((c) => c.id === id)?.state === 'closed') return;
+    setOwn(id);
     ctx.setIntent({ action: 'view', type: manifest.id, context: id });
   };
-  const options = [...(selected ? [] : [{ value: '', label: '（選ぶ）' }]), ...list.map((c) => ({ value: c.id, label: c.name }))];
+  const closed = context?.state === 'closed';
   return (
     <div class="context-main">
       <div class="context-head">
-        <Select value={selected} options={options} onChange={choose} width="100%" />
+        <Select value={selected} options={contextOptions(list, selected)} onChange={choose} width="100%" />
+        {context && !closed && <CloseButton ctx={ctx} id={context.id} fail={setError} />}
       </div>
-      {context ? (
+      {error && <div class="context-error">{error}</div>}
+      {closed ? (
+        <Closed ctx={ctx} id={context.id} fail={setError} done={() => setSelected(own)} />
+      ) : context ? (
         <>
           <Conversations sessions={ctx.host.sessions} members={context.members} />
           <Tasks context={context} titles={titles} />

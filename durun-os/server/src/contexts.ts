@@ -115,6 +115,17 @@ export const createContexts = (opts: Options) => {
     return ref;
   };
 
+  /** 状態だけを変える。会話には触れない。すでにその状態なら、差分も知らせも流さない。無いコンテキストなら undefined。 */
+  const setState = (id: ContextId, state: ContextSummary['state']): ContextSummary | undefined => {
+    const row = store.get(id);
+    if (!row) return undefined;
+    if (row.state !== state) {
+      store.setState(id, state, now());
+      publish(id, {});
+    }
+    return summaryOf(store.get(id) as ContextRow);
+  };
+
   const doc = (context: ContextId, refId: string): ContextDoc | undefined => {
     const row = store.ref(refId);
     if (row?.context !== context) return undefined;
@@ -165,6 +176,7 @@ export const createContexts = (opts: Options) => {
     read,
     attach,
     addDoc,
+    setState,
     doc,
     contextOf: (conversation: ConversationId): ContextId | undefined => store.memberOf(conversation)?.context,
   };

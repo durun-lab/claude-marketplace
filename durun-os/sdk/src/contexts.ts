@@ -75,6 +75,14 @@ export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: 
 /** 資料の本文。 */
 export type ContextDoc = { ref: ContextRef; body: string };
 
+/** capability contexts.control。書く操作を足す。 */
+export type ContextsControl = {
+  /** 窓を片付けて配置をしまう。会話は止めない。 */
+  close: (id: ContextId) => Promise<void>;
+  /** しまった配置を戻す。 */
+  reopen: (id: ContextId) => Promise<void>;
+};
+
 /** capability contexts。読むだけ。ほかのコンテキストも読める。 */
 export type ContextsHost = {
   list: () => Promise<ContextSummary[]>;

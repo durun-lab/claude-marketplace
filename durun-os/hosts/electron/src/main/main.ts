@@ -4,8 +4,8 @@ import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session, shell } from 'electron';
-import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
-import { ACCOUNT_PATHS, type AppCommands, CHANGES_PATHS, CONTEXT_PATHS, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
+import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, Context, ContextSummary, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
+import { ACCOUNT_PATHS, type AppCommands, CHANGES_PATHS, CONTEXT_PATHS, type ContextOp, CONVERSATION_OPS, CONVERSATION_PATHS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
 import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
@@ -13,6 +13,7 @@ import { createAttentionHost } from './attention.ts';
 import { type AppRef, createAuth } from './auth.ts';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
+import { createContextWindows } from './contexts.ts';
 import { createDevLink } from './devLink.ts';
 import { listDir, rootsOf } from './files.ts';
 import { devIndexHtml } from './devAssets.ts';
@@ -99,6 +100,7 @@ const travel = (from: LayoutDoc[], to: LayoutDoc[]): LayoutDoc | undefined => {
 };
 
 const apply = (action: LayoutAction): void => {
+  const before = doc;
   let next: LayoutDoc | undefined;
   if (action.type === 'undo') next = travel(past, future);
   else if (action.type === 'redo') next = travel(future, past);
@@ -121,6 +123,7 @@ const apply = (action: LayoutAction): void => {
   outers.sync();
   sendLayout();
   attention.view();
+  if (action.type === 'undo' || action.type === 'redo') contexts.travelled(before, doc);
 };
 
 const panes = createPanes({
@@ -204,10 +207,19 @@ const auth = createAuth({
   changed: (snap) => broadcast('auth:changed', snap),
 });
 
-const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => (broadcast('bus', m), attention.handle(m)) });
+const busLink = linkBus({ base: SERVER, tokenFile: join(DATA_DIR, TOKEN_FILE_NAME), onMessage: (m) => (broadcast('bus', m), attention.handle(m), contexts.handle(m)) });
 
 const outerById = (id: string): BrowserWindow | undefined => outers.all().find((w) => outers.idOf(w.webContents) === id);
-const attention = createAttentionHost({ read: (r) => busLink.read(r), doc: () => doc, apply: (a) => apply(a), host: () => win, outer: outerById, windows: () => [win, ...outers.all()].flatMap((w) => (w ? [w] : [])), setting: (k) => settings.get(k), broadcast });
+const attention = createAttentionHost({ read: (r) => busLink.read(r), doc: () => doc, apply: (a) => apply(a), host: () => win, outer: outerById, windows: () => [win, ...outers.all()].flatMap((w) => (w ? [w] : [])), setting: (k) => settings.get(k), broadcast, openContext: (id) => contexts.ensureOpen(id) });
+
+const contextPath = (id: string, sub = ''): string => `${CONTEXT_PATHS.prefix}${encodeURIComponent(id)}${sub}`;
+const contexts = createContextWindows({
+  post: (id: string, op: ContextOp) => link.conversations('POST', contextPath(id, `/${op}`), {}) as Promise<ContextSummary>,
+  members: async (id) => ((await link.conversations('GET', contextPath(id))) as Context).members.flatMap((m) => attention.conversation(m.conversation) ?? []),
+  read: (r) => busLink.read(r),
+  doc: () => doc,
+  apply: (a) => apply(a),
+});
 
 /** OSC の受信口はサーバーが持つので、ポートの設定をサーバーへ知らせる。MIDI は画面が設定を直接読む。 */
 const applyDeviceSettings = (): void => link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
@@ -297,8 +309,10 @@ const registerIpc = (): void => {
     return link.conversations('GET', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/history?${q}`);
   });
   ipcMain.handle('contexts:list', () => link.conversations('GET', CONTEXT_PATHS.root));
-  ipcMain.handle('contexts:read', (_e, id: string) => link.conversations('GET', `${CONTEXT_PATHS.prefix}${encodeURIComponent(id)}`));
-  ipcMain.handle('contexts:doc', (_e, id: string, ref: string) => link.conversations('GET', `${CONTEXT_PATHS.prefix}${encodeURIComponent(id)}/docs/${encodeURIComponent(ref)}`));
+  ipcMain.handle('contexts:read', (_e, id: string) => link.conversations('GET', contextPath(id)));
+  ipcMain.handle('contexts:doc', (_e, id: string, ref: string) => link.conversations('GET', contextPath(id, `/docs/${encodeURIComponent(ref)}`)));
+  ipcMain.handle('contexts:close', (_e, id: string) => contexts.close(id));
+  ipcMain.handle('contexts:reopen', (_e, id: string) => contexts.reopen(id));
   const changesPath = (id: string, sub: string, q: Record<string, string>): string => `${CHANGES_PATHS.prefix}${encodeURIComponent(id)}${sub}?${new URLSearchParams(q)}`;
   ipcMain.handle('changes:list', (_e, id: string, base: string) => link.conversations('GET', changesPath(id, '', { base })));
   ipcMain.handle('changes:file', (_e, id: string, base: string, path: string) => link.conversations('GET', changesPath(id, '/file', { base, path })));
@@ -470,6 +484,7 @@ void app.whenReady().then(() => {
   applyDeviceSettings();
   createWindow();
   attention.start();
+  contexts.start();
 });
 
 app.on('window-all-closed', () => app.quit());

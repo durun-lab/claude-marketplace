@@ -23,6 +23,12 @@ export const applyContext = (c: Context, p: ContextPatch): Context => ({
   notes: p.notes ? [...c.notes, ...p.notes.append] : c.notes,
 });
 
+/** 選ぶ欄の並び。閉じたコンテキストは後ろにまとめ、名前に印を添える。 */
+export const contextOptions = (list: ContextSummary[], selected: string): { value: string; label: string }[] => [
+  ...(selected ? [] : [{ value: '', label: '（選ぶ）' }]),
+  ...list.filter((c) => c.state === 'open').map((c) => ({ value: c.id, label: c.name })),
+  ...list.filter((c) => c.state === 'closed').map((c) => ({ value: c.id, label: `${c.name}（閉じています）` })),
+];
 export const NOTE_KINDS: Record<ContextNoteKind, { label: string; icon: string }> = {
   decision: { label: '決めたこと', icon: '📌' },
   note: { label: 'メモ', icon: '📝' },

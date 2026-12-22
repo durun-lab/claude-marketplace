@@ -1,7 +1,7 @@
 // レイアウトの木と、葉ごとの保存値をファイルに置く。貸し出しは一時的な権限なので保存しない。
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultDoc, migrate, validate } from '@durun-os/system/layout';
+import { defaultDoc, migrate, shelvedIds, validate } from '@durun-os/system/layout';
 import type { LayoutDoc } from '@durun-os/system/types';
 
 export type SavedStates = Record<string, { version: number; value: unknown }>;
@@ -26,9 +26,10 @@ export const createStore = (dir: string) => {
   const statesFile = join(dir, 'states.json');
   const states = (readJson(statesFile) as SavedStates | undefined) ?? {};
 
-  /** 木から消えた葉の保存値を捨てる。undo で閉じた葉を戻せるよう、起動のときだけ捨てる。 */
+  /** 木にも、閉じたコンテキストのしまった配置にも無い葉の保存値を捨てる。undo で閉じた葉を戻せるよう、起動のときだけ捨てる。 */
   const prune = (doc: LayoutDoc): void => {
-    const gone = Object.keys(states).filter((id) => !doc.nodes[id]);
+    const shelved = new Set(shelvedIds(doc));
+    const gone = Object.keys(states).filter((id) => !doc.nodes[id] && !shelved.has(id));
     for (const id of gone) delete states[id];
     if (gone.length) writeJson(statesFile, states);
   };

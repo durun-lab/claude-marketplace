@@ -175,3 +175,29 @@ test('持つセッションの起動に、会話ごとの MCP の URL と確認�
   assert.equal(s.service.callerOf('nope'), undefined);
   s.service.close();
 });
+
+test('閉じると状態だけが変わって差分が流れ、会話は動いたまま。起こし直しても閉じていて、開き直せる', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const s = open(dir);
+  const c = await s.start('始める');
+  const id = c.context as string;
+  const before = ((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0]?.state;
+  const closed = await s.call('POST', `/api/host/contexts/${id}/close`);
+  assert.equal((closed.body as ContextSummary).state, 'closed');
+  assert.equal(((await s.call('GET', '/api/host/conversations')).body as Conversation[])[0]?.state, before);
+  assert.equal(s.launches.length, 1);
+  assert.equal(deltas<ContextsPatch>(s.got, 'contexts').at(-1)?.upsert[0]?.state, 'closed');
+  assert.equal(deltas<ContextPatch>(s.got, `context/${id}`).at(-1)?.summary?.state, 'closed');
+  assert.ok(s.got.some((m) => m.kind === 'event' && m.name === 'context.changed' && m.resource === `context/${id}`));
+  const sent = s.got.length;
+  await s.call('POST', `/api/host/contexts/${id}/close`);
+  assert.equal(s.got.length, sent, '同じ状態にしても流さない');
+  assert.equal((await s.call('POST', '/api/host/contexts/nope/close')).status, 404);
+  assert.equal((await s.call('POST', `/api/host/contexts/${id}/nope`)).status, 404);
+  s.service.close();
+
+  const second = open(dir);
+  assert.equal(((await second.call('GET', `/api/host/contexts/${id}`)).body as Context).state, 'closed');
+  assert.equal(((await second.call('POST', `/api/host/contexts/${id}/reopen`)).body as ContextSummary).state, 'open');
+  second.service.close();
+});

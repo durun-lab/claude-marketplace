@@ -144,6 +144,20 @@ test('MCP の URL に入れた会話の id で呼び手を決める', () => {
   assert.equal(conversationInPath('/api/host/events'), undefined);
 });
 
+test('閉じたコンテキストへの open は、資料を足すだけで葉を開かせない', async () => {
+  const s = setup();
+  s.contexts.setState(s.a, 'closed');
+  const r = await s.run(c1, 'context open', { title: 't', body: 'b' });
+  assert.equal(r.error, false);
+  assert.match(r.text, /閉じているので、葉は開いていません/);
+  assert.equal(s.contexts.read(s.a)?.refs.length, 1);
+  assert.equal(s.contexts.read(s.a)?.state, 'closed');
+  assert.equal(s.opened.length, 0);
+  s.contexts.setState(s.a, 'open');
+  await s.run(c1, 'context open', { title: 't2', body: 'b' });
+  assert.equal(s.opened.length, 1);
+});
+
 type Task = { id: string; title: string; state: string; parent?: string; blockedBy?: string[]; ref?: string; assignee?: string };
 const c3: Caller = { sessionId: 's3', conversation: 'c3' };
 
