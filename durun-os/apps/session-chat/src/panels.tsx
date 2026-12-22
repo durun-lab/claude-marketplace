@@ -1,13 +1,11 @@
-// 会話の見出し、操作、答えの場所、送信欄、新しい会話。操作の可否は can だけで決める。
-import { type Account, Button, type Conversation, Select, type SettingsHost, type StartOptions, TextArea, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
+// 会話の見出し、操作、答えの場所、新しい会話。操作の可否は can だけで決める。
+import { type Account, Button, type Conversation, Select, type SettingsHost, type StartOptions, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { QuestionForm } from './ask.tsx';
 import { HANDOVER_HELP } from './handover.tsx';
 import type { Sessions } from './hooks.ts';
-import { accountLabel, hookDetail, hookLabel, MODEL_ALIASES, MODEL_OTHER, modelChoice, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
-
-const newClientId = (): string => crypto.randomUUID();
+import { accountLabel, hookDetail, hookLabel, MODEL_OTHER, modelChoice, modelOptions, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
 type Fail = (message: string) => void;
 
@@ -87,32 +85,6 @@ export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: 
   );
 };
 
-/** can.send が偽なら入力欄を出さず、理由だけを出す。draft は書きかけの置き場所で、葉が次の会話に替わっても文を残す。 */
-export const Composer = ({ c, sessions, draft }: { c: Conversation; sessions: Sessions; draft: { current: string } }) => {
-  const [text, setText] = useState(draft.current);
-  useEffect(() => void (draft.current = text), [text]);
-  const [error, setError] = useState('');
-  const no = whyNot(c, 'send');
-  if (no !== undefined) return <div class="session-chat-nosend">{no}</div>;
-  const send = (): void => {
-    if (!text.trim()) return;
-    setError('');
-    sessions.send(c.id, { clientId: newClientId(), text }).then(() => setText(''), (e: Error) => setError(e.message));
-  };
-  return (
-    <div class="session-chat-composer" onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && send()}>
-      <TextArea value={text} onInput={setText} rows={3} placeholder="発言（Ctrl+Enter で送る）" />
-      <div class="session-chat-composer-row">
-        <span class="session-chat-error">{error}</span>
-        <Button primary onClick={send} disabled={!text.trim()}>
-          送る
-        </Button>
-      </div>
-    </div>
-  );
-};
-
-const modelOptions = [{ value: '', label: '既定' }, ...MODEL_ALIASES.map((m) => ({ value: m, label: m })), { value: MODEL_OTHER, label: 'その他' }];
 const permissionOptions = PERMISSION_MODES.map((m) => ({ value: m.value, label: `${m.label}（${m.value}）` }));
 
 const Field = ({ label, children }: { label: string; children: ComponentChildren }) => (
@@ -148,7 +120,7 @@ export const NewConversation = ({ cwd, setCwd, onStart, error, settings, account
     <div class="session-chat-new">
       <TextInput value={cwd} onInput={setCwd} onEnter={start} placeholder="作業フォルダ" />
       <Field label="モデル">
-        <Select value={other ? MODEL_OTHER : modelChoice(model)} options={modelOptions} onChange={pickModel} />
+        <Select value={other ? MODEL_OTHER : modelChoice(model)} options={modelOptions()} onChange={pickModel} />
       </Field>
       {other && <TextInput value={model} onInput={setModel} onEnter={start} placeholder="モデル名" />}
       <Field label="権限">

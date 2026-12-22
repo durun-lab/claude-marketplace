@@ -115,7 +115,7 @@ export const CONVERSATION_PATHS = {
 } as const;
 
 /** POST <id>/<op> で呼ぶ操作のうち、ホストが 1 つの口（conversations:op）で中継するもの。adopt・release・account・handover は専用の口を通す。 */
-export const CONVERSATION_OPS = ['command', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label', 'edit-delivery', 'cancel-delivery', 'archive', 'trash', 'restore', 'discard'] as const;
+export const CONVERSATION_OPS = ['command', 'commands', 'set-model', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label', 'edit-delivery', 'cancel-delivery', 'archive', 'trash', 'restore', 'discard'] as const;
 /** handover の答えを待つ上限。前の会話が引き継ぎ書を書くのをサーバーが待つ時間より長くする。 */
 export const HANDOVER_TIMEOUT_MS = 240_000;
 export type ConversationOp = (typeof CONVERSATION_OPS)[number];

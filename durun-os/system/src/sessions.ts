@@ -1,6 +1,6 @@
 // アプリに渡す ctx.host.sessions。読む口は資源の購読と HTTP、書く口は HTTP だけで、どちらもホストの link を通す。
 // 後の単位で入る操作は、どの単位で入るかを理由にして断る。
-import type { Conversation, DeliveriesPatch, Delivery, HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
+import type { Command, Conversation, DeliveriesPatch, Delivery, HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
 import type { ConversationsLink } from './types.ts';
 
 type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => void };
@@ -37,8 +37,7 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
     }),
   editDelivery: async (id, clientId, text) => (await link.op(id, 'edit-delivery', { clientId, text })) as Delivery,
   cancelDelivery: async (id, clientId) => (await link.op(id, 'cancel-delivery', { clientId })) as Delivery,
-  // 一覧は initializationResult の commands を覚える口が要るので、まだ持たない。
-  commands: notYet('commands', 'D'),
+  commands: async (id) => (await link.op(id, 'commands')) as Command[],
   command: async (id, name, args) => (await link.op(id, 'command', { name, ...(args ? { args } : {}) })) as Delivery,
   answer: async (id, pendingId, a) => void (await link.answer(id, pendingId, a)),
   interrupt: async (id) => void (await link.interrupt(id)),
@@ -54,7 +53,7 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
   discard: async (id, { confirm }) => void (await link.op(id, 'discard', { confirm })),
   adopt: link.adopt,
   release: (id, opts) => link.release(id, opts.to),
-  setModel: notYet('setModel', 'D'),
+  setModel: async (id, model) => void (await link.op(id, 'set-model', { model })),
   setPermissionMode: notYet('setPermissionMode', 'C'),
   switchAccount: (id, account, opts = {}) => link.switchAccount(id, account, opts),
   addAccount: link.addAccount,

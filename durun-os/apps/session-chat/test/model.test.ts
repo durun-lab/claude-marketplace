@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Delivery, Item, Sender } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, joinDraft, lostEdit, MODEL_OTHER, modelChoice, prependOlder, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, conversationModel, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, lostEdit, MODEL_OTHER, modelChoice, prependOlder, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -12,6 +12,18 @@ test('モデルの選び欄は、別名ならその名前、ほかの名前な�
   assert.equal(modelChoice(''), '');
   assert.equal(modelChoice('sonnet'), 'sonnet');
   assert.equal(modelChoice('claude-opus-4-1'), MODEL_OTHER);
+});
+
+test('会話のモデル: 既定なら実際のモデル名を添え、別名に無いモデル名は項目に足す', () => {
+  const of = (model?: Conversation['model']) => conversationModel({ model } as Conversation);
+  assert.equal(of().value, '');
+  assert.equal(of().options[0].label, '既定');
+  assert.equal(of({ used: 'claude-opus-x' }).options[0].label, '既定（opus-x）');
+  assert.equal(of({ picked: 'opus', used: 'claude-opus-x' }).options[0].label, '既定');
+  assert.equal(of({ picked: 'opus', used: 'claude-opus-x' }).detail, '最後のターンのモデル: claude-opus-x');
+  const custom = of({ picked: 'claude-old-1' });
+  assert.equal(custom.value, 'claude-old-1');
+  assert.ok(custom.options.some((o) => o.value === 'claude-old-1'));
 });
 
 const item = (seq: number, extra: Partial<Item> = {}): Item => ({ id: `i${seq}`, seq, kind: 'assistant', at: seq, parts: [], ...extra });
@@ -99,10 +111,8 @@ test('rewind の行き先は、会話の可否、クリアより前、最初の�
 });
 
 test('戻した発言の本文は送信欄に入り、書きかけは後ろに残る', () => {
-  const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'unknown', label: 'image' }, { type: 'text', text: 'い' }] });
+  const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'attachment', mediaType: 'image/png' }, { type: 'text', text: 'い' }] });
   assert.equal(textOfItem(said), 'あ\nい');
-  assert.equal(joinDraft('あ', ' '), 'あ');
-  assert.equal(joinDraft('あ', '書きかけ'), 'あ\n書きかけ');
 });
 
 const held = (clientId: string, sender: Sender, cancel: true | { no: string } = true): Delivery => ({ clientId, state: 'held', reason: '待ち', unsent: { text: clientId, sender, can: { edit: true, cancel } } });

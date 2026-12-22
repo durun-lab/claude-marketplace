@@ -4,7 +4,7 @@ import type { Item, Part } from '@durun-os/sdk/sessions';
 /** 通し番号を振る前の項目。番号は表示する枝の位置で決まるので、読む側が振る。 */
 export type ItemBody = Omit<Item, 'seq'>;
 
-export type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean };
+export type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean; title?: string | null; source?: { media_type?: string } };
 export type Line = {
   type?: string;
   subtype?: string;
@@ -35,6 +35,7 @@ export const partOf = (b: Block): Part => {
   if (b.type === 'thinking') return { type: 'thinking', text: b.thinking ?? '' };
   if (b.type === 'tool_use') return { type: 'toolUse', id: b.id ?? '', name: b.name ?? '', input: b.input };
   if (b.type === 'tool_result') return { type: 'toolResult', toolUseId: b.tool_use_id ?? '', text: textOf(b.content), ...(b.is_error ? { isError: true } : {}) };
+  if (b.type === 'image' || b.type === 'document') return { type: 'attachment', mediaType: b.source?.media_type ?? b.type, ...(b.title ? { name: b.title } : {}) };
   return { type: 'unknown', label: b.type ?? '?' };
 };
 

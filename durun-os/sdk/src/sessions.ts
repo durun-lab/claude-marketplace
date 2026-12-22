@@ -14,7 +14,7 @@ export type ItemId = string;
 export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
 /** 会話を一覧とアーカイブとゴミ箱の間で移す操作と、ゴミ箱から消す破棄。 */
 export type PlaceOp = 'archive' | 'trash' | 'restore' | 'discard';
-export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'handover' | PlaceOp;
+export type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'setModel' | 'handover' | PlaceOp;
 /** その会話に今できること。できないときは理由を持つ。 */
 export type Can = Record<Op, true | { no: string }>;
 
@@ -68,6 +68,9 @@ export type ContextWindow = { used: number; size: number };
 /** 一覧の外の置き場所。archive は一覧から外しただけ、trash は破棄を待つ。どちらも戻せる。 */
 export type ConversationPlace = 'archive' | 'trash';
 
+/** picked は指定したモデル（opus などの別名かモデル名）で、無ければ Claude Code の既定。used は最後のターンが実際に使ったモデル名で、まだ分からなければ持たない。 */
+export type ConversationModel = { picked?: string; used?: string };
+
 export type Conversation = {
   id: ConversationId;
   ownership: 'owned' | 'observed';
@@ -93,6 +96,8 @@ export type Conversation = {
   context?: ContextId;
   /** 最後の応答の時点の使用量。動いている持つセッションだけが持つ。まだ応答が無い、compact の直後、自動 compact を切っているときは持たない。 */
   contextWindow?: ContextWindow;
+  /** どちらも分からなければ持たない。 */
+  model?: ConversationModel;
   /** アーカイブかゴミ箱にあるときだけ付く。その間は止まっていて、読むことと戻すことのほかはできない。 */
   place?: ConversationPlace;
   /** 止まった理由など、state だけでは伝わらないこと。 */
@@ -106,8 +111,11 @@ export type Part =
   | { type: 'thinking'; text: string }
   | { type: 'toolUse'; id: string; name: string; input: unknown }
   | { type: 'toolResult'; toolUseId: string; text: string; isError?: boolean }
+  /** 発言に添えた画像かファイル。中身は持たない。画像の名前は会話ログに残らないので持たない。 */
+  | { type: 'attachment'; mediaType: string; name?: string }
   | { type: 'unknown'; label: string };
 
+/** 発言に添えるもの。data は中身の base64。mediaType は画像（PNG・JPEG・GIF・WebP）、application/pdf、text/plain（UTF-8）のどれか。 */
 export type Attachment = { name: string; mediaType: string; data: string };
 export type Sender = { kind: 'human' | 'app' | 'agent' | 'workflow'; id?: string };
 
@@ -130,7 +138,7 @@ export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
 export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
 export type ConversationsPatch = { upsert: Conversation[]; remove: ConversationId[] };
 /** まだ流していない送信の中身と、人間ができること。できないときは理由を持つ。 */
-export type UnsentDelivery = { text: string; sender: Sender; can: Record<'edit' | 'cancel', true | { no: string }> };
+export type UnsentDelivery = { text: string; sender: Sender; files?: { name: string; mediaType: string }[]; can: Record<'edit' | 'cancel', true | { no: string }> };
 /** unsent は queued と held の間だけ付く。cancelled は、流す前に人間が取り消したもの。 */
 export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery };
 /** 送信の状態の変わったものだけを、clientId ごとに置き換える差分。 */
@@ -143,7 +151,8 @@ export type ConversationResource = `conversation/${ConversationId}`;
 export type StartOptions = { cwd: string; prompt?: string; model?: string; permissionMode?: string; account?: AccountId };
 export type SendMessage = { clientId: string; text: string; attachments?: Attachment[] };
 export type PageOptions = { before?: number; limit?: number; leaf?: ItemId };
-export type Command = { name: string; description: string; argumentHint?: string };
+/** 会話で使えるスラッシュコマンド。スキルも含む。name は先頭の / を除いた名前で、aliases は同じコマンドの別名。 */
+export type Command = { name: string; description: string; argumentHint?: string; aliases?: string[] };
 
 /** capability sessions。読むだけで、claude を起動しない。 */
 export type SessionsHost = {
@@ -188,13 +197,13 @@ export type PtyHost = {
 /** capability sessions.control。起動を伴う操作はこちらにだけ置く。 */
 export type SessionsControl = {
   start: (opts: StartOptions) => Promise<Conversation>;
-  /** ユーザーの発言として送る。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
+  /** ユーザーの発言として送る。添付があれば text は空でもよい。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
   send: (id: ConversationId, msg: SendMessage) => Promise<Delivery>;
   onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
   /** まだ流していない送信の本文を直す・取り消す。もう流していれば、理由を message に入れて reject する。 */
   editDelivery: (id: ConversationId, clientId: string, text: string) => Promise<Delivery>;
   cancelDelivery: (id: ConversationId, clientId: string) => Promise<Delivery>;
-  /** 一覧は覚えた値を返し、起動しない。 */
+  /** その会話か、同じ作業フォルダの会話が起動したときに覚えた一覧を返し、起動しない。まだ覚えていなければ空。 */
   commands: (id: ConversationId) => Promise<Command[]>;
   command: (id: ConversationId, name: string, args?: string) => Promise<Delivery>;
   answer: (id: ConversationId, pendingId: string, answer: PendingAnswer) => Promise<void>;
@@ -220,6 +229,7 @@ export type SessionsControl = {
   /** 見るだけのセッションを引き取る。release は逆向きで、durun-os の端末か OS の端末で続ける。 */
   adopt: (id: ConversationId) => Promise<Conversation>;
   release: (id: ConversationId, opts: { to: 'terminal' | 'external' }) => Promise<void>;
+  /** 次の応答から使うモデルを替える。空文字で Claude Code の既定に戻す。止まっていれば起動せず、次の起動で使う。 */
   setModel: (id: ConversationId, model: string) => Promise<void>;
   setPermissionMode: (id: ConversationId, mode: string) => Promise<void>;
   /** 別のアカウントで続ける。人間の操作でだけ呼ぶ。止まり終えてから、同じ id を別のアカウントで resume する。 */

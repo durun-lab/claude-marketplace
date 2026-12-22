@@ -11,13 +11,17 @@ import {
   type RewindFilesResult,
   type SDKMessage,
   type SDKUserMessage,
+  type SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
+import type { Attachment, ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
+import { contentOf } from './attachments.ts';
+import { type CommandsFact, commandsFact, commandsOfMessage } from './commandList.ts';
 import { createWindowTracker, type UsageReport, type WindowFact } from './contextWindow.ts';
 import { claudeEnvValue, currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv } from './platform.ts';
 import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
 import { createStreamAssembler, type StreamEvent } from './stream.ts';
 
+export { isAttachable, sentParts } from './attachments.ts';
 export type { StreamEvent } from './stream.ts';
 
 /** ストリームから分かったことと、プロセスの終わり。どれも JSON にできる値だけで、別プロセスへも運べる。 */
@@ -26,7 +30,7 @@ export type { HookFact } from './hookEvents.ts';
 /** accountInfo() で聞いた身元。トークンの出どころなどは持たない。 */
 export type IdentityFact = { kind: 'identity'; email?: string; organization?: string; plan?: string };
 
-export type DriverEvent = StreamEvent | HookFact | IdentityFact | WindowFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
+export type DriverEvent = StreamEvent | HookFact | IdentityFact | WindowFact | CommandsFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
 
 /** 起動に使うアカウント。default は何も足さない。profile は置き場所を、apiKey は保管庫の鍵を渡す。 */
 export type AccountEnv = { kind: 'default' } | { kind: 'profile'; dir: string } | { kind: 'apiKey'; key: string };
@@ -63,11 +67,13 @@ export type LaunchOptions = {
 export type RewindFilesOutcome = { ok: boolean; error?: string; filesChanged?: string[] };
 
 /** 発言は自分で振った uuid を付けて流す。届いたかはストリームの accepted と会話ログで決める。 */
-export type OutgoingMessage = { uuid: string; text: string };
+export type OutgoingMessage = { uuid: string; text: string; attachments?: Attachment[] };
 
 export type OwnedProcess = {
   send: (m: OutgoingMessage) => void;
   interrupt: () => Promise<void>;
+  /** 次の応答から使うモデル。省くと Claude Code の既定に戻す。 */
+  setModel: (model?: string) => Promise<void>;
   /** 確認待ちに答える。その id の待ちが無ければ false。 */
   answer: (pendingId: string, answer: PendingAnswer) => boolean;
   /** ファイルを、その発言を送った時点に戻す。チェックポイントは起動のたびに有効にしている。 */
@@ -87,9 +93,11 @@ export type Driver = {
 /** SDK の query のうち、driver が使う分。テストは偽物を渡す。 */
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => AsyncIterable<SDKMessage> & {
   interrupt: () => Promise<unknown>;
+  setModel?: (model?: string) => Promise<void>;
   rewindFiles: (userMessageId: string) => Promise<RewindFilesResult>;
   close: () => void;
   accountInfo?: () => Promise<AccountInfo>;
+  supportedCommands?: () => Promise<SlashCommand[]>;
   getContextUsage?: (opts: { detail: 'summary' }) => Promise<UsageReport>;
 };
 export type ForkFn = (sessionId: string, options: ForkSessionOptions) => Promise<{ sessionId: string }>;
@@ -167,7 +175,7 @@ export const terminalCommand = (opts: TerminalLaunchOptions, deps: { platform?: 
   return { file, args, cwd: opts.cwd, env: claudeEnv(platform, opts.conversation, opts.account) };
 };
 
-const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: m.text }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
+const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: contentOf(m.text, m.attachments) }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
 
 /** AskUserQuestion の入力から質問を取る。形が違えば空にする。 */
 const questionsOf = (input: Record<string, unknown>): Question[] => (Array.isArray(input.questions) ? (input.questions as Question[]) : []);
@@ -212,7 +220,7 @@ const pump = async (q: AsyncIterable<SDKMessage>, on: (e: DriverEvent) => void, 
   const assembler = createStreamAssembler();
   try {
     for await (const m of q) {
-      const fact = factOfMessage(m);
+      const fact = factOfMessage(m) ?? commandsOfMessage(m);
       if (fact) on(fact);
       for (const e of assembler.push(m)) on(e);
       seen(m);
@@ -239,7 +247,7 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
     const executable = resolveClaudeExecutable(platform, deps.exists);
     if (!executable) {
       queueMicrotask(() => on({ kind: 'exit', error: 'PATH に claude が見つかりません' }));
-      return { send: () => undefined, interrupt: async () => undefined, answer: () => false, rewindFiles: async () => NOT_STARTED, close: () => undefined };
+      return { send: () => undefined, interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => NOT_STARTED, close: () => undefined };
     }
     const input = createInput();
     const asks = createAsks(on);
@@ -253,6 +261,10 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
       );
     };
     askIdentity();
+    void q.supportedCommands?.().then(
+      (list) => !exited && on(commandsFact(list)),
+      () => undefined,
+    );
     // summary は最後の応答の usage と手元の見積もりで答え、トークンを数える API を呼ばない。
     // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE は走る位置を早めるが、答えの autoCompactThreshold には入らないので、その間は尋ねない。
     const windows = createWindowTracker(() => (claudeEnvValue(platform, 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE') ? undefined : q.getContextUsage?.({ detail: 'summary' })), on);
@@ -270,6 +282,7 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
     return {
       send: (m) => input.push(userMessage(m)),
       interrupt: async () => void (await q.interrupt()),
+      setModel: async (model) => void (await q.setModel?.(model)),
       answer: asks.answer,
       rewindFiles: async (userMessageId) => {
         try {

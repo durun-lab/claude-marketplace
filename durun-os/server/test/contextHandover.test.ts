@@ -39,7 +39,7 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
       changed();
       // 止める頼みと止まり終えの間には間がある。
       const close = () => setTimeout(() => (order.push(`exit ${opts.conversation}`), (l.closed = true), on({ kind: 'exit' }), changed()), 5);
-      return { send: (m) => void (l.sent.push(m), changed()), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close };
+      return { send: (m) => void (l.sent.push(m), changed()), interrupt: async () => undefined, setModel: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close };
     },
     fork: async () => 'forked',
   };

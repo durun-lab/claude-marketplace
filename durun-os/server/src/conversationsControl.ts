@@ -1,10 +1,10 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
-import { createLivenessJudge, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
+import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
+import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
 import { type Accounts, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Contexts } from './contexts.ts';
@@ -134,6 +134,8 @@ export const createConversationsControl = (deps: Deps) => {
   /** 止まった会話の理由。プロセスが無いので running には残らない。 */
   /** 起動の口で渡された model と permissionMode。再起動（resume）でも同じ値で起こす。 */
   const launchExtras = new Map<string, Pick<StartOptions, 'model' | 'permissionMode'>>();
+  /** 最後のターンが実際に使ったモデル名。 */
+  const usedModels = new Map<string, string>();
   const lastExit = new Map<string, string | undefined>();
   /** conversation_reset の理由。次に届く新しい id の init を、この理由で列に足す。 */
   const resets = new Map<string, string>();
@@ -210,10 +212,15 @@ export const createConversationsControl = (deps: Deps) => {
       // 使用量だけの変化では、一覧の並び（updatedAt）を動かさない。
       return list?.publish(id);
     }
+    if (e.kind === 'commands') {
+      const row = deps.store.get(id);
+      return row && deps.store.putCommands(id, dirKey(deps.platform, row.cwd), e.commands, now());
+    }
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
     if (e.kind === 'init') {
       followSession(id, e.claudeSessionId);
+      if (e.model) usedModels.set(id, e.model);
       // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
       return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : {});
     }
@@ -359,7 +366,8 @@ export const createConversationsControl = (deps: Deps) => {
       }
       try {
         queue.set(row, 'writing');
-        ensureRunning(id).send({ uuid: row.uuid, text: row.text });
+        const attachments = row.files ? deps.store.attachments(row.clientId) : [];
+        ensureRunning(id).send({ uuid: row.uuid, text: row.text, ...(attachments.length ? { attachments } : {}) });
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
         if (opens(row)) {
@@ -384,9 +392,9 @@ export const createConversationsControl = (deps: Deps) => {
     if (isReleased(deps.store, conv)) throw new Refused('端末で続けている会話です。引き取ると送れます');
     const next = handoverOf(id);
     if (next && 'next' in next) throw new Refused(handedOver(next.next));
-    const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender);
+    const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender, msg.attachments);
     if (!fresh) return toDelivery(row);
-    deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: [{ type: 'text', text: msg.text }] });
+    deps.history.apply(id, { id: row.uuid, kind: 'user', at: now(), sender, parts: sentParts(msg.text, msg.attachments) });
     flush(id);
     return { ...toDelivery(row), ...(row.state === 'failed' ? {} : { state: 'queued' as const }) };
   };
@@ -460,6 +468,13 @@ export const createConversationsControl = (deps: Deps) => {
     return send(id, { clientId: newId(), text }, sender);
   };
 
+  /** 覚えた一覧。起動はしない。見るだけの会話でも、同じ作業フォルダで覚えたものを返す。 */
+  const commands = (id: string): Command[] => {
+    const row = deps.store.get(id) ?? deps.observed?.get(id);
+    if (!row) throw new NotFound(id);
+    return deps.store.commands(id, dirKey(deps.platform, row.cwd));
+  };
+
   const resume = (id: string): void => {
     requireCan(id, 'resume');
     ensureRunning(id);
@@ -478,7 +493,27 @@ export const createConversationsControl = (deps: Deps) => {
   const liveOf = (id: string): Live | undefined => {
     const live = stateOf(id);
     const hooks = deps.hooks?.health(id);
-    return hooks && hooks.state !== 'off' ? { state: 'stopped', ...live, hooks } : live;
+    const picked = launchExtras.get(id)?.model;
+    const used = usedModels.get(id);
+    const extra: Partial<Live> = { ...(hooks && hooks.state !== 'off' ? { hooks } : {}), ...(picked || used ? { model: { ...(picked ? { picked } : {}), ...(used ? { used } : {}) } } : {}) };
+    return Object.keys(extra).length ? { state: 'stopped', ...live, ...extra } : live;
+  };
+
+  /** モデルを替える。動いていれば次の応答から、止まっていれば次の起動から使う。空文字は Claude Code の既定。 */
+  const setModel = async (id: string, model: string): Promise<void> => {
+    const row = deps.store.get(id);
+    if (!row) throw new NotFound(id);
+    if (isReleased(deps.store, row)) throw new Refused('端末で続けている会話です。引き取ると替えられます');
+    requireCan(id, 'setModel');
+    try {
+      await running.get(id)?.proc.setModel(model || undefined);
+    } catch (e) {
+      throw new Refused(`モデルを替えられませんでした: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    launchExtras.set(id, { ...launchExtras.get(id), model: model || undefined });
+    // 前のモデル名を、替えた後のものとして見せない。次のターンの init で分かる。
+    usedModels.delete(id);
+    list?.publish(id);
   };
 
   /** 人間の答えを渡す。askEnd が届いて待ちが消える。 */
@@ -812,7 +847,9 @@ export const createConversationsControl = (deps: Deps) => {
     cancelDelivery: (id: string, clientId: string): Delivery => changeUnsent(id, clientId),
     answer,
     interrupt,
+    setModel,
     command,
+    commands,
     resume,
     /** 止める。動いていなければ何もしない。 */
     stop: (id: string): void => {

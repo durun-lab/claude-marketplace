@@ -2,9 +2,9 @@
 import { statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { Driver, LaunchOptions, TerminalCommand, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { type Driver, isAttachable, type LaunchOptions, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { dirKey, isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
-import type { AddAccountOptions, PageOptions, PendingAnswer, PtyInfo, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import type { AddAccountOptions, Attachment, PageOptions, PendingAnswer, PtyInfo, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
 import { type Accounts, createAccounts } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Caller } from './commands.ts';
@@ -72,9 +72,24 @@ const handleAccounts = async (accounts: Accounts, method: string, path: string, 
   return accounts.remove(id) ? { status: 200 } : { status: 409, body: { error: '消せないアカウントです' } };
 };
 
-const parseSend = (body: unknown): SendMessage | undefined => {
+/** 添付つきの送信の本文の上限。base64 で 3 分の 4 に膨らむので、画面の上限（中身の合計 20MB）より大きく取る。 */
+const SEND_BODY_BYTES = 28 * 1024 * 1024;
+/** 大きな本文を受ける道なら、その上限。ほかは undefined で、サーバーの既定に任せる。 */
+export const bodyLimitOf = (path: string): number | undefined => (path.startsWith(CONVERSATION_PATHS.prefix) && path.endsWith('/send') ? SEND_BODY_BYTES : undefined);
+
+const isAttachment = (a: unknown): a is Attachment => {
+  const b = a as Partial<Attachment> | null;
+  return typeof b?.name === 'string' && typeof b.mediaType === 'string' && typeof b.data === 'string' && b.data !== '';
+};
+
+const parseSend = (body: unknown): SendMessage | { error: string } => {
   const b = body as Partial<SendMessage>;
-  return typeof b?.clientId === 'string' && b.clientId && typeof b.text === 'string' && b.text.trim() ? { clientId: b.clientId, text: b.text } : undefined;
+  const attachments: unknown[] = Array.isArray(b?.attachments) ? b.attachments : [];
+  if (!attachments.every(isAttachment)) return { error: '添付には name と mediaType と data が要ります' };
+  const unknown = attachments.find((a) => !isAttachable(a.mediaType));
+  if (unknown) return { error: `${unknown.name} は添付できません。画像（PNG・JPEG・GIF・WebP）、PDF、文字だけのファイルを添付できます` };
+  if (typeof b?.clientId !== 'string' || !b.clientId || typeof b.text !== 'string' || !(b.text.trim() || attachments.length)) return { error: 'clientId と、text か添付が要ります' };
+  return { clientId: b.clientId, text: b.text, ...(attachments.length ? { attachments: attachments.map(({ name, mediaType, data }) => ({ name, mediaType, data })) } : {}) };
 };
 
 const isAnswer = (a: unknown): a is PendingAnswer => {
@@ -237,7 +252,7 @@ export const createConversations = (opts: Options) => {
       }
       if (op === 'send') {
         const msg = parseSend(await body());
-        return msg ? { status: 200, body: control.send(id, msg) } : { status: 400, body: { error: 'clientId と text が要ります' } };
+        return 'error' in msg ? { status: 400, body: msg } : { status: 200, body: control.send(id, msg) };
       }
       return await operate(id, op, body);
     } catch (e) {
@@ -254,9 +269,15 @@ export const createConversations = (opts: Options) => {
   const operate = async (id: string, op: string | undefined, body: () => Promise<unknown>): Promise<Reply | undefined> => {
     const b = ((await body()) ?? {}) as Record<string, unknown>;
     const str = (k: string): string | undefined => (typeof b[k] === 'string' && b[k] ? (b[k] as string) : undefined);
+    if (op === 'commands') return { status: 200, body: control.commands(id) };
     if (op === 'command') {
       const name = str('name');
       return name ? { status: 200, body: control.command(id, name, str('args')) } : { status: 400, body: { error: 'name が要ります' } };
+    }
+    if (op === 'set-model') {
+      if (typeof b.model !== 'string') return { status: 400, body: { error: 'model は文字列です（空文字で既定に戻します）' } };
+      await control.setModel(id, b.model.trim());
+      return { status: 200 };
     }
     if (op === 'edit-delivery' || op === 'cancel-delivery') {
       const clientId = str('clientId');

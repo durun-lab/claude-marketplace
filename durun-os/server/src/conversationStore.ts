@@ -2,7 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ConversationPlace, Sender } from '@durun-os/sdk/sessions';
+import type { Attachment, Command, ConversationPlace, Sender } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
@@ -27,7 +27,9 @@ export type PlaceRow = { place: ConversationPlace | 'discarded'; at: number };
 export const TITLE_LABEL = 'session-chat.title';
 
 export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled';
-export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: Sender; state: DeliveryState; reason?: string; createdAt: number };
+export type AttachedFile = Pick<Attachment, 'name' | 'mediaType'>;
+/** files は添付の名前と種類。中身は大きいので、流すときだけ attachments で読む。 */
+export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: Sender; state: DeliveryState; reason?: string; createdAt: number; files?: AttachedFile[] };
 /** 終わった状態。これ以外は起こし直しの突き合わせの対象。 */
 export const SETTLED: readonly DeliveryState[] = ['recorded', 'failed', 'cancelled'];
 
@@ -50,6 +52,8 @@ CREATE TABLE IF NOT EXISTS deliveries (
   client_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, conversation TEXT NOT NULL, text TEXT NOT NULL, sender TEXT NOT NULL,
   state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS delivery_attachments (client_id TEXT PRIMARY KEY, files TEXT NOT NULL, attachments TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS slash_commands (conversation TEXT PRIMARY KEY, dir TEXT NOT NULL, commands TEXT NOT NULL, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS places (id TEXT PRIMARY KEY, archived_at INTEGER, trashed_at INTEGER, discarded_at INTEGER);
 CREATE TABLE IF NOT EXISTS writers (
   conversation TEXT PRIMARY KEY, kind TEXT NOT NULL, pid INTEGER, started_at INTEGER NOT NULL, terminal TEXT
@@ -96,7 +100,10 @@ const deliveryOf = (r: Raw): DeliveryRow => ({
   state: String(r.state) as DeliveryState,
   ...(r.reason === null ? {} : { reason: String(r.reason) }),
   createdAt: Number(r.created_at),
+  ...(r.files === null ? {} : { files: JSON.parse(String(r.files)) as AttachedFile[] }),
 });
+
+const DELIVERIES = 'SELECT d.*, a.files FROM deliveries d LEFT JOIN delivery_attachments a ON a.client_id = d.client_id';
 
 /** 会話の表とコンテキストの表が使う 1 つの SQLite。path に ':memory:' を渡すと、ファイルを作らない（テスト用）。 */
 export const openDatabase = (path: string): DatabaseSync => {
@@ -190,7 +197,8 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       ).run(id, id);
       db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
       db.prepare('DELETE FROM places WHERE id = ?').run(id);
-      for (const table of ['segments', 'origins', 'rewinds', 'deliveries', 'writers']) db.prepare(`DELETE FROM ${table} WHERE conversation = ?`).run(id);
+      db.prepare('DELETE FROM delivery_attachments WHERE client_id IN (SELECT client_id FROM deliveries WHERE conversation = ?)').run(id);
+      for (const table of ['segments', 'origins', 'rewinds', 'deliveries', 'writers', 'slash_commands']) db.prepare(`DELETE FROM ${table} WHERE conversation = ?`).run(id);
       for (const s of sessions) db.prepare('INSERT OR REPLACE INTO places (id, discarded_at) VALUES (?, ?)').run(s, at);
     },
     segments: (conversation: string): SegmentRow[] => (db.prepare('SELECT * FROM segments WHERE conversation = ? ORDER BY started_at').all(conversation) as Raw[]).map(segmentOf),
@@ -205,11 +213,19 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       db.prepare('UPDATE segments SET transcript_path = ? WHERE conversation = ? AND claude_session_id = ?').run(path, conversation, claudeSessionId);
     },
     /** 送信は流す前にここへ書く。同じ clientId があれば書かない。 */
-    putDelivery: (d: DeliveryRow): void => {
+    putDelivery: (d: DeliveryRow, attachments: Attachment[] = []): void => {
+      if (attachments.length) db.prepare('INSERT OR IGNORE INTO delivery_attachments VALUES (?, ?, ?)').run(d.clientId, JSON.stringify(d.files ?? []), JSON.stringify(attachments));
       db.prepare('INSERT OR IGNORE INTO deliveries VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(d.clientId, d.uuid, d.conversation, d.text, JSON.stringify(d.sender), d.state, d.reason ?? null, d.createdAt);
     },
+    /** 送信に添えたものの中身。 */
+    attachments: (clientId: string): Attachment[] => {
+      const r = db.prepare('SELECT attachments FROM delivery_attachments WHERE client_id = ?').get(clientId) as Raw | undefined;
+      return r ? (JSON.parse(String(r.attachments)) as Attachment[]) : [];
+    },
+    /** 会話ログに載ったか取り消した送信の添付は、もう流さないので捨てる。 */
+    dropAttachments: (clientId: string): void => void db.prepare('DELETE FROM delivery_attachments WHERE client_id = ?').run(clientId),
     delivery: (clientId: string): DeliveryRow | undefined => {
-      const r = db.prepare('SELECT * FROM deliveries WHERE client_id = ?').get(clientId) as Raw | undefined;
+      const r = db.prepare(`${DELIVERIES} WHERE d.client_id = ?`).get(clientId) as Raw | undefined;
       return r && deliveryOf(r);
     },
     /** 会話ログには送り手が残らないので、送信の表から発言の uuid で引く。 */
@@ -228,9 +244,18 @@ export const createConversationStore = (target: string | DatabaseSync) => {
     /** 古い順。conversation を省くと全会話。settled が偽なら、終わっていないものだけ。 */
     deliveries: (opts: { conversation?: string; settled: boolean }): DeliveryRow[] => {
       const rows = (opts.conversation === undefined
-        ? db.prepare('SELECT * FROM deliveries ORDER BY created_at, rowid').all()
-        : db.prepare('SELECT * FROM deliveries WHERE conversation = ? ORDER BY created_at, rowid').all(opts.conversation)) as Raw[];
+        ? db.prepare(`${DELIVERIES} ORDER BY d.created_at, d.rowid`).all()
+        : db.prepare(`${DELIVERIES} WHERE d.conversation = ? ORDER BY d.created_at, d.rowid`).all(opts.conversation)) as Raw[];
       return rows.map(deliveryOf).filter((d) => opts.settled || !SETTLED.includes(d.state));
+    },
+    /** 起動したときに分かったコマンドの一覧。dir は作業フォルダの照合のキー（dirKey）。 */
+    putCommands: (conversation: string, dir: string, commands: Command[], seenAt: number): void => {
+      db.prepare('INSERT OR REPLACE INTO slash_commands VALUES (?, ?, ?, ?)').run(conversation, dir, JSON.stringify(commands), seenAt);
+    },
+    /** その会話で覚えた一覧。無ければ、同じ作業フォルダでいちばん新しく覚えたもの。 */
+    commands: (conversation: string, dir: string): Command[] => {
+      const r = db.prepare('SELECT commands FROM slash_commands WHERE conversation = ? OR dir = ? ORDER BY conversation = ? DESC, seen_at DESC LIMIT 1').get(conversation, dir, conversation) as Raw | undefined;
+      return r ? (JSON.parse(String(r.commands)) as Command[]) : [];
     },
     writer: (conversation: string): WriterRow | undefined => {
       const r = db.prepare('SELECT * FROM writers WHERE conversation = ?').get(conversation) as Raw | undefined;

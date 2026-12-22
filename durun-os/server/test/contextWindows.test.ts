@@ -19,7 +19,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'windows-')), infos: SDKSessionI
   const launches: ((e: DriverEvent) => void)[] = [];
   const driver: Driver = {
     fork: async () => 'forked',
-    launch: (_opts, on) => (launches.push(on), { send: () => undefined, interrupt: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) }),
+    launch: (_opts, on) => (launches.push(on), { send: () => undefined, interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) }),
   };
   const service = createConversations({ dataDir: join(dir, 'data'), bus, driver, platform, titleOf: async () => undefined, observed: { sessions: async () => infos, records: () => [] } });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body))?.body;

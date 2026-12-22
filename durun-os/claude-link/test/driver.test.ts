@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { claudeEnv, createDriver, type DriverEvent, launchEnv, type QueryFn, terminalCommand } from '../src/driver.ts';
+import { claudeEnv, createDriver, type DriverEvent, launchEnv, type QueryFn, sentParts, terminalCommand } from '../src/driver.ts';
 import type { PlatformEnv } from '../src/platform.ts';
 
 const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', HOME: '/h' }, home: '/h' };
@@ -315,4 +315,62 @@ test('アカウントを起動に渡し、身元を起動と上限の知らせ�
   // 起動のときと上限の知らせのときの 2 回。exit の後に届いた答えは流さない。
   assert.equal(asked.length, 2);
   assert.deepEqual(events.find((e) => e.kind === 'identity'), { kind: 'identity', email: 'a@example.com', organization: 'org-1', plan: 'max' });
+});
+
+test('コマンドの一覧は、起動のついでに聞いた分と、途中で届いた commands_changed の両方を流す', async () => {
+  const row = (name: string, argumentHint = '') => ({ name, description: `${name} の説明`, argumentHint });
+  let told: () => void = () => undefined;
+  const first = new Promise<void>((r) => (told = r));
+  const query: QueryFn = () => {
+    const gen = async function* (): AsyncGenerator<SDKMessage> {
+      await first;
+      yield { type: 'system', subtype: 'commands_changed', commands: [row('compact'), { ...row('usage'), aliases: ['cost'] }] } as unknown as SDKMessage;
+    };
+    return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: noRewind, close: () => undefined, supportedCommands: async () => [row('compact', '<指示>')] });
+  };
+  const events: DriverEvent[] = [];
+  const ended = new Promise<void>((r) => createDriver({ query, platform, exists }).launch(launchArgs, (e) => (events.push(e), e.kind === 'commands' && told(), e.kind === 'exit' && r())));
+  await ended;
+  assert.deepEqual(events.filter((e) => e.kind === 'commands'), [
+    { kind: 'commands', commands: [{ name: 'compact', description: 'compact の説明', argumentHint: '<指示>' }] },
+    { kind: 'commands', commands: [{ name: 'compact', description: 'compact の説明' }, { name: 'usage', description: 'usage の説明', aliases: ['cost'] }] },
+  ]);
+});
+
+test('モデルの切り替えは setModel へそのまま渡し、省くと既定に戻す', async () => {
+  const got: (string | undefined)[] = [];
+  const query: QueryFn = (p) => Object.assign(fakeQuery().query(p), { setModel: async (m?: string) => void got.push(m) });
+  const proc = createDriver({ query, platform, exists }).launch(launchArgs, () => undefined);
+  await proc.setModel('sonnet');
+  await proc.setModel();
+  assert.deepEqual(got, ['sonnet', undefined]);
+});
+
+test('添付は画像と文書の block にして本文の前に置き、返ってきた発言と同じ項目の形になる', async () => {
+  const { query, seen } = fakeQuery();
+  const events: DriverEvent[] = [];
+  const answered = new Promise<void>((r) => {
+    const proc = createDriver({ query, platform, exists }).launch(launchArgs, (e) => (events.push(e), e.kind === 'result' && r()));
+    const attachments = [
+      { name: 'a.png', mediaType: 'image/png', data: 'AA==' },
+      { name: 'メモ.txt', mediaType: 'text/plain', data: Buffer.from('あ').toString('base64') },
+      { name: 'b.pdf', mediaType: 'application/pdf', data: 'BB==' },
+    ];
+    proc.send({ uuid: 'u-1', text: '見て', attachments });
+  });
+  await answered;
+  assert.deepEqual(seen.inputs[0].message.content, [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA==' } },
+    { type: 'document', title: 'メモ.txt', source: { type: 'text', media_type: 'text/plain', data: 'あ' } },
+    { type: 'document', title: 'b.pdf', source: { type: 'base64', media_type: 'application/pdf', data: 'BB==' } },
+    { type: 'text', text: '見て' },
+  ]);
+  const said = events.flatMap((e) => (e.kind === 'item' && e.item.kind === 'user' ? [e.item] : []))[0];
+  assert.deepEqual(said?.parts, [
+    { type: 'attachment', mediaType: 'image/png' },
+    { type: 'attachment', mediaType: 'text/plain', name: 'メモ.txt' },
+    { type: 'attachment', mediaType: 'application/pdf', name: 'b.pdf' },
+    { type: 'text', text: '見て' },
+  ]);
+  assert.deepEqual(sentParts('', [{ name: 'a.png', mediaType: 'image/png', data: 'AA==' }]), [{ type: 'attachment', mediaType: 'image/png' }]);
 });

@@ -1,6 +1,7 @@
 // 届けるまで待たせている送信。送信欄の上に並べ、本文を直すか取り消す。
 import { Button, type Conversation, type Delivery, TextArea } from '@durun-os/sdk';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { attachmentLabel } from './attachmentModel.ts';
 import type { Sessions } from './hooks.ts';
 import { applyDelivery, heldOf, type HeldDelivery, holdReasons, lostEdit, senderLabel } from './model.ts';
 
@@ -20,13 +21,14 @@ export const useDeliveries = (sessions: Sessions, id: string): Delivery[] => {
 type RowProps = { d: HeldDelivery; from: string; busy: boolean; edit: () => void; cancel: () => void };
 
 const Row = ({ d, from, busy, edit, cancel }: RowProps) => {
-  const { can, text } = d.unsent;
+  const { can, text, files = [] } = d.unsent;
   return (
     <div class="session-chat-heldrow">
       <div class="session-chat-heldtext">
         <div class="session-chat-who session-chat-heldfrom" title={from}>
           {from}
         </div>
+        {files.length > 0 && <div class="session-chat-who">添付 {files.map(attachmentLabel).join('、')}</div>}
         <div class="session-chat-text">{text}</div>
       </div>
       <Button compact disabled={busy || can.edit !== true} title={can.edit === true ? '待たせている本文を直す。待つ順番は変わらない' : can.edit.no} onClick={edit}>
@@ -46,7 +48,7 @@ const Editor = ({ text, setText, lost, busy, save, close, toDraft }: EditorProps
   const submit = lost ? toDraft : save;
   const ready = !busy && text.trim() !== '';
   return (
-    <div class="session-chat-heldedit" onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && ready && submit()}>
+    <div class="session-chat-heldedit" onKeyDown={(e) => e.key === 'Enter' && e.ctrlKey && !e.isComposing && ready && submit()}>
       <TextArea value={text} onInput={setText} rows={3} disabled={busy} />
       <div class="session-chat-composer-row">
         <span class="session-chat-error">{lost}</span>

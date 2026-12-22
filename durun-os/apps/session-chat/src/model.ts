@@ -74,6 +74,22 @@ export const MODEL_OTHER = '*other';
 /** 選び欄の値。空は既定、別名はそのまま、ほかは「その他」。 */
 export const modelChoice = (model: string): string => (model === '' || (MODEL_ALIASES as readonly string[]).includes(model) ? model : MODEL_OTHER);
 
+/** モデルの選び欄の項目。extra は、別名に無い今のモデル名。 */
+export const modelOptions = (defaultLabel = '既定', extra?: string): { value: string; label: string }[] => [
+  { value: '', label: defaultLabel },
+  ...MODEL_ALIASES.map((m) => ({ value: m, label: m })),
+  ...(extra ? [{ value: extra, label: extra }] : []),
+  { value: MODEL_OTHER, label: 'その他' },
+];
+
+/** 送信欄のモデルの選び欄。既定で動いている会話は、実際に使ったモデル名を添える。欄が狭いので、どれにも付く claude- は省く。 */
+export const conversationModel = (c: Conversation): { value: string; options: { value: string; label: string }[]; detail: string } => {
+  const value = c.model?.picked ?? '';
+  const used = c.model?.used;
+  const custom = modelChoice(value) === MODEL_OTHER ? value : undefined;
+  return { value, options: modelOptions(used && !value ? `既定（${used.replace(/^claude-/, '')}）` : '既定', custom), detail: `最後のターンのモデル: ${used ?? '分からない'}` };
+};
+
 /** Agent SDK の PermissionMode が受ける値。名前は Claude Code の --permission-mode と同じ。 */
 export const PERMISSION_MODES: readonly { value: string; label: string; description: string }[] = [
   { value: 'default', label: '標準', description: '許可の無いツールは、そのつど確かめる。' },
@@ -163,9 +179,6 @@ export const whyNotRewind = (c: Conversation, point?: { items: Item[]; hasMore: 
   const first = at === 0 ? !point.hasMore : point.items[at - 1]?.kind === 'clear';
   return first ? '最初の発言より前には戻せません' : undefined;
 };
-
-/** 送信欄に本文を戻したときの中身。書きかけがあれば消さず、戻した本文を前に置く（Claude Code の端末が、待たせた発言を入力欄へ戻すときと同じ並び）。 */
-export const joinDraft = (text: string, draft: string): string => (draft.trim() ? `${text}\n${draft}` : text);
 
 /** 1 つの送信の新しい状態を当てる。並びは最初に届いた順のまま。 */
 export const applyDelivery = (all: Delivery[], d: Delivery): Delivery[] => (all.some((x) => x.clientId === d.clientId) ? all.map((x) => (x.clientId === d.clientId ? d : x)) : [...all, d]);
