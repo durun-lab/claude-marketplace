@@ -80,9 +80,16 @@
 .session-chat-rewindrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .session-chat-rewindname { flex: none; min-width: 5em; }
 .session-chat-held { display: flex; flex-direction: column; gap: 3px; max-height: 40%; padding: 4px 6px; overflow: auto; border-top: 1px solid var(--sep-dark); }
-.session-chat-heldhead { display: flex; flex: none; gap: 8px; font-weight: bold; }
-.session-chat-heldhead > .session-chat-reason { font-weight: normal; }
+.session-chat-heldhead { display: flex; flex: none; gap: 8px; font-weight: bold; white-space: nowrap; }
+.session-chat-heldhead > .session-chat-reason { font-weight: normal; white-space: normal; }
 .session-chat-heldrow { display: flex; flex: none; align-items: flex-start; gap: 4px; }
 .session-chat-heldtext { flex: 1; min-width: 0; max-height: 6em; padding-left: 6px; overflow: auto; border-left: 3px solid var(--sep-dark); }
 .session-chat-heldfrom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-chat-heldedit { display: flex; flex: none; flex-direction: column; gap: 3px; }
+.session-chat-identity { display: flex; flex: none; flex-direction: column; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--sep-dark); }
+.session-chat-identities { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0; }
+.session-chat-identities > dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.session-chat-identityrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.session-chat-identityswitch { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.session-chat-main .session-chat-identityswitch .ui-select { min-width: 0; max-width: 180px; padding-right: 20px; text-overflow: ellipsis; }
+.session-chat-identityswitch .session-chat-fieldname, .session-chat-identityswitch > .ui-button { flex: none; }
