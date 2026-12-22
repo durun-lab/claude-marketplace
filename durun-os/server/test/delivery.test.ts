@@ -183,6 +183,33 @@ test('届かなかった送信は会話の値に出て、起こし直しても�
   s.service.close();
 });
 
+test('片付けた印の表が無い前からの DB では、過去の失敗を片付けたものとして始め、その後の失敗だけを数える', async () => {
+  const first = setup();
+  const c = await first.start();
+  await first.send(c.id, 'old');
+  first.launches[0].emit({ kind: 'exit', error: '落ちた' });
+  await first.until(() => deliveryStates(first.got, c.id).at(-1) === 'failed');
+  first.service.close();
+  const db = new DatabaseSync(join(first.dir, 'data', 'conversations.db'));
+  db.exec('DROP TABLE delivery_dismissed');
+  db.close();
+
+  const s = setup(first.dir);
+  await s.service.reconciled;
+  assert.equal(undelivered(s, c.id), undefined);
+  await s.send(c.id, 'new');
+  s.launches[0].emit({ kind: 'exit', error: 'また落ちた' });
+  await s.until(() => undelivered(s, c.id) !== undefined);
+  assert.deepEqual(undelivered(s, c.id), [{ clientId: 'new', reason: 'また落ちた' }]);
+  s.service.close();
+
+  // 表ができた後の失敗は、次の起動で片付けない。
+  const again = setup(first.dir);
+  await again.service.reconciled;
+  assert.deepEqual(undelivered(again, c.id), [{ clientId: 'new', reason: 'また落ちた' }]);
+  again.service.close();
+});
+
 test('届かなかった送信は、後に送信が重なっても片付くまで画面に配る', async () => {
   const s = setup();
   const c = await s.start();
@@ -417,4 +444,46 @@ test('起動のとき、これから流す送信のどれにも属さない添�
   assert.deepEqual(attached(again), ['open']);
   assert.equal(again.launches[0].sent[0].attachments?.length, 1);
   again.service.close();
+});
+
+test('その場で起動できない送信は failed と理由を返し、呼び手に返した分は届かなかった送信に残さない', async () => {
+  const s = setup();
+  const c = await s.start();
+  s.driver.launch = () => {
+    throw new Error('起動の失敗');
+  };
+  await s.call('POST', `/api/host/conversations/${c.id}/stop`);
+  const d = await s.send(c.id, 'k1', '消えない本文');
+  assert.deepEqual(d, { clientId: 'k1', state: 'failed', item: d.item, reason: '起動の失敗' });
+  assert.equal(undelivered(s, c.id), undefined);
+  await s.service.prepareResource(`deliveries/${c.id}`);
+  assert.deepEqual(lostOf(s, c.id), [undefined]);
+  // 画面が 1 度も「届かなかった」を見ないので、通知も出ない。
+  const told = s.got.flatMap((m) => (m.kind === 'delta' && m.resource === 'conversations' ? (m.patch as { upsert: Conversation[] }).upsert : []));
+  assert.deepEqual(told.filter((x) => x.undelivered?.length), []);
+  s.service.close();
+});
+
+test('会話を始めるときの依頼がその場で失敗したら、答えで伝わらないので、届かなかった送信に残す', async () => {
+  const s = setup();
+  s.driver.launch = () => {
+    throw new Error('起動の失敗');
+  };
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir, prompt: '最初の依頼' })).body as Conversation;
+  assert.deepEqual(undelivered(s, c.id)?.map((u) => u.reason), ['起動の失敗']);
+  s.service.close();
+});
+
+test('compact がその場で失敗したら、理由つきで断る', async () => {
+  const s = setup();
+  const c = await s.start();
+  await s.call('POST', `/api/host/conversations/${c.id}/stop`);
+  writeLog(s, c, ['u1']);
+  s.driver.launch = () => {
+    throw new Error('起動の失敗');
+  };
+  const r = await s.call('POST', `/api/host/conversations/${c.id}/compact`, {});
+  assert.deepEqual(r, { status: 409, body: { error: '起動の失敗' } });
+  assert.equal(undelivered(s, c.id), undefined);
+  s.service.close();
 });

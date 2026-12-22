@@ -36,15 +36,24 @@ export const toDelivery = (r: DeliveryRow): Delivery => ({
 });
 
 /** 届かず、人間も送り手もまだ片付けていない送信。 */
-const isLost = (r: DeliveryRow): boolean => r.state === 'failed' && !r.dismissed;
+export const isLost = (r: DeliveryRow): boolean => r.state === 'failed' && !r.dismissed;
 
 /** onDelivered は、流した送信が届いたか失敗したかに決まったときと、届かなかった送信の片付けが変わったとき。会話の値が変わる。 */
-type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number; onDelivered?: (conversation: string) => void; onFailed?: (row: DeliveryRow) => void };
+type Deps = {
+  store: ConversationStore;
+  bus: Bus;
+  platform: PlatformEnv;
+  now: () => number;
+  onDelivered?: (conversation: string) => void;
+  onFailed?: (row: DeliveryRow) => void;
+  /** 失敗が呼び手への答えで伝わる送信か。 */
+  isAnswered?: (clientId: string) => boolean;
+};
 
 /** 画面に配る送信。終わったものは新しい順に一定の数までで、届かなかったものは片付くまで残す。 */
 const snapshotOf = (rows: DeliveryRow[]): DeliveryRow[] => rows.filter((r, i) => i >= rows.length - SNAPSHOT_LIMIT || isLost(r));
 
-export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered, onFailed }: Deps) => {
+export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered, onFailed, isAnswered }: Deps) => {
   const defined = new Set<string>();
 
   /** 資源は会話ごと。画面が読む前でも、状態が変わる前でも、1 度だけ登録する。 */
@@ -62,13 +71,19 @@ export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered, on
   const set = (row: DeliveryRow, state: DeliveryState, reason?: string): void => {
     if (row.state === state && row.reason === reason) return;
     const wasWriting = row.state === 'writing';
+    const answered = state === 'failed' && isAnswered?.(row.clientId) === true;
+    // 配る前に片付ける。一度でも数えに入ると、呼び手に返した失敗が OS の通知にも出る。
+    if (answered) {
+      store.setDismissed(row.clientId, true);
+      row.dismissed = true;
+    }
     store.setDelivery(row.clientId, state, reason);
     row.state = state;
     if (reason) row.reason = reason;
     else delete row.reason;
     publish(row);
     if (wasWriting) onDelivered?.(row.conversation);
-    if (state === 'failed') onFailed?.(row);
+    if (state === 'failed' && !answered) onFailed?.(row);
   };
 
   /** 届かなかった送信を片付ける。off で、まだ片付いていないものに戻す。 */

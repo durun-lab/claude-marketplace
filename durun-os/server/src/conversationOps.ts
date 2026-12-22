@@ -84,16 +84,17 @@ export const createConversationOps = (deps: Deps) => {
     return control.conversation(id);
   };
 
+  /** 送信の結果を返さない操作なので、その場の失敗は理由つきで断る。 */
+  const run = (id: string, name: 'compact' | 'clear', args?: string): void => {
+    control.requireCan(id, name);
+    const d = control.command(id, name, args);
+    if (d.state === 'failed') throw new Refused(d.reason ?? '送れませんでした');
+  };
+
   return {
-    compact: (id: string, instructions?: string): void => {
-      control.requireCan(id, 'compact');
-      control.command(id, 'compact', instructions);
-    },
+    compact: (id: string, instructions?: string): void => run(id, 'compact', instructions),
     /** 新しい id は、ストリームの conversation_reset と init で受けて列に足す（followSession）。 */
-    clear: (id: string): void => {
-      control.requireCan(id, 'clear');
-      control.command(id, 'clear');
-    },
+    clear: (id: string): void => run(id, 'clear'),
     /** at を省くと、今の枝の最後の項目までを写す。 */
     fork: async (id: string, opts: { at?: ItemId } = {}): Promise<Conversation> => {
       control.requireCan(id, 'fork');

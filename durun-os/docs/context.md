@@ -287,13 +287,13 @@ design.md の「セッションの交通整理」は、1 つの会話への送�
 - 会話の窓の見出しに、コンテキストの名前を出す（枠に渡す値を 1 つ足すだけ）。
 - タスクバーで、同じコンテキストの窓のボタンを隣に寄せる。押すと、そのコンテキストの窓がまとめて前に出る（XP のタスクバーのグループ化、ステージマネージャの組）。
 
-アプリ「コンテキスト」の項目名は名詞だけにする。
+アプリ「コンテキスト」の項目名は名詞だけにする。選ぶ欄の下には目的を出し、「名前と目的の変更」でその場で編集する。
 
 | 欄 | 出すもの |
 |---|---|
 | 会話 | 題名、状態、残量。役割と同じ作業ディレクトリの印はまだ出していない。引き継ぎ済みの会話は下に分ける |
 | タスク | 木、状態、担当 |
-| 資料 | 題名。押すと葉を開く |
+| 資料 | 題名。押すと葉を開く。「整理」の間は、行ごとに「上へ」「下へ」「名前の変更」「隠す」を出す。隠した資料は「隠した資料（n）」で出し、「開く」「戻す」 |
 | リンク | PR・JIRA などの外の参照。題名と担当（PR や JIRA の状態は出していない） |
 | メモ | 決めたことを先に、メモを後に |
 
@@ -337,6 +337,10 @@ export type ContextRef = {
   id: ContextRefId; kind: 'doc' | 'link'; intent: Intent; title: string;
   /** 外の参照の担当。空のときだけ取れる。 */
   owner?: ConversationId;
+  /** 人間が一覧から外した資料。本文は残り、id を指せば読める。 */
+  hidden?: boolean;
+  /** 人間が並べ替えた順。無い行は、足した順で後ろに並べる。 */
+  position?: number;
   addedBy: Sender; addedAt: number;
 };
 export type ContextTask = {
@@ -360,6 +364,10 @@ export type ContextsHost = {
 
 /** capability contexts.control。書く操作。 */
 export type ContextsControl = {
+  /** 名前と目的を変える。goal は空文字で消す。 */
+  update: (id: ContextId, about: ContextAbout) => Promise<void>;
+  /** 資料の整理。move は、出ている隣の資料と順を入れ替える。 */
+  updateDoc: (id: ContextId, ref: ContextRefId, change: ContextDocChange) => Promise<void>;
   /** 窓を片付けて配置をしまう。会話は止めない。 */
   close: (id: ContextId) => Promise<void>;
   /** しまった配置を戻す。 */
@@ -369,7 +377,7 @@ export type ContextsControl = {
 };
 ```
 
-設計にあって、まだ型に無いのは、`ContextsControl` の画面から書く操作である。`create`・`update`（名前と目的）・`start`・`move`・`addRef`・`removeRef`・`setOwner`・`setTasks`・`note`。会話を足す・タスク・メモ・担当は命令から書ける。
+設計にあって、まだ型に無いのは、`ContextsControl` の画面から書く操作である。`create`・`start`・`move`・`addRef`・`removeRef`・`setOwner`・`setTasks`・`note`。会話を足す・タスク・メモ・担当は命令から書ける。
 
 既にある型へ足すもの。
 
@@ -408,7 +416,8 @@ export type ContextsControl = {
 | `tell` | `conversation`、`text` | 会話へ発言を送る。引き継ぎ済みの会話なら次の会話へ送る | 断る | `send_to_session` |
 | `start` | `prompt`、`role`、`cwd`、`model`、`permissionMode` | 会話を足す | 断る | `start_session` |
 | `handover` | `note`（引き継ぎ書） | 自分の引き継ぎを始める。今のターンが終わると切り替わる | 断る | 引き継ぎ（`server/handover.ts`） |
-| `rename`（まだ無い） | 名前、目的 | 名前と目的を変える | 断る | `set_task` の theme と title |
+| `rename` | `name`、`goal` | 名前と目的を変える | 断る | `set_task` の theme と title |
+| `rename-doc` | `doc`、`title` | 資料の題名を変える。隠す・並べ替えの命令は無い（人間の整理のため） | 断る | `renameDoc` |
 
 呼び手の会話は MCP の URL に入れた会話の id で決め（本人かは会話ごとのトークンで確かめる。design.md の「呼び手の決め方」）、書く操作はその会話のコンテキストにだけ通す。つなぐのは durun-os が起動して持つセッションだけにした（「実装で決めたこと（1 縦に通す 1 本）」）。
 
@@ -471,7 +480,7 @@ export type ContextsControl = {
 | 会話を作るときの付け方 | 始めた会話と引き取った会話は、会話 1 つだけのコンテキストを作る。名前は会話の題名。fork と切り出しの rewind は元と同じコンテキストに入れる（同じ仕事の別の案のため） | — |
 | 既存の会話の移し替え | 起動のたびに、どのコンテキストにも属さない会話（コンテキストより前の会話、加える前に落ちた会話）へ、会話 1 つだけのコンテキストを作る。2 回目の起動では作り直さない | — |
 | 資料の本文 | `<データディレクトリ>/contexts/<コンテキストの id>/<資料の id>.md` に置き、書いてから列に足す。表には題名と Intent だけを持つ | — |
-| 資料の Intent | `{ type: 'doc', target: 資料の id, context }`（`DocIntent`）。開くのはアプリ「資料」（id は `doc`）。本文は Markdown のまま折り返して出す | — |
+| 資料の Intent | `{ type: 'doc', target: 資料の id, context }`（`DocIntent`）。開くのはアプリ「資料」（id は `doc`）。本文の描き方は design.md の「資料の葉の描き方」 | — |
 | Intent で開くアプリ | Intent の `type` をアプリの id として開く（メニューの開き方と同じ）。アプリが別の type を受ける宣言（design.md の `handles`）は、要るときに足す | Android の Intent（解決は後回し） |
 | 葉の置き場所 | 木のアクション `openIntent` が決める。近くに置く葉（`near`）があればその右、無ければ同じコンテキストの葉の右。同じコンテキストの葉は、Intent を出した会話（`by`）を出す葉を先にし、手前の葉、今のデスクトップと外の窓の葉の順で探す。見えないデスクトップには開かず、無ければ今のデスクトップに浮かせる。命令 `context open` で浮かせるときは窓の奥に置き、人間がアプリ「コンテキスト」の「資料」を押したときは手前に出す | `os open` |
 | 会話の葉のコンテキスト | アプリ「セッション」が、選んだ会話の `context` を葉の Intent に書く。target は会話の id のまま | — |
@@ -516,6 +525,15 @@ export type ContextsControl = {
 
 担当を外す命令と画面の操作（権威の `releaseRef` だけがある）、参照を消す口、別のコンテキストの同じ URL の知らせは無い。どうするかは Issue #426 で決める。
 
+### 実装で決めたこと（名前と目的の変更、資料の整理）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 名前と目的の限り | 名前は 100 字・1 行で、空は断る。目的は 1000 字で改行を残し、空文字で消す。同じ値なら差分も知らせも流さない | 会話の「題名の変更」 |
+| 資料の題名 | 100 字・1 行で、空は断る。資料の葉の本文の上、窓の見出し、タスクバーに出る | — |
+| 隠す | 消さずに一覧から外し、戻せる。`show` の `docs` と最初の発言の要約には出さず、`read-doc` は id を指せば読める | 会話のアーカイブ、durun-dashboard の `hideDocs` |
+| 並べ替え | 出ている隣の資料と入れ替える。並べ替えた後に足した資料は、後ろに付く（`server/src/contextDocs.ts`） | — |
+
 ### 実装で決めたこと（エ 会話を足す）
 
 | 点 | 決めたこと | 倣ったもの |
@@ -529,6 +547,7 @@ export type ContextsControl = {
 | 最初の発言 | 依頼、区切り、送り手、コンテキストの要約の順。題名が発言の頭から作られるため | — |
 | 要約の件数 | 要約の列は、それぞれ 30 行まで。決めたこととメモは新しいもの（並びは書いた順）、ほかの列は先頭から。残りは `show` で読ませる | — |
 | `tell` | 同じコンテキストの会話にだけ送り、送り手の題名と id を本文の頭に添える。作業中なら止めずに渡し、確認待ちなら答えの後に届き、止まっていれば起こす | durun-dashboard の `send_to_session` |
+| 届かなかった `tell` | その場の失敗は呼び手へのエラーにする。後から失敗したら、送った会話へ発言として返す（`session-sdk.md` の「届かなかった送信」） | — |
 | `/` で始まる依頼と発言 | スラッシュコマンドとして動かないよう、前に 1 行を置く | — |
 | 送り手 | 会話ログの行の uuid で送信の表の `sender` を引き、起こし直した後の履歴にも付ける | — |
 | 同じ作業フォルダ | 同じコンテキストの中だけを見て、止まった会話は数えない。`show` と `start` の答えと最初の発言で知らせる | agent teams の注意書き |
