@@ -1,5 +1,5 @@
 // 資源 contexts と context/<id> の差分の当て方。素の TS で書き、画面から分けて試す。
-import type { Context, ContextPatch, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
+import type { Context, ContextNote, ContextNoteKind, ContextPatch, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
 
 /** 今ある行はその場で置き換え、新しい行は後ろに足す。並びは足された順のまま。 */
 const applyRows = <T, K>(rows: T[], p: ListPatch<T, K> | undefined, key: (t: T) => K): T[] => {
@@ -20,7 +20,16 @@ export const applyContext = (c: Context, p: ContextPatch): Context => ({
   members: applyRows(c.members, p.members, (m) => m.conversation),
   refs: applyRows(c.refs, p.refs, (r) => r.id),
   tasks: applyRows(c.tasks, p.tasks, (t) => t.id),
+  notes: p.notes ? [...c.notes, ...p.notes.append] : c.notes,
 });
+
+export const NOTE_KINDS: Record<ContextNoteKind, { label: string; icon: string }> = {
+  decision: { label: '決めたこと', icon: '📌' },
+  note: { label: 'メモ', icon: '📝' },
+};
+
+/** 決めたことを先に、メモを後にする。それぞれの中は書いた順のまま。 */
+export const orderNotes = (notes: ContextNote[]): ContextNote[] => [...notes.filter((n) => n.kind === 'decision'), ...notes.filter((n) => n.kind === 'note')];
 
 export const TASK_STATES: Record<ContextTaskState, { label: string; icon: string }> = {
   pending: { label: '未着手', icon: '⬜' },

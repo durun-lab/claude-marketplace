@@ -9,7 +9,7 @@ import { contextCommands } from '../src/contextCommands.ts';
 import { createContexts, memoryDocFiles } from '../src/contexts.ts';
 import { createContextStore } from '../src/contextStore.ts';
 import { createConversationStore } from '../src/conversationStore.ts';
-import { conversationInPath, mcpUrl } from '../src/mcp.ts';
+import { conversationInPath, createMcp, mcpUrl } from '../src/mcp.ts';
 import type { HostReply } from '../src/protocol.ts';
 
 const setup = (reply: HostReply = { text: 'ok' }) => {
@@ -227,4 +227,47 @@ test('claim-task は担当が空のタスクだけを取り、ほかの会話の
   await s.write(c1, 'context set-tasks', { tasks: [{ id: a?.id, assignee: '' }] });
   const [again] = await s.write(c3, 'context claim-task', { task: a?.id });
   assert.equal(again?.assignee, 'c3');
+});
+
+test('note はメモか決めたことを呼び手のコンテキストに書き、show は決めたことを先に並べる', async () => {
+  const s = setup();
+  const r = await s.run(c1, 'context note', { text: ' 気づき ' });
+  assert.equal(r.error, false, r.text);
+  await s.run(c1, 'context note', { text: '決めた', kind: 'decision' });
+  assert.deepEqual(s.contexts.read(s.a)?.notes.map((n) => [n.kind, n.text, n.by]), [
+    ['note', '気づき', { kind: 'agent', id: 'c1' }],
+    ['decision', '決めた', { kind: 'agent', id: 'c1' }],
+  ]);
+  const shown = (await s.run(c1, 'context show')).text;
+  const summary = JSON.parse(shown);
+  assert.deepEqual([summary.decisions.map((n: { text: string }) => n.text), summary.notes.map((n: { text: string }) => n.text)], [['決めた'], ['気づき']]);
+  assert.ok(shown.indexOf('"decisions"') < shown.indexOf('"notes"'));
+});
+
+test('note は本文の無い書き込み、知らない種類、ほかのコンテキスト、durun-os の外の呼び手を断る', async () => {
+  const s = setup();
+  const refuse = async (caller: Caller, args: Record<string, unknown>, reason: RegExp) => {
+    const r = await s.run(caller, 'context note', args);
+    assert.equal(r.error, true, r.text);
+    assert.match(r.text, reason);
+  };
+  await refuse(c1, {}, /text（本文）/);
+  await refuse(c1, { text: '  ' }, /text（本文）/);
+  await refuse(c1, { text: 't', kind: 'todo' }, /kind は note・decision/);
+  await refuse(c1, { text: 't', context: s.b }, /自分の会話のコンテキストだけ/);
+  await refuse({ sessionId: 'x' }, { text: 't' }, /durun-os が起動した会話/);
+  assert.deepEqual([s.contexts.read(s.a)?.notes, s.contexts.read(s.b)?.notes], [[], []]);
+  assert.match((await s.run(c1, 'context help')).text, /context note/);
+});
+
+test('決めたことを書かせる指示は、durun-os が起動した会話の initialize にだけ載る', async () => {
+  const mcp = createMcp(() => []);
+  const instructions = async (caller: Caller): Promise<string> => {
+    let out = '';
+    const res = { writeHead: () => res, end: (body: string) => void (out = body) };
+    await mcp(res as never, { id: 1, method: 'initialize' }, caller);
+    return JSON.parse(out).result.instructions;
+  };
+  assert.match(await instructions(c1), /durun-os context note/);
+  assert.doesNotMatch(await instructions({ sessionId: 'x' }), /context note/);
 });
