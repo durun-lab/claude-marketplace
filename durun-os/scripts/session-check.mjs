@@ -1,19 +1,23 @@
 // 本物の claude で、会話の縦の 1 本を項目ごとに確かめる。人間が走らせる（認証は利用者のいつものログインを使う）。
 // サーバーを別のポートとデータで起こし、claude を haiku で何度か起動する（本物のトークンを少し使う）。
-// 会話ログは利用者の CLAUDE_CONFIG_DIR（既定は ~/.claude）の projects に、会話の数だけ（13 件ほど）残る。要らなければ後で消す。
+// 終わり方（Ctrl+C を含む）によらず、この回が作った作業場・会話ログ・セッション記録を消す。--keep で作業場と会話ログを残す。
+// ~/.claude.json の projects の項目は、利用者のファイルなので残る。
 // 1 項目が失敗しても次へ進み、最後に項目ごとの結果をまとめる。所要時間の見込みは 10〜18 分（各項目に上限がある）。
 // 引き取りの項目では OS の端末が開く。案内が出たら、その端末で /exit を打つ（人の操作を 3 分まで待つ）。
 // durun-os の端末の項目は、サーバーが持つ端末で claude --resume を起こし、/exit もスクリプトが打つ（人の操作は要らない）。
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { currentPlatform, killProcessTree } from '../claude-link/src/platform.ts';
+import { cleanupRun } from './sessionCheckCleanup.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = process.env.DURUN_OS_PORT ?? '7362';
 const BASE = `http://127.0.0.1:${PORT}`;
-const WORK = mkdtempSync(join(tmpdir(), 'durun-os-session-check-'));
+// Claude Code が記録に書く cwd は実体のパスなので、片付けで比べられるように揃える。
+const WORK = realpathSync.native(mkdtempSync(join(tmpdir(), 'durun-os-session-check-')));
 const DATA = join(WORK, 'data');
 const INDEX_DIR = join(DATA, 'transcript-index');
 const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
@@ -40,9 +44,31 @@ const CONTEXT_DOC_TITLE = '確かめの資料';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const servers = new Set();
+let cleaning;
+
+/** 立てたサーバーを子ごと止めてから片付ける。何度呼んでも 1 回だけ走る。 */
+const cleanup = () =>
+  (cleaning ??= (async () => {
+    const platform = currentPlatform();
+    for (const p of servers) if (p.exitCode === null && p.signalCode === null) await killProcessTree(platform, p.pid).catch(() => p.kill());
+    for (const note of await cleanupRun({ work: WORK, platform, keep: process.argv.includes('--keep') })) console.log(note);
+  })());
+
+const abortRun = (why) => {
+  console.log(`\n中断します（${why}）。片付けます。`);
+  process.exitCode = 1;
+  void cleanup().finally(() => process.exit());
+};
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(signal, () => abortRun(signal));
+for (const event of ['uncaughtException', 'unhandledRejection']) process.on(event, (e) => abortRun(e?.stack ?? String(e)));
+
 const startServer = () =>
   new Promise((resolve, reject) => {
+    // 片付けを始めた後に起こすと、止める相手から漏れる。
+    if (cleaning) return reject(new Error('中断しました'));
     const p = spawn(process.execPath, [join(ROOT, 'server/src/main.ts')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+    servers.add(p);
     p.stdout.on('data', (b) => String(b).includes('durun-os server:') && resolve(p));
     p.on('exit', (code) => reject(new Error(`サーバーが終わりました（${code}）`)));
   });
@@ -634,9 +660,11 @@ try {
 } catch (e) {
   results.push({ name: '準備', ok: false, detail: e.message });
   console.log(`通らなかった 準備: ${e.message}`);
+} finally {
+  await cleanup();
 }
 const failed = results.filter((r) => !r.ok);
 console.log(`\nまとめ: ${results.length - failed.length} / ${results.length} 項目が通った`);
 for (const r of failed) console.log(`  通らなかった: ${r.name} ${r.detail}`);
-process.exitCode = failed.length ? 1 : 0;
+process.exitCode ||= failed.length ? 1 : 0;
 process.exit();
