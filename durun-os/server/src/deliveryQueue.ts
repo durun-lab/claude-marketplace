@@ -59,7 +59,6 @@ export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered }: 
     row.state = state;
     if (reason) row.reason = reason;
     else delete row.reason;
-    if (row.files && (state === 'recorded' || state === 'cancelled')) store.dropAttachments(row.clientId);
     publish(row);
     if (wasWriting) onDelivered?.(row.conversation);
   };

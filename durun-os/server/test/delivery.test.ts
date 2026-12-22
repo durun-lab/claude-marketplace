@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
 import { type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
@@ -341,4 +342,40 @@ test('clear の後に新しい id を知らせる init では、待機中の会�
   s.launches[0].emit({ kind: 'init', claudeSessionId: 'after-clear' });
   assert.equal(s.service.conversationOf(c.id)?.state, 'idle');
   s.service.close();
+});
+
+const ATTACHED = { attachments: [{ name: 'a.png', mediaType: 'image/png', data: 'AAAA' }] };
+/** 添付の中身が残っている送信の clientId。 */
+const attached = (s: { dir: string }): unknown[] => {
+  const db = new DatabaseSync(join(s.dir, 'data', 'conversations.db'));
+  const rows = db.prepare('SELECT client_id FROM delivery_attachments ORDER BY client_id').all();
+  db.close();
+  return rows.map((r) => r.client_id);
+};
+
+test('失敗した送信の添付は捨て、これから流す送信の添付は残す', async () => {
+  const s = setup();
+  const c = await s.start();
+  await s.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'k1', text: 'x', ...ATTACHED });
+  assert.deepEqual(attached(s), ['k1']);
+  s.launches[0].emit({ kind: 'exit', error: '落ちた' });
+  await s.until(() => deliveryStates(s.got, c.id).at(-1) === 'failed');
+  assert.deepEqual(attached(s), []);
+  s.service.close();
+});
+
+test('起動のとき、これから流す送信のどれにも属さない添付の行を消す', async () => {
+  const first = setup();
+  const c = await first.start();
+  await first.call('POST', `/api/host/conversations/${c.id}/send`, { clientId: 'open', text: 'x', ...ATTACHED });
+  first.service.close();
+  const db = new DatabaseSync(join(first.dir, 'data', 'conversations.db'));
+  db.prepare("INSERT INTO delivery_attachments VALUES ('orphan', '[]', '[]'), ('old', '[]', '[]')").run();
+  db.prepare("INSERT INTO deliveries VALUES ('old', 'u', ?, 'x', '{}', 'failed', NULL, 1)").run(c.id);
+  db.close();
+  const again = setup(first.dir);
+  await again.service.reconciled;
+  assert.deepEqual(attached(again), ['open']);
+  assert.equal(again.launches[0].sent[0].attachments?.length, 1);
+  again.service.close();
 });

@@ -134,6 +134,8 @@ export const createConversationStore = (target: string | DatabaseSync) => {
   const db = typeof target === 'string' ? openDatabase(target) : target;
   db.exec(SCHEMA);
   addColumns(db);
+  // 添付と送信の行は別々に書くので、途中で落ちると、これから流す送信のどれにも属さない添付が残る。
+  db.prepare('DELETE FROM delivery_attachments WHERE client_id NOT IN (SELECT client_id FROM deliveries WHERE state NOT IN (SELECT value FROM json_each(?)))').run(JSON.stringify(SETTLED));
   return {
     all: (): ConversationRow[] => (db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all() as Raw[]).map(rowOf),
     get: (id: string): ConversationRow | undefined => {
@@ -258,8 +260,6 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       const r = db.prepare('SELECT attachments FROM delivery_attachments WHERE client_id = ?').get(clientId) as Raw | undefined;
       return r ? (JSON.parse(String(r.attachments)) as Attachment[]) : [];
     },
-    /** 会話ログに載ったか取り消した送信の添付は、もう流さないので捨てる。 */
-    dropAttachments: (clientId: string): void => void db.prepare('DELETE FROM delivery_attachments WHERE client_id = ?').run(clientId),
     delivery: (clientId: string): DeliveryRow | undefined => {
       const r = db.prepare(`${DELIVERIES} WHERE d.client_id = ?`).get(clientId) as Raw | undefined;
       return r && deliveryOf(r);
@@ -269,7 +269,9 @@ export const createConversationStore = (target: string | DatabaseSync) => {
     /** 会話ログには送り手が残らないので、送信の表から発言の uuid で引く。 */
     senders: (conversation: string, uuids: string[]): Map<string, DeliveryRow['sender']> =>
       new Map((db.prepare('SELECT uuid, sender FROM deliveries WHERE conversation = ? AND uuid IN (SELECT value FROM json_each(?))').all(conversation, JSON.stringify(uuids)) as Raw[]).map((r) => [String(r.uuid), JSON.parse(String(r.sender)) as DeliveryRow['sender']])),
+    /** 終わった送信は二度と流さず、添付を読む口も無いので、大きい添付の中身をここで捨てる。 */
     setDelivery: (clientId: string, state: DeliveryState, reason?: string): void => {
+      if (SETTLED.includes(state)) db.prepare('DELETE FROM delivery_attachments WHERE client_id = ?').run(clientId);
       db.prepare('UPDATE deliveries SET state = ?, reason = ? WHERE client_id = ?').run(state, reason ?? null, clientId);
     },
     setDeliveryText: (clientId: string, text: string): void => {
