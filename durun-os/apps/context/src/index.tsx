@@ -1,7 +1,7 @@
 // アプリ「コンテキスト」。1 つの仕事に属するタスクと資料を束ねて見せる。葉の Intent の context が、どのコンテキストを出すかを決める。
 // 範囲 context の MCP の命令はサーバーが答えるので、このアプリは commands を持たない。
 import { render } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, ListBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
 import { Links } from './links.tsx';
 import { applyContext, applyContexts, contextOptions, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
@@ -20,17 +20,14 @@ const useContexts = (ctx: Ctx): ContextSummary[] => {
   return list;
 };
 
-/** 購読は外せないので、コンテキストを替えたら前のコンテキストの差分は捨てる。 */
 const useContext = (ctx: Ctx, id: string): Context | undefined => {
   const [value, setValue] = useState<Context | undefined>();
-  const current = useRef(id);
   useEffect(() => {
-    current.current = id;
     setValue(undefined);
-    if (!id) return;
-    ctx.host.contexts.watchOne(id, {
-      snapshot: (v) => current.current === id && setValue(v),
-      delta: (p) => current.current === id && setValue((c) => c && applyContext(c, p)),
+    if (!id) return undefined;
+    return ctx.host.contexts.watchOne(id, {
+      snapshot: setValue,
+      delta: (p) => setValue((c) => c && applyContext(c, p)),
     });
   }, [id]);
   return value;
@@ -41,7 +38,7 @@ const useTitles = (ctx: Ctx): Map<string, string> => {
   const [titles, setTitles] = useState(new Map<string, string>());
   useEffect(() => {
     const titled = (list: Conversation[]): [string, string][] => list.map((c) => [c.id, c.title]);
-    ctx.host.sessions.watch({
+    return ctx.host.sessions.watch({
       snapshot: (list) => setTitles(new Map(titled(list))),
       delta: (p) => setTitles((t) => new Map([...t, ...titled(p.upsert)])),
     });

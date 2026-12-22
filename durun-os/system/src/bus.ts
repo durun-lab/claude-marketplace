@@ -1,6 +1,7 @@
 // イベントの振り分けと、資源の版の追従。サーバーが流す BusMessage を、mount したアプリへ渡す。
 // 差分は版が 1 つずつ続くときだけ渡し、飛んだら全量を取り直す。素の TS で書き、通信は link に任せる。
-import type { AppEvent, ResourceSnapshot, ResourceWatcher } from '@durun-os/sdk';
+import type { AppEvent, ResourceSnapshot, ResourceWatcher, Unwatch } from '@durun-os/sdk';
+import { subscription } from './subscription.ts';
 import type { BusLink, BusMessage } from './types.ts';
 
 type Watcher = ResourceWatcher<unknown, unknown>;
@@ -118,6 +119,6 @@ export const appBusApi = (appId: string, decl: Decl | undefined, client: BusClie
   },
   resources: {
     read: client.read,
-    watch: (resource: string, w: ResourceWatcher<unknown, unknown>): void => register(client.watch(resource, w)),
+    watch: (resource: string, w: ResourceWatcher<unknown, unknown>): Unwatch => subscription(register, client.watch(resource, w)),
   },
 });

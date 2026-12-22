@@ -15,8 +15,8 @@ const View = ({ ctx }: { ctx: Ctx }) => {
   const [known, setKnown] = useState<ContextSummary[]>([]);
   const [selected, setSelected] = useState(ALL);
   useEffect(() => {
-    attention.watch(setList);
-    contexts.watch({ snapshot: setKnown, delta: (p) => setKnown((l) => applyContexts(l, p)) });
+    const stops = [attention.watch(setList), contexts.watch({ snapshot: setKnown, delta: (p) => setKnown((l) => applyContexts(l, p)) })];
+    return () => stops.forEach((stop) => stop());
   }, []);
   const rows = rowsOf(list, known, selected, Date.now());
   return (

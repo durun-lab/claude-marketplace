@@ -1,9 +1,9 @@
 // アプリに渡す ctx.host.sessions。読む口は資源の購読と HTTP、書く口は HTTP だけで、どちらもホストの link を通す。
 // 後の単位で入る操作は、どの単位で入るかを理由にして断る。
-import type { Command, Conversation, DeliveriesPatch, Delivery, HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost } from '@durun-os/sdk';
+import type { Command, Conversation, DeliveriesPatch, Delivery, HistoryPage, HistoryPatch, ResourceWatcher, SessionsControl, SessionsHost, Unwatch } from '@durun-os/sdk';
 import type { ConversationsLink } from './types.ts';
 
-type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => void };
+type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => Unwatch };
 
 const deliveriesResource = (id: string): string => `deliveries/${id}`;
 

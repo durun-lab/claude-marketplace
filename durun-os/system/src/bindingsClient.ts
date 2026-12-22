@@ -4,6 +4,7 @@ import { bindingConflicts, bindingProblem, bindingRows, removeBinding, restoreBi
 import { allCommands, bindingOverrides, bindingTable, type Command, findCommand, setBindingOverrides, withAppKeys } from './commands.ts';
 import { offerInput, startLearn } from './learn.ts';
 import { DEFAULT_BINDINGS, DEFAULT_DEVICE_BINDINGS } from './systemCommands.ts';
+import { subscription } from './subscription.ts';
 
 // 読み込みの順によっては systemCommands.ts がまだ評価の途中なので、使うときに読む。
 const systemDefaults = (): Binding[] => [...DEFAULT_BINDINGS, ...DEFAULT_DEVICE_BINDINGS];
@@ -69,6 +70,6 @@ export const bindingsHost = (register: (dispose: () => void) => void, appTitle: 
       register(stop);
       return stop;
     },
-    onChange: (fn) => register(onBindings(fn)),
+    onChange: (fn) => subscription(register, onBindings(fn)),
   };
 };

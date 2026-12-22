@@ -241,7 +241,7 @@ export type SessionsControl = {
 | 事例 | 採るもの |
 |---|---|
 | Agent SDK | 操作の語彙（`interrupt`、`setModel`、`forkSession`、`supportedCommands`）をそのまま使う。独自の呼び名を作らない |
-| design.md の `ResourcesApi` | 一覧と履歴の購読を、全量 1 回と差分の `ResourceWatcher` の形に揃える |
+| design.md の `ResourcesApi` | 一覧と履歴の購読を、全量 1 回と差分の `ResourceWatcher` の形に揃える。購読の口は、どれも解除の関数を返す（上の型の `=> void` は `=> Unwatch`）。外さなければ、葉を閉じるときにシステムが外す |
 | Language Server Protocol | できることを値で配る |
 
 ### 新しく設計するもの

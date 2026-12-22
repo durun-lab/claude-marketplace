@@ -27,7 +27,7 @@ test('端末のキー入力は、前の送信が終わってから次を送り�
     resize: async () => undefined,
     kill: async () => undefined,
   };
-  const host = ptyHost(link, { watch: () => undefined });
+  const host = ptyHost(link, { watch: () => () => undefined });
   host.write('t', 'a');
   host.write('t', 'b');
   await tick();

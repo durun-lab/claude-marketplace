@@ -59,7 +59,7 @@ const createModel = (initial: PanelState, save: (s: PanelState) => void) => {
 };
 type Model = ReturnType<typeof createModel>;
 
-const useTick = (subscribe: (fn: () => void) => void): void => {
+const useTick = (subscribe: (fn: () => void) => () => void): void => {
   const [, setTick] = useState(0);
   useEffect(() => subscribe(() => setTick((t) => t + 1)), []);
 };

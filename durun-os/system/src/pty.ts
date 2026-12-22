@@ -1,5 +1,5 @@
 // アプリに渡す ctx.host.pty。出力は資源 pty/<id> の購読（全量は覚えている末尾、差分は続き）、入力は HTTP でホストの link を通す。
-import type { PtyHost, PtyListener, ResourceWatcher } from '@durun-os/sdk';
+import type { PtyHost, PtyListener, ResourceWatcher, Unwatch } from '@durun-os/sdk';
 import type { PtyLink } from './types.ts';
 
 /** サーバーの資源 pty/<id> の形（server/src/protocol.ts の PtySnapshot と PtyPatch と同じ）。 */
@@ -9,7 +9,7 @@ type Patch = { data?: string; exit?: number };
 /** pty を持てるアプリ。端末は任意のコマンドを実行できるので、宣言しても端末のアプリ以外には渡さない。 */
 export const PTY_APP = 'terminal';
 
-type Resources ={ watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => void };
+type Resources ={ watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => Unwatch };
 
 /** 資源の全量と差分を、端末の受け手（data、exit、reset）に写す。全量を受けるたびに画面を消して末尾から描き直す。 */
 export const ptyWatcher = (on: PtyListener): ResourceWatcher<Snapshot, Patch> => {
