@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Intent } from '@durun-os/sdk';
+import type { HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { type Caller, createRegistry } from '../src/commands.ts';
 import { contextCommands } from '../src/contextCommands.ts';
@@ -17,14 +18,16 @@ const setup = (reply: HostReply = { text: 'ok' }) => {
   const contexts = createContexts({ store: createContextStore(db), bus: createBus({ epoch: 'e' }), docs: memoryDocFiles() });
   const opened: { intent: Intent; by: string }[] = [];
   const titles: Record<string, string> = { c1: '一つ目', c2: '二つ目' };
-  const registry = createRegistry(contextCommands({ contexts, open: async (intent, by) => (opened.push({ intent, by }), reply), titleOf: (id) => titles[id] }));
+  const pages: Record<string, HistoryPage> = {};
+  const read: { id: string; opts: PageOptions }[] = [];
+  const registry = createRegistry(contextCommands({ contexts, open: async (intent, by) => (opened.push({ intent, by }), reply), titleOf: (id) => titles[id], history: async (id, opts) => (read.push({ id, opts }), pages[id]) }));
   const a = contexts.attach('c1', { name: '仕事 A', startedBy: { kind: 'human' } });
   const b = contexts.attach('c2', { name: '仕事 B', startedBy: { kind: 'human' } });
   const run = async (caller: Caller, command: string, args: Record<string, unknown> = {}) => {
     const r = await registry.run(caller, command, args);
     return { error: r.isError === true, text: r.content.map((c) => (c.type === 'text' ? c.text : '')).join('') };
   };
-  return { contexts, opened, run, a, b };
+  return { contexts, opened, run, a, b, pages, read };
 };
 
 const c1: Caller = { sessionId: 's1', conversation: 'c1' };
@@ -72,6 +75,66 @@ test('show は自分のコンテキストの要約を返し、ほかのコンテ
   assert.equal((await s.run(c1, 'context show', { context: 'nope' })).error, true);
 });
 
+test('list はすべてのコンテキストの一覧を返し、コンテキストに属さない呼び手も読める', async () => {
+  const s = setup();
+  const got = JSON.parse((await s.run({ sessionId: 'x' }, 'context list')).text);
+  assert.deepEqual(got, s.contexts.list());
+  assert.deepEqual(got.map((c: { id: string }) => c.id).sort(), [s.a, s.b].sort());
+});
+
+const item = (seq: number, kind: Item['kind'], parts: Item['parts'], sender?: Item['sender']): Item => ({ id: `i${seq}`, seq, kind, at: 0, parts, ...(sender ? { sender } : {}) });
+const say = (t: string): Item['parts'] => [{ type: 'text', text: t }];
+const AT = '1970-01-01T00:00:00.000Z';
+
+test('history は本文のある発言だけを返し、続きがあれば before を付ける', async () => {
+  const s = setup();
+  s.pages.c2 = {
+    items: [
+      item(4, 'user', say('頼む'), { kind: 'human' }),
+      item(5, 'assistant', [{ type: 'thinking', text: '考え' }, { type: 'toolUse', id: 't', name: 'Bash', input: {} }]),
+      item(6, 'tool', [{ type: 'toolResult', toolUseId: 't', text: '結果' }]),
+      item(7, 'assistant', say('できた')),
+      item(8, 'user', say('次も'), { kind: 'agent', id: 'c1' }),
+    ],
+    hasMore: true,
+    rev: 0,
+  };
+  const r = await s.run(c1, 'context history', { conversation: 'c2' });
+  assert.deepEqual(JSON.parse(r.text), {
+    conversation: 'c2',
+    title: '二つ目',
+    messages: [
+      { who: 'user', at: AT, text: '頼む' },
+      { who: 'assistant', at: AT, text: 'できた' },
+      { who: 'user', from: { kind: 'agent', id: 'c1' }, at: AT, text: '次も' },
+    ],
+    before: 4,
+  });
+});
+
+test('history は会話を省くと呼び手の会話を読み、limit と before を読み手に渡す', async () => {
+  const s = setup();
+  s.pages.c1 = { items: [], hasMore: false, rev: 0 };
+  assert.equal(JSON.parse((await s.run(c1, 'context history')).text).before, undefined);
+  await s.run(c1, 'context history', { limit: '5', before: 0 });
+  await s.run(c1, 'context history', { limit: 1000 });
+  assert.deepEqual(s.read, [{ id: 'c1', opts: { limit: 30 } }, { id: 'c1', opts: { limit: 5, before: 0 } }, { id: 'c1', opts: { limit: 200 } }]);
+});
+
+test('history は知らない会話、コンテキストに属さない会話、整数でない位置を断る', async () => {
+  const s = setup();
+  s.pages.outside = { items: [], hasMore: false, rev: 0 };
+  for (const args of [{ conversation: 'nope' }, { conversation: 'outside' }, { limit: 0 }, { limit: 'x' }, { before: -1 }, { before: 1.5 }]) assert.equal((await s.run(c1, 'context history', args)).error, true, JSON.stringify(args));
+  assert.equal((await s.run({ sessionId: 'x' }, 'context history')).error, true);
+  assert.equal(s.read.length, 0);
+});
+
+test('help に読む命令と引数が出る', async () => {
+  const s = setup();
+  const help = (await s.run(c1, 'context help')).text;
+  for (const word of ['context list', 'context show', 'context history', 'conversation:', 'limit:', 'before:', 'ほかのコンテキストも読める']) assert.ok(help.includes(word), word);
+});
+
 test('MCP の URL に入れた会話の id で呼び手を決める', () => {
   assert.equal(mcpUrl(7340, 'c 1'), 'http://127.0.0.1:7340/mcp/c%201');
   assert.equal(conversationInPath('/mcp/c%201'), 'c 1');
@@ -79,4 +142,89 @@ test('MCP の URL に入れた会話の id で呼び手を決める', () => {
   assert.equal(conversationInPath('/mcp/a/b'), undefined);
   assert.equal(conversationInPath('/mcp/'), undefined);
   assert.equal(conversationInPath('/api/host/events'), undefined);
+});
+
+type Task = { id: string; title: string; state: string; parent?: string; blockedBy?: string[]; ref?: string; assignee?: string };
+const c3: Caller = { sessionId: 's3', conversation: 'c3' };
+
+/** c1 と同じコンテキストに c3 を加えた形で始める。 */
+const withTasks = () => {
+  const s = setup();
+  s.contexts.attach('c3', { name: '-', startedBy: { kind: 'human' }, into: s.a });
+  const write = async (caller: Caller, command: string, args: Record<string, unknown>): Promise<Task[]> => {
+    const r = await s.run(caller, command, args);
+    assert.equal(r.error, false, r.text);
+    return [JSON.parse(r.text)].flat();
+  };
+  const refuse = async (caller: Caller, command: string, args: Record<string, unknown>, reason: RegExp) => {
+    const before = JSON.stringify([s.contexts.read(s.a)?.tasks, s.contexts.read(s.b)?.tasks]);
+    const r = await s.run(caller, command, args);
+    assert.equal(r.error, true, r.text);
+    assert.match(r.text, reason);
+    assert.equal(JSON.stringify([s.contexts.read(s.a)?.tasks, s.contexts.read(s.b)?.tasks]), before, '断ったときは何も書かない');
+  };
+  return { ...s, write, refuse };
+};
+
+test('set-tasks は id の無いタスクを足し、id のあるタスクは渡した項目だけを変える', async () => {
+  const s = withTasks();
+  const [a, b] = await s.write(c1, 'context set-tasks', { tasks: [{ title: ' 調べる ' }, { title: '作る' }] });
+  assert.deepEqual([a?.title, a?.state, b?.title], ['調べる', 'pending', '作る']);
+  await s.write(c1, 'context set-tasks', { tasks: [{ id: b?.id, parent: a?.id, blockedBy: [a?.id] }] });
+  await s.write(c1, 'context set-tasks', { tasks: [{ id: b?.id, state: 'in_progress' }, { id: a?.id, state: 'completed' }] });
+  assert.deepEqual(s.contexts.read(s.a)?.tasks, [
+    { id: a?.id, title: '調べる', state: 'completed' },
+    { id: b?.id, title: '作る', state: 'in_progress', parent: a?.id, blockedBy: [a?.id] },
+  ]);
+  assert.deepEqual(s.contexts.read(s.a)?.progress, { completed: 1, total: 2 });
+  await s.write(c1, 'context set-tasks', { tasks: [{ id: b?.id, parent: '', blockedBy: [] }] });
+  assert.deepEqual(s.contexts.read(s.a)?.tasks[1], { id: b?.id, title: '作る', state: 'in_progress' });
+  const shown = JSON.parse((await s.run(c3, 'context show')).text);
+  assert.deepEqual(shown.tasks, s.contexts.read(s.a)?.tasks);
+  assert.deepEqual(shown.progress, { completed: 1, total: 2 });
+});
+
+test('set-tasks は形の違う引数と、指す先の無い書き込みを断る', async () => {
+  const s = withTasks();
+  const [a, b] = await s.write(c1, 'context set-tasks', { tasks: [{ title: 'a' }, { title: 'b' }] });
+  await s.write(c1, 'context set-tasks', { tasks: [{ id: b?.id, parent: a?.id, blockedBy: [a?.id] }] });
+  await s.refuse(c1, 'context set-tasks', {}, /tasks にタスクの配列/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{}] }, /title を渡して/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ title: 't', state: 'done' }] }, /state は/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ title: 't', status: 'completed' }] }, /status という項目はありません/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ title: 't', blockedBy: 'x' }] }, /blockedBy は/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ id: 'nope', state: 'completed' }] }, /タスク nope はありません/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ title: '書かれない' }, { title: 't', parent: 'nope' }] }, /タスク nope はありません/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ title: 't', ref: 'nope' }] }, /資料 nope はありません/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ title: 't', assignee: 'c2' }] }, /このコンテキストにいません/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ id: a?.id, parent: b?.id }] }, /親をたどると自分に戻ります/);
+  await s.refuse(c1, 'context set-tasks', { tasks: [{ id: a?.id, blockedBy: [b?.id] }] }, /待ち先をたどると自分に戻ります/);
+});
+
+test('タスクは自分の会話のコンテキストにだけ書ける', async () => {
+  const s = withTasks();
+  const [a] = await s.write(c1, 'context set-tasks', { tasks: [{ title: 'a' }] });
+  const c2: Caller = { sessionId: 's2', conversation: 'c2' };
+  await s.refuse(c2, 'context set-tasks', { tasks: [{ id: a?.id, state: 'completed' }] }, /このコンテキストにタスク/);
+  await s.refuse(c2, 'context claim-task', { task: a?.id }, /このコンテキストにタスク/);
+  await s.refuse(c2, 'context set-tasks', { context: s.a, tasks: [{ title: 't' }] }, /自分の会話のコンテキストだけ/);
+  await s.refuse(c2, 'context claim-task', { context: s.a, task: a?.id }, /自分の会話のコンテキストだけ/);
+  await s.refuse({ sessionId: 'x' }, 'context set-tasks', { tasks: [{ title: 't' }] }, /durun-os が起動した会話/);
+});
+
+test('claim-task は担当が空のタスクだけを取り、ほかの会話の担当は set-tasks でも変えられない', async () => {
+  const s = withTasks();
+  const [a] = await s.write(c1, 'context set-tasks', { tasks: [{ title: 'a' }] });
+  const [claimed] = await s.write(c1, 'context claim-task', { task: a?.id });
+  assert.equal(claimed?.assignee, 'c1');
+  assert.equal(claimed?.state, 'pending');
+  await s.refuse(c3, 'context claim-task', { task: a?.id }, /会話 c1 が担当しています/);
+  await s.refuse(c1, 'context claim-task', { task: a?.id }, /すでにあなたが担当/);
+  await s.refuse(c1, 'context claim-task', {}, /task（タスクの id）/);
+  await s.refuse(c3, 'context set-tasks', { tasks: [{ id: a?.id, assignee: 'c3' }] }, /担当は変えられません/);
+  await s.refuse(c3, 'context set-tasks', { tasks: [{ id: a?.id, assignee: '' }] }, /担当は変えられません/);
+  await s.write(c3, 'context set-tasks', { tasks: [{ id: a?.id, state: 'in_progress' }] });
+  await s.write(c1, 'context set-tasks', { tasks: [{ id: a?.id, assignee: '' }] });
+  const [again] = await s.write(c3, 'context claim-task', { task: a?.id });
+  assert.equal(again?.assignee, 'c3');
 });

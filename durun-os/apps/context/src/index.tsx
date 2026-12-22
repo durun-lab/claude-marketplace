@@ -1,13 +1,13 @@
-// アプリ「コンテキスト」。1 つの仕事に属する資料を束ねて見せる。葉の Intent の context が、どのコンテキストを出すかを決める。
+// アプリ「コンテキスト」。1 つの仕事に属するタスクと資料を束ねて見せる。葉の Intent の context が、どのコンテキストを出すかを決める。
 // 範囲 context の MCP の命令はサーバーが答えるので、このアプリは commands を持たない。
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, defineApp, GroupBox, ListBox, Select } from '@durun-os/sdk';
+import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, ListBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
+import { applyContext, applyContexts, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
 import { Conversations } from './conversations.tsx';
-import { applyContext, applyContexts } from './model.ts';
 import './style.css';
 
-const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'open', 'sessions'], stateVersion: 1, defaultSize: [360, 420] });
+const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'sessions', 'open'], stateVersion: 1, defaultSize: [360, 420] });
 
 type Ctx = AppContext<typeof manifest, never>;
 
@@ -33,6 +33,46 @@ const useContext = (ctx: Ctx, id: string): Context | undefined => {
   return value;
 };
 
+/** 会話の id から題名を引く。担当を id のまま出さないために読む。 */
+const useTitles = (ctx: Ctx): Map<string, string> => {
+  const [titles, setTitles] = useState(new Map<string, string>());
+  useEffect(() => {
+    const titled = (list: Conversation[]): [string, string][] => list.map((c) => [c.id, c.title]);
+    ctx.host.sessions.watch({
+      snapshot: (list) => setTitles(new Map(titled(list))),
+      delta: (p) => setTitles((t) => new Map([...t, ...titled(p.upsert)])),
+    });
+  }, []);
+  return titles;
+};
+
+const Tasks = ({ context, titles }: { context: Context; titles: Map<string, string> }) => {
+  const branches: string[] = [];
+  const toNode = ({ task, children }: TaskBranch): TreeNode => {
+    if (children.length) branches.push(task.id);
+    const { label, icon } = TASK_STATES[task.state];
+    const assignee = task.assignee ? (titles.get(task.assignee) ?? task.assignee) : '';
+    return {
+      id: task.id,
+      icon: <span title={label}>{icon}</span>,
+      label: (
+        <>
+          {task.title}
+          <span class="context-task-meta">{assignee ? `${label}・${assignee}` : label}</span>
+        </>
+      ),
+      children: children.map(toNode),
+    };
+  };
+  const nodes = taskTree(context.tasks).map(toNode);
+  return (
+    <GroupBox label="タスク">
+      {/* Tree は開いている枝を作るときにだけ受けるので、枝が増減したら作り直して開いて見せる。 */}
+      {nodes.length ? <Tree key={`${context.id}:${branches.join()}`} nodes={nodes} defaultExpanded={branches} /> : <div class="context-empty">なし</div>}
+    </GroupBox>
+  );
+};
+
 const Docs = ({ ctx, context }: { ctx: Ctx; context: Context }) => {
   const docs = context.refs.filter((r) => r.kind === 'doc');
   const open = (id: string): void => {
@@ -50,6 +90,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
   const list = useContexts(ctx);
   const [selected, setSelected] = useState(ctx.intent.context ?? '');
   const context = useContext(ctx, selected);
+  const titles = useTitles(ctx);
   const choose = (id: string): void => {
     setSelected(id);
     ctx.setIntent({ action: 'view', type: manifest.id, context: id });
@@ -60,8 +101,15 @@ const View = ({ ctx }: { ctx: Ctx }) => {
       <div class="context-head">
         <Select value={selected} options={options} onChange={choose} width="100%" />
       </div>
-      {context && <Conversations sessions={ctx.host.sessions} members={context.members} />}
-      {context ? <Docs ctx={ctx} context={context} /> : <div class="context-empty">{selected ? '読み込み中' : 'コンテキストを選んでください'}</div>}
+      {context ? (
+        <>
+          <Conversations sessions={ctx.host.sessions} members={context.members} />
+          <Tasks context={context} titles={titles} />
+          <Docs ctx={ctx} context={context} />
+        </>
+      ) : (
+        <div class="context-empty">{selected ? '読み込み中' : 'コンテキストを選んでください'}</div>
+      )}
     </div>
   );
 };

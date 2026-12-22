@@ -7,6 +7,7 @@ import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun
 import { type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
 import type { Conversation, Delivery, HistoryPage } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
+import { contextCommands } from '../src/contextCommands.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import type { BusMessage } from '../src/protocol.ts';
 
@@ -49,6 +50,29 @@ test('会話を始めて一覧と履歴を読むだけでは、claude を起動�
   await s.service.prepareResource(`conversation/${c.id}`);
   assert.deepEqual(s.bus.snapshot(`conversation/${c.id}`)?.value, { items: [], hasMore: false, rev: 0 });
   assert.equal((await s.call('GET', `/api/host/conversations/${c.id}/history`)).status, 200);
+  assert.equal(s.launches.length, 0);
+  s.service.close();
+});
+
+test('context history は会話ログを読み、続きをたどれて、claude を起動しない', async () => {
+  const s = setup();
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  const project = join(s.claude, 'projects', projectDirName(s.dir));
+  mkdirSync(project, { recursive: true });
+  const line = (type: 'user' | 'assistant', uuid: string, parentUuid: string | null, text: string) => JSON.stringify({ type, uuid, parentUuid, timestamp: '2026-01-01T00:00:00.000Z', message: { role: type, content: [{ type: 'text', text }] } });
+  writeFileSync(join(project, `${c.claudeSessionId}.jsonl`), `${line('user', 'u1', null, '頼む')}\n${line('assistant', 'a1', 'u1', 'できた')}\n`);
+  const commands = contextCommands({ contexts: s.service.contexts, open: async () => ({}), titleOf: s.service.titleOf, history: s.service.historyPage });
+  const history = commands.find((x) => x.verb === 'history');
+  const read = async (args: Record<string, unknown>) => {
+    const r = await history?.run({ sessionId: 'x' }, { conversation: c.id, ...args });
+    const [first] = r?.content ?? [];
+    return JSON.parse(first?.type === 'text' ? first.text : 'null') as { messages: { who: string; text: string }[]; before?: number };
+  };
+  const last = await read({ limit: 1 });
+  assert.deepEqual(last.messages.map((m) => [m.who, m.text]), [['assistant', 'できた']]);
+  const older = await read({ limit: 1, before: last.before });
+  assert.deepEqual(older.messages.map((m) => [m.who, m.text]), [['user', '頼む']]);
+  assert.equal(older.before, undefined);
   assert.equal(s.launches.length, 0);
   s.service.close();
 });
