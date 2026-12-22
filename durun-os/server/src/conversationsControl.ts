@@ -5,7 +5,7 @@ import { type Driver, type DriverEvent, type LaunchOptions, type OwnedProcess, s
 import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, SeenIdentity, Sender, SendMessage, StartOptions, SwitchAccountOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
-import { type Accounts, crossesGroup } from './accounts.ts';
+import { type Accounts, type AssignedBy, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Contexts } from './contexts.ts';
 import type { Terminals } from './terminals.ts';
@@ -464,11 +464,13 @@ export const createConversationsControl = (deps: Deps) => {
 
   /**
    * 会話の表に 1 行と最初の id を書き、コンテキストに加える。起動はしない。extrasFrom を渡すと、その会話の model と permissionMode を写す。
-   * context を省くと、会話 1 つだけのコンテキストを作る。
+   * context を省くと、会話 1 つだけのコンテキストを作る。account を省くと既定のアカウントになる。
    */
-  const insert = (c: { claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string; context?: string; role?: string; sender?: Sender }): string => {
+  const insert = (c: { account?: { id: string; by: AssignedBy }; claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string; context?: string; role?: string; sender?: Sender }): string => {
     const id = newId();
     const at = now();
+    // アカウントの表は別のファイルで、同じ取引に入らない。先に書けば、途中で落ちても、選んだアカウントを失った会話が既定で動くことは無い。
+    if (c.account) deps.accounts.assign(id, c.account.id, c.account.by);
     deps.store.insert({ id, claudeSessionId: c.claudeSessionId, cwd: c.cwd, title: c.title, createdAt: at, updatedAt: at, labels: c.labels });
     deps.store.addSegment({ conversation: id, claudeSessionId: c.claudeSessionId, startedBy: c.startedBy, startedAt: at });
     deps.contexts.attach(id, { name: c.title, startedBy: c.sender ?? { kind: 'human' }, ...(c.context ? { into: c.context } : {}), ...(c.role ? { role: c.role } : {}) });
@@ -487,8 +489,7 @@ export const createConversationsControl = (deps: Deps) => {
     if (opts.account && !deps.accounts.get(opts.account)) throw new BadAccount('そのアカウントはありません');
     const title = join?.title || opts.prompt?.trim().slice(0, TITLE_CHARS) || basename(opts.cwd) || opts.cwd;
     // 起動の前に id を決めて表に書く。後から id を追わないため。
-    const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start', ...(join ? { context: join.context, sender: join.sender, ...(join.role ? { role: join.role } : {}) } : {}) });
-    if (opts.account) deps.accounts.assign(id, opts.account, 'start');
+    const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start', ...(opts.account ? { account: { id: opts.account, by: 'start' as const } } : {}), ...(join ? { context: join.context, sender: join.sender, ...(join.role ? { role: join.role } : {}) } : {}) });
     deps.store.setLaunch(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
     if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt });

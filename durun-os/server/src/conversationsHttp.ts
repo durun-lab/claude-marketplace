@@ -167,7 +167,7 @@ export const createConversations = (opts: Options) => {
   const contextHandover = createContextHandover({ store, contexts, accounts, history, control, look: { titleOf: (id) => store.get(id)?.title, conversationOf: list.conversationOf, dirKey: (dir) => dirKey(opts.platform, dir) }, ...(opts.handoverNoteMs === undefined ? {} : { noteMs: opts.handoverNoteMs }) });
   control.bindHandover(contextHandover);
   const reviews = createReviews({ db, bus: opts.bus, contexts, send: control.send });
-  const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf });
+  const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf, accountOf: accounts.accountOf });
   const places = createConversationPlaces({ store, contexts, history, control, conversationOf: list.conversationOf });
   // 起動のたびに、書き手の表のプロセスの生死を確かめてから、途中だった送信を会話ログと突き合わせる。
   const reconciled = control
