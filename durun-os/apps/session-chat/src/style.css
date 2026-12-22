@@ -13,7 +13,7 @@
 .session-chat-discard { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
 .session-chat-rename { display: inline-flex; flex: 1 1 220px; align-items: center; gap: 6px; min-width: 0; }
 .session-chat-rename > :first-child { flex: 1; min-width: 0; }
-.session-chat-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.session-chat-pane { --session-chat-log-min: 8em; --session-chat-waiting-max: 50%; --session-chat-waiting-min: 34px; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .session-chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 4px 6px; border-bottom: 1px solid var(--sep-dark); }
 /* 長い題名は 1 行で省略する。折り返しの基準を短くして、「題名の変更」と印を同じ行に残す。 */
 .session-chat-title { flex: 1 1 8em; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: bold; }
@@ -23,7 +23,7 @@
 .session-chat-chip { flex: none; padding: 0 5px; border: 1px solid var(--sep-dark); border-radius: 4px; font-size: 11px; }
 .session-chat-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-disabled); }
 .session-chat-banner { padding: 3px 6px; border-bottom: 1px solid var(--sep-dark); }
-.session-chat-log { flex: 1; min-height: 0; overflow: auto; padding: 6px; background: var(--window); }
+.session-chat-log { flex: 1; min-height: var(--session-chat-log-min); overflow: auto; padding: 6px; background: var(--window); }
 .session-chat-older { display: flex; justify-content: center; margin-bottom: 8px; }
 .session-chat-item { margin-bottom: 8px; }
 .session-chat-who { color: var(--text-disabled); font-size: 11px; }
@@ -43,7 +43,9 @@
 .session-chat-pending { padding: 4px 6px; border-top: 1px solid var(--sep-dark); }
 .session-chat-ask { display: flex; align-items: center; gap: 4px; }
 .session-chat-askname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.session-chat-pending { max-height: 50%; overflow: auto; }
+/* 履歴の下の欄はまとめて 1 つだけ流し、履歴と送信欄の場所を残す。最小の高さは、先頭の許可の確認が 1 件見える分。 */
+.session-chat-waiting { flex: 0 1 auto; max-height: var(--session-chat-waiting-max); min-height: var(--session-chat-waiting-min); overflow-y: auto; }
+.session-chat-waiting:empty { display: none; }
 .session-chat-askform { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .session-chat-askform .ui-tabpanel { padding: 4px 6px; }
 .session-chat-question { margin: 4px 0; font-weight: bold; overflow-wrap: anywhere; }
@@ -75,15 +77,18 @@
 .session-chat-handed > span { flex: 1; color: var(--text-disabled); min-width: 0; overflow-wrap: anywhere; }
 .session-chat-nosend { padding: 6px; border-top: 1px solid var(--sep-dark); color: var(--text-disabled); }
 .session-chat-error { flex: 1; color: #c00; }
+.session-chat-failreason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .session-chat-back { margin-left: 8px; }
 .session-chat-rewind { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; padding: 4px 6px; border: 1px solid var(--sep-dark); border-radius: 4px; background: var(--face); }
 .session-chat-rewindrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .session-chat-rewindname { flex: none; min-width: 5em; }
-.session-chat-held { display: flex; flex-direction: column; gap: 3px; max-height: 40%; padding: 4px 6px; overflow: auto; border-top: 1px solid var(--sep-dark); }
-.session-chat-heldhead { display: flex; flex: none; gap: 8px; font-weight: bold; white-space: nowrap; }
-.session-chat-heldhead > .session-chat-reason { font-weight: normal; white-space: normal; }
+.session-chat-held { padding: 4px 6px; border-top: 1px solid var(--sep-dark); }
+.session-chat-held > * + * { margin-top: 3px; }
+.session-chat-heldhead { font-weight: bold; }
+summary.session-chat-heldhead { cursor: default; }
+.session-chat-heldhead > .session-chat-reason { margin-left: 4px; font-weight: normal; }
 .session-chat-heldrow { display: flex; flex: none; align-items: flex-start; gap: 4px; }
-.session-chat-heldtext { flex: 1; min-width: 0; max-height: 6em; padding-left: 6px; overflow: auto; border-left: 3px solid var(--sep-dark); }
+.session-chat-heldtext { flex: 1; min-width: 0; padding-left: 6px; border-left: 3px solid var(--sep-dark); }
 .session-chat-heldfrom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-chat-heldedit { display: flex; flex: none; flex-direction: column; gap: 3px; }
 .session-chat-identity { display: flex; flex: none; flex-direction: column; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--sep-dark); }

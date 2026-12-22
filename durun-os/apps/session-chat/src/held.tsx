@@ -91,10 +91,10 @@ export const HeldList = ({ c, all, list, sessions, fill }: HeldListProps) => {
     />
   );
   return (
-    <div class="session-chat-held">
-      <div class="session-chat-heldhead">
-        待たせている送信<span class="session-chat-reason">{c.unverifiedIdentity && reasons ? `${reasons}。${HELD_BY_IDENTITY}` : reasons}</span>
-      </div>
+    <details class="session-chat-held" open>
+      <summary class="session-chat-heldhead">
+        待たせている送信（{held.length}）<span class="session-chat-reason">{c.unverifiedIdentity && reasons ? `${reasons}。${HELD_BY_IDENTITY}` : reasons}</span>
+      </summary>
       {held.map((d) =>
         d.clientId === editing?.clientId ? (
           editor
@@ -104,6 +104,6 @@ export const HeldList = ({ c, all, list, sessions, fill }: HeldListProps) => {
       )}
       {editing && !held.some((d) => d.clientId === editing.clientId) && editor}
       {error && <div class="session-chat-error">{error}</div>}
-    </div>
+    </details>
   );
 };
