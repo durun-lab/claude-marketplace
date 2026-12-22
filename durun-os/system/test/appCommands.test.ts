@@ -293,3 +293,22 @@ test('コマンドの状態は、コマンドが届く葉が返す。葉が替�
   ping?.();
   assert.equal(changed, quiet + 1);
 });
+
+test('外の窓の葉の状態は、この画面に受ける葉が無いときだけ使う。外の窓は自分の葉が受けるものだけを知らせる', () => {
+  const manifestOf = { ...manifest, id: 'desk-lamp', commands: [{ id: 'toggle', title: '切り替え', args: [{ name: 'n', type: 'number' as const }] }] };
+  sys.registerApp({ manifest: manifestOf, mount: () => ({ suspend: () => undefined, commands: { toggle: () => true }, states: { toggle: (a: { n: number }) => ({ on: a.n === 1 }) } }) } as unknown as AppModule);
+  const pad = (number: number, n: number) => ({ input: { kind: 'midi' as const, msg: 'note' as const, number }, command: 'desk-lamp.toggle', args: { n } });
+  const table = [pad(1, 1), pad(2, 2), { input: { kind: 'key' as const, key: 'k' }, command: 'desk-lamp.toggle', args: { n: 3 } }, { input: { kind: 'osc' as const, address: '/x' }, command: 'desktop.next' }];
+  const read = (n: number) => findCommand('desk-lamp.toggle')?.state?.({ n }, { frontLeaves: () => [] });
+  assert.deepEqual(sys.ownAppStates(table, []), []);
+  const s = slot();
+  sys.showLeaf(s, 'o', 'desk-lamp', intent, boot(), () => undefined);
+  const rows = sys.ownAppStates(table, []);
+  assert.deepEqual(rows.map((r) => r.state), [{ on: true }, { on: false }]);
+  sys.setOuterStates(rows.map((r) => ({ ...r, state: { on: true, color: 'red' } })));
+  assert.deepEqual(read(2), { on: false }, '自分の葉が先');
+  sys.pruneLeaves([]);
+  assert.deepEqual(read(2), { on: true, color: 'red' });
+  sys.setOuterStates([]);
+  assert.equal(read(2), undefined);
+});

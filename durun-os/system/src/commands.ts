@@ -301,11 +301,14 @@ export const runCommand = <C>(id: string, args: Record<string, unknown>, ctx: C,
 /** confirm のコマンドを人間以外が呼ぶとき、人間に確かめる口。許されたら真。 */
 export type AskConfirm = (command: Command, args: Record<string, unknown>) => Promise<boolean>;
 
+/** この画面に受ける葉が無かったコマンドを、ほかの窓の画面へ回す口。 */
+export type RelayCommand = (id: string, args: Record<string, unknown>, caller: Caller) => Promise<CommandOutcome | undefined>;
+
 /**
  * 機器（MIDI・OSC）から届いた入力を割り当て表で引き、コマンドを呼ぶ。confirm のコマンドは ask で人間に確かめてから走らせる。
- * 割り当てが無い、離す動き（値 0）、確認で断られたときは undefined。
+ * 受ける葉がこの画面に無ければ relay で外へ出した窓へ回す。割り当てが無い、離す動き（値 0）、確認で断られたときは undefined。
  */
-export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C, caller: Caller, ask: AskConfirm): Promise<CommandOutcome | undefined> => {
+export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C, caller: Caller, ask: AskConfirm, relay?: RelayCommand): Promise<CommandOutcome | undefined> => {
   const hit = resolveBinding(table, ev, keys, findCommand);
   if (!hit) return undefined;
   // ボタンの離す動き（値 0）で 2 度呼ばないため、値 0 を通すのは値を受ける割り当てだけにする。
@@ -313,19 +316,24 @@ export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: Inpu
   const c = findCommand(hit.command);
   const needsAsk = !!c?.confirm && caller.kind !== 'human';
   if (needsAsk && !(await ask(c as Command, hit.args))) return undefined;
-  return invokeCommand(hit.command, hit.args, ctx, needsAsk ? { ...caller, confirmed: true } : caller);
+  const as: Caller = needsAsk ? { ...caller, confirmed: true } : caller;
+  const outcome = invokeCommand(hit.command, hit.args, ctx, as);
+  if (outcome.ok || !outcome.noTarget || !relay) return outcome;
+  return (await relay(hit.command, hit.args, as)) ?? outcome;
 };
 
 /** 割り当て表の midi の入力 1 つと、いま機器へ映す状態。 */
 export type LedWant = { msg: 'cc' | 'note'; number: number; channel?: number; device?: string; state?: CommandState };
 
-/** 入力で呼ばれるコマンド（when と上書きを解決した後）と、その状態。値を受ける引数は、いまの値が決まっていないので args から除いて渡す。 */
+/** 状態を引くときの引数。値を受ける引数は、いまの値が決まっていないので除く。 */
+export const stateArgs = (b: Pick<Binding, 'args' | 'valueArg'>): Record<string, unknown> => Object.fromEntries(Object.entries(b.args ?? {}).filter(([k]) => k !== b.valueArg));
+
+/** 入力で呼ばれるコマンド（when と上書きを解決した後）と、その状態。 */
 const stateFor = <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C): { hit: Resolved; state?: CommandState } | undefined => {
   const hit = resolveBinding(table, ev, keys, findCommand);
   if (!hit) return undefined;
-  const args = Object.fromEntries(Object.entries(hit.args).filter(([k]) => k !== hit.valueArg));
   try {
-    const state = (findCommand(hit.command) as Command<C> | undefined)?.state?.(args, ctx);
+    const state = (findCommand(hit.command) as Command<C> | undefined)?.state?.(stateArgs(hit), ctx);
     return state ? { hit, state } : { hit };
   } catch {
     // 状態の評価が落ちても、ほかの点灯は映す。

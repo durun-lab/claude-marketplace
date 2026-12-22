@@ -15,10 +15,10 @@ import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
 import { createConfirmLink } from './confirmLink.ts';
 import { createContextWindows } from './contexts.ts';
+import { createDeviceLink } from './deviceLink.ts';
 import { createDevLink } from './devLink.ts';
 import { listDir, rootsOf } from './files.ts';
 import { devIndexHtml } from './devAssets.ts';
-import { createLearnLink } from './learnLink.ts';
 import { createOuters } from './outer.ts';
 import { createOsCalls } from './osCalls.ts';
 import { launchOsTerminal } from './osTerminal.ts';
@@ -163,7 +163,9 @@ const outers = createOuters({
   release: (w) => panes.release(w),
 });
 
-const runAgentCommand = createCommandLink(() => [win, ...outers.ordered()].flatMap((w) => (w && !w.isDestroyed() ? [w.webContents] : [])));
+const outerViews = (): Electron.WebContents[] => outers.ordered().map((w) => w.webContents);
+const runAgentCommand = createCommandLink(() => (win && !win.isDestroyed() ? [win.webContents, ...outerViews()] : outerViews()), outerViews);
+const pushOuterStates = createDeviceLink({ host: () => win?.webContents, outers: outerViews });
 
 const answerOs = createOsCalls({ doc: () => doc, apply: (a) => apply(a), ask: createConfirmLink(() => win?.webContents), titleOf: (id) => attention.conversation(id)?.title });
 
@@ -259,7 +261,6 @@ const registerIpc = (): void => {
     if (ok) broadcast('settings', settings.doc());
     return ok;
   });
-  createLearnLink(() => win?.webContents);
   ipcMain.on('osc:states', (_e, states: { address: string; value: number }[]) => link.setOscStates({ states }));
   ipcMain.on('bindings:set', (_e, rows: unknown) => (bindings.set(rows), broadcast('bindings', bindings.list())));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
@@ -341,6 +342,7 @@ const registerIpc = (): void => {
     metrics.startupMs = Math.round(performance.now());
     console.log(`startup ${metrics.startupMs}ms`);
     send('metrics', metrics);
+    pushOuterStates();
     if (serverStatus) send('server', serverStatus);
     autoLend();
     if (process.env.DURUN_OS_SHOT) setTimeout(() => void shot(process.env.DURUN_OS_SHOT ?? ''), SHOT_DELAY_MS);

@@ -1,16 +1,16 @@
 // システム層の画面側。アプリの登録と mount、保存値の版の照合、ブラウザペインの生かし方を受け持つ。素の TS で書く。
-import type { AppManifest, AppModule, CommandState, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
+import type { AppManifest, AppModule, Binding, CommandState, EventsFor, HostFor, Intent, PaneHost, PaneView, Rect } from '@durun-os/sdk';
 import { authHost, authManage } from './authClient.ts';
 import { bindingsHost } from './bindingsClient.ts';
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
-import { registerAppCommands } from './commands.ts';
+import { registerAppCommands, stateArgs } from './commands.ts';
 import { contextsControl, contextsHost, followContextNames } from './contexts.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
 import { PTY_APP, ptyHost } from './pty.ts';
 import { sessionsControl, sessionsHost } from './sessions.ts';
 import { settingsHost } from './settingsClient.ts';
 import type { SystemCtx } from './systemCommands.ts';
-import type { Boot, LayoutAction, LeafCounts, ShellApi } from './types.ts';
+import type { AppStateRow, Boot, LayoutAction, LeafCounts, ShellApi } from './types.ts';
 
 declare global {
   interface Window {
@@ -25,7 +25,11 @@ export const registerApp = <M extends AppManifest, S>(m: AppModule<M, S>): void 
     m.manifest.id,
     m.manifest.commands,
     (localId, args, ctx: SystemCtx) => runAppCommand(ctx.frontLeaves(), m.manifest.id, localId, args),
-    (localId, args, ctx: SystemCtx) => appCommandState(ctx.frontLeaves(), m.manifest.id, localId, args),
+    (localId, args, ctx: SystemCtx) => {
+      const own = appCommandState(ctx.frontLeaves(), m.manifest.id, localId, args);
+      // 入力と同じく、この画面に受ける葉が無いときだけ外へ出した窓の葉を見る。
+      return own === null ? outerStates.get(appStateKey(`${m.manifest.id}.${localId}`, args)) : own;
+    },
   );
 };
 export const appOf = (id: string): AppModule | undefined => registry.get(id);
@@ -268,7 +272,15 @@ export const mountLeaf = (el: HTMLElement, leafId: string, appId: string, intent
         return false;
       }
     },
-    state: (id, args) => (mounted.commands?.[id] ? mounted.states?.[id]?.(args) : null),
+    state: (id, args) => {
+      if (!mounted.commands?.[id]) return null;
+      try {
+        return mounted.states?.[id]?.(args);
+      } catch {
+        // 点灯のための読みで葉を止めない。操作は今までどおり効かせ、灯だけ消す。
+        return undefined;
+      }
+    },
     setVisible: (visible) => {
       for (const fn of [...visibleFns]) {
         try {
@@ -343,15 +355,40 @@ export const runAppCommand = (front: readonly string[], appId: string, localId: 
   return null;
 };
 
-/** runAppCommand と同じ順で探し、コマンドが届く葉の状態を返す。受ける葉が無ければ undefined（消灯）。 */
-export const appCommandState = (front: readonly string[], appId: string, localId: string, args: Record<string, unknown>): CommandState | undefined => {
+/** runAppCommand と同じ順で探し、コマンドが届く葉の状態を返す。受ける葉がこの画面に無ければ null。 */
+export const appCommandState = (front: readonly string[], appId: string, localId: string, args: Record<string, unknown>): CommandState | undefined | null => {
   for (const leafId of new Set([...front, ...pool.keys()])) {
     const p = pool.get(leafId);
     if (p?.app !== appId || !life.isAwake(leafId)) continue;
     const s = p.handle?.state(localId, args);
     if (s !== null) return s;
   }
-  return undefined;
+  return null;
+};
+
+const appStateKey = (command: string, args: Record<string, unknown>): string => JSON.stringify([command, Object.entries(args).sort(([a], [b]) => (a < b ? -1 : 1))]);
+
+/** 外へ出した窓の葉の状態。ホストの窓の画面だけが受け取る。 */
+let outerStates: ReadonlyMap<string, CommandState | undefined> = new Map();
+/** rows は手前の窓から並ぶので、先に当たる窓の状態を採る。 */
+export const setOuterStates = (rows: readonly AppStateRow[]): void => {
+  const next = new Map<string, CommandState | undefined>();
+  for (const r of rows) if (!next.has(r.key)) next.set(r.key, r.state);
+  outerStates = next;
+};
+
+/** 機器に割り当てたアプリのコマンドのうち、この画面の葉が受けるものの状態。外へ出した窓の画面がホストの窓へ知らせる。 */
+export const ownAppStates = (table: readonly Binding[], front: readonly string[]): AppStateRow[] => {
+  const rows = new Map<string, AppStateRow>();
+  for (const b of table) {
+    const [appId = '', localId = ''] = b.command.split('.');
+    if ((b.input.kind !== 'midi' && b.input.kind !== 'osc') || !registry.has(appId)) continue;
+    const args = stateArgs(b);
+    const state = appCommandState(front, appId, localId, args);
+    const key = appStateKey(b.command, args);
+    if (state !== null) rows.set(key, { key, ...(state ? { state } : {}) });
+  }
+  return [...rows.values()];
 };
 
 /**

@@ -69,13 +69,14 @@ export const startMouseNav = (): void => {
 };
 
 /**
- * エージェントが MCP で呼ぶアプリのコマンドを受ける。どの窓の画面も受け、自分の葉だけへ届ける。
+ * エージェントが MCP で呼ぶアプリのコマンドと、外へ出した窓では、ホストの窓に受ける葉が無かった機器の入力を受ける。どの窓の画面も受け、自分の葉だけへ届ける。
  * メインがホストの窓、外の窓の順に 1 つずつ渡し、受ける葉が無い（noTarget）ときだけ次へ回す。
  * アプリの一覧はどの画面も同じなので、宣言はホストの窓の画面だけがする。
  */
 export const startAgentCommands = (): void => {
   window.shell.commands.onCall((c) => {
-    // 受けるのはアプリのコマンドだけ。システムのコマンド（edit.undo など）は MCP から呼ばせない。
+    if (c.device) return invokeCommand(c.command, c.args, systemCtx, { kind: 'device', ...c.device });
+    // エージェントから受けるのはアプリのコマンドだけ。システムのコマンド（edit.undo など）は MCP から呼ばせない。
     if (!appOf(c.command.split('.')[0] ?? '')) return { ok: false, reason: `コマンド ${c.command} はありません。` };
     return invokeCommand(c.command, c.args, systemCtx, { kind: 'agent', id: c.sessionId });
   });

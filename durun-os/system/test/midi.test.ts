@@ -159,3 +159,20 @@ test('OSC へ返す値: ボタンは 0 か 1、値を受ける割り当てはい
   ];
   assert.deepEqual(Object.fromEntries(oscStates(table, {}, ctx).map((s) => [s.address, s.value])), { '/durun/desktop/next': 0, '/durun/desktop/previous': 0, '/durun/desktop': 0, '/d1': 1, '/d2': 0, '/mute': 1, '/level': 0.75, '/off': 0 });
 });
+
+test('受ける葉がこの画面に無いときだけ、外の窓へ回す。確認を通った印も渡す', async () => {
+  let answer: boolean | null = null;
+  registerAppCommands('far', [{ id: 'go', title: '行く', args: [] }, { id: 'wipe', title: '消す', args: [], confirm: true }], () => answer);
+  const table: Binding[] = ['go', 'wipe'].map((id) => ({ input: { kind: 'osc', address: `/${id}` }, command: `far.${id}` }));
+  const relayed: unknown[] = [];
+  const hit = (address: string, relay = async (id: string, _args: object, caller: object) => (relayed.push([id, caller]), { ok: true } as const)) =>
+    dispatchDeviceInput(table, { kind: 'osc', address, value: 1 }, {}, {}, { kind: 'device', id: 'osc' }, async () => true, relay);
+  assert.deepEqual(await hit('/go'), { ok: true });
+  assert.deepEqual(await hit('/wipe'), { ok: true });
+  assert.deepEqual(relayed, [['far.go', { kind: 'device', id: 'osc' }], ['far.wipe', { kind: 'device', id: 'osc', confirmed: true }]]);
+  answer = false;
+  assert.equal((await hit('/go'))?.ok, false);
+  assert.equal(relayed.length, 2);
+  answer = null;
+  assert.equal((await dispatchDeviceInput(table, { kind: 'osc', address: '/go', value: 1 }, {}, {}, { kind: 'device' }, async () => true, async () => undefined))?.ok, false);
+});

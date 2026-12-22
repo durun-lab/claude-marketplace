@@ -93,6 +93,8 @@ const api: ShellApi = {
     got: (input) => ipcRenderer.send('learn:got', input),
     onWaiting: (fn) => on('learn:waiting', fn),
     onInput: (fn) => on('learn:input', fn),
+    outerStates: (rows) => ipcRenderer.send('devices:states', rows),
+    onOuterStates: (fn) => on('devices:outerStates', fn),
     oscStates: (states) => ipcRenderer.send('osc:states', states),
   },
   win: {
@@ -104,6 +106,7 @@ const api: ShellApi = {
   },
   commands: {
     declare: (apps) => ipcRenderer.send('commands:declare', apps),
+    relay: (command, args, device) => ipcRenderer.invoke('command:relay', command, args, device),
     onCall: (fn) => on<AgentCommandCall & { id: string }>('command:call', ({ id, ...call }) => ipcRenderer.send('command:reply', id, fn(call))),
   },
   confirm: {

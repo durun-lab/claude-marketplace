@@ -1,10 +1,14 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, CommandState, Context, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { Marks } from './attention.ts';
 import type { CommandOutcome, OscState } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
 
-export type AgentCommandCall = { sessionId: string; command: string; args: Record<string, unknown> };
+/** device があれば、エージェントではなく機器の入力からの呼び出し。confirmed は、ホストの窓で人間に確かめ終えたこと。 */
+export type AgentCommandCall = { sessionId: string; command: string; args: Record<string, unknown>; device?: { id?: string; confirmed?: true } };
+
+/** 外の窓の葉が返した、アプリのコマンドの状態。key はコマンドと引数から作る（appStateKey）。 */
+export type AppStateRow = { key: string; state?: CommandState };
 
 export type ContainerLayout = 'free' | 'split' | 'tabs' | 'grid';
 /** free の子の矩形と重なり順。order は奥から手前の順。 */
@@ -276,6 +280,9 @@ export type ShellApi = {
     /** ホストの窓の画面だけに届く。真の間は、機器の入力でコマンドを呼ばずに got へ渡す。 */
     onWaiting: (fn: (on: boolean) => void) => void;
     onInput: (fn: (input: InputSpec) => void) => void;
+    /** 外へ出した窓の画面が、自分の葉が受けるコマンドの状態を知らせる。ホストの窓の画面が onOuterStates で受けて機器へ返す。 */
+    outerStates: (rows: AppStateRow[]) => void;
+    onOuterStates: (fn: (rows: AppStateRow[]) => void) => void;
     /** 割り当てた OSC のアドレスへ送り返す値の全量。 */
     oscStates: (states: OscState[]) => void;
   };
@@ -291,10 +298,12 @@ export type ShellApi = {
     /** ホストの窓の上へ外の窓の見出しがドラッグされてきた。行き先はホストの画面が決める。undefined で離れた。 */
     onOuterDrag: (fn: (d: OuterDrag | undefined) => void) => void;
   };
-  /** エージェントが MCP で呼ぶアプリのコマンド。メインが窓の画面へ 1 つずつ渡す。 */
+  /** エージェントが MCP で呼ぶアプリのコマンドと、機器の入力。メインが窓の画面へ 1 つずつ渡す。 */
   commands: {
     /** 載せたアプリとそのコマンドを、ホストを通してサーバーへ知らせる。サーバーはこれで命令の表と help を作る。 */
     declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
+    /** ホストの窓に受ける葉が無かった機器の入力を、外へ出した窓へ順に回す。外の窓が無ければ undefined。 */
+    relay: (command: string, args: Record<string, unknown>, device: NonNullable<AgentCommandCall['device']>) => Promise<CommandOutcome | undefined>;
     /** command は「<アプリの id>.<id>」。fn の答えを、ホストがサーバーへ返す。 */
     onCall: (fn: (call: AgentCommandCall) => CommandOutcome) => void;
   };
