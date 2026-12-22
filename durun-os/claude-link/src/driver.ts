@@ -13,7 +13,8 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { ConversationId, Pending, PendingAnswer, Question } from '@durun-os/sdk/sessions';
-import { currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv } from './platform.ts';
+import { createWindowTracker, type UsageReport, type WindowFact } from './contextWindow.ts';
+import { claudeEnvValue, currentPlatform, type PlatformEnv, resolveClaudeExecutable, stripParentSessionEnv } from './platform.ts';
 import { callbackHooks, factOfMessage, type HookFact } from './hookEvents.ts';
 import { createStreamAssembler, type StreamEvent } from './stream.ts';
 
@@ -25,7 +26,7 @@ export type { HookFact } from './hookEvents.ts';
 /** accountInfo() で聞いた身元。トークンの出どころなどは持たない。 */
 export type IdentityFact = { kind: 'identity'; email?: string; organization?: string; plan?: string };
 
-export type DriverEvent = StreamEvent | HookFact | IdentityFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
+export type DriverEvent = StreamEvent | HookFact | IdentityFact | WindowFact | { kind: 'ask'; pending: Pending } | { kind: 'askEnd'; id: string } | { kind: 'exit'; error?: string };
 
 /** 起動に使うアカウント。default は何も足さない。profile は置き場所を、apiKey は保管庫の鍵を渡す。 */
 export type AccountEnv = { kind: 'default' } | { kind: 'profile'; dir: string } | { kind: 'apiKey'; key: string };
@@ -89,6 +90,7 @@ export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options:
   rewindFiles: (userMessageId: string) => Promise<RewindFilesResult>;
   close: () => void;
   accountInfo?: () => Promise<AccountInfo>;
+  getContextUsage?: (opts: { detail: 'summary' }) => Promise<UsageReport>;
 };
 export type ForkFn = (sessionId: string, options: ForkSessionOptions) => Promise<{ sessionId: string }>;
 
@@ -206,13 +208,14 @@ const createAsks = (on: (e: DriverEvent) => void) => {
   return { canUseTool, answer, abortAll };
 };
 
-const pump = async (q: AsyncIterable<SDKMessage>, on: (e: DriverEvent) => void): Promise<void> => {
+const pump = async (q: AsyncIterable<SDKMessage>, on: (e: DriverEvent) => void, seen: (m: SDKMessage) => void): Promise<void> => {
   const assembler = createStreamAssembler();
   try {
     for await (const m of q) {
       const fact = factOfMessage(m);
       if (fact) on(fact);
       for (const e of assembler.push(m)) on(e);
+      seen(m);
     }
     on({ kind: 'exit' });
   } catch (e) {
@@ -250,15 +253,20 @@ export const createDriver = (deps: { query?: QueryFn; fork?: ForkFn; platform?: 
       );
     };
     askIdentity();
-    void pump(q, (e) => {
+    // summary は最後の応答の usage と手元の見積もりで答え、トークンを数える API を呼ばない。
+    // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE は走る位置を早めるが、答えの autoCompactThreshold には入らないので、その間は尋ねない。
+    const windows = createWindowTracker(() => (claudeEnvValue(platform, 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE') ? undefined : q.getContextUsage?.({ detail: 'summary' })), on);
+    const onEvent = (e: DriverEvent): void => {
       // 待ちを先に片付けてから exit を流す。受け手が exit の後に askEnd を見ないため。
       if (e.kind === 'exit') {
         exited = true;
+        windows.stop();
         asks.abortAll(e.error ?? 'プロセスが止まりました');
       }
       on(e);
       if (e.kind === 'rateLimit' || e.kind === 'authFailed') askIdentity();
-    });
+    };
+    void pump(q, onEvent, windows.push);
     return {
       send: (m) => input.push(userMessage(m)),
       interrupt: async () => void (await q.interrupt()),

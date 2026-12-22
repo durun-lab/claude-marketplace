@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, ListBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
 import { Links } from './links.tsx';
 import { applyContext, applyContexts, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
+import { Conversations } from './conversations.tsx';
 import './style.css';
 
 const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'sessions', 'open'], stateVersion: 1, defaultSize: [360, 420] });
@@ -103,6 +104,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
       </div>
       {context ? (
         <>
+          <Conversations sessions={ctx.host.sessions} members={context.members} />
           <Tasks context={context} titles={titles} />
           <Docs ctx={ctx} context={context} />
           <Links context={context} titles={titles} open={ctx.host.open} />
