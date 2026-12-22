@@ -12,15 +12,15 @@ import { createConversationStore } from '../src/conversationStore.ts';
 import { conversationInPath, createMcp, mcpUrl } from '../src/mcp.ts';
 import type { HostReply } from '../src/protocol.ts';
 
-const setup = (reply: HostReply = { text: 'ok' }) => {
+const setup = (reply: HostReply = { text: '葉 n1 を開きました。' }) => {
   const db = new DatabaseSync(':memory:');
   createConversationStore(db);
   const contexts = createContexts({ store: createContextStore(db), bus: createBus({ epoch: 'e' }), docs: memoryDocFiles() });
-  const opened: { intent: Intent; by: string }[] = [];
+  const opened: { intent: Intent; by?: string; behind?: boolean }[] = [];
   const titles: Record<string, string> = { c1: '一つ目', c2: '二つ目' };
   const pages: Record<string, HistoryPage> = {};
   const read: { id: string; opts: PageOptions }[] = [];
-  const registry = createRegistry(contextCommands({ contexts, open: async (intent, by) => (opened.push({ intent, by }), reply), titleOf: (id) => titles[id], conversationOf: () => undefined, dirKey: (d) => d, history: async (id, opts) => (read.push({ id, opts }), pages[id]) }));
+  const registry = createRegistry(contextCommands({ contexts, open: async (call) => (opened.push(call), reply), titleOf: (id) => titles[id], conversationOf: () => undefined, dirKey: (d) => d, history: async (id, opts) => (read.push({ id, opts }), pages[id]) }));
   const a = contexts.attach('c1', { name: '仕事 A', startedBy: { kind: 'human' } });
   const b = contexts.attach('c2', { name: '仕事 B', startedBy: { kind: 'human' } });
   const run = async (caller: Caller, command: string, args: Record<string, unknown> = {}) => {
@@ -36,12 +36,18 @@ test('open は本文を資料として呼び手のコンテキストに足し、
   const s = setup();
   const r = await s.run(c1, 'context open', { title: ' 設計の案 ', body: '本文' });
   assert.equal(r.error, false);
-  assert.match(r.text, /資料「設計の案」.*葉を開きました/);
+  assert.match(r.text, /資料「設計の案」.*葉 n1 を開きました/);
   const ref = s.contexts.read(s.a)?.refs[0];
   assert.equal(ref?.title, '設計の案');
   assert.deepEqual(ref?.addedBy, { kind: 'agent', id: 'c1' });
-  assert.deepEqual(s.opened, [{ intent: ref?.intent, by: 'c1' }]);
+  assert.deepEqual(s.opened, [{ intent: ref?.intent, by: 'c1', behind: true }]);
   assert.equal(s.contexts.doc(s.a, ref?.id as string)?.body, '本文');
+});
+
+test('奥に置いたことは、ホストの答えのまま返す', async () => {
+  const s = setup({ text: '葉 n1 を開きました。会話の窓が今のデスクトップに無いので、人間の窓の奥に置きました。' });
+  const r = await s.run(c1, 'context open', { title: 't', body: 'b' });
+  assert.match(r.text, /コンテキストに足しました。葉 n1 を開きました。.*人間の窓の奥に置きました/);
 });
 
 test('葉を開けなくても資料は残り、開き直す場所を返す', async () => {

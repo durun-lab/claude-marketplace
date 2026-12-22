@@ -3,20 +3,28 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Checkbox, defineApp, Dialog, type FileEntry, type FileRoot, LinkButton, type MenuBarMenu, MenuBar, SplitView, StatusBar, TaskBox, TextInput, Toolbar } from '@durun-os/sdk';
+import { Preview } from './preview.tsx';
 import {
+  addFavorite,
   createNav,
   displayName,
   type ExplorerState,
+  favoriteLabels,
+  FAVORITES_MAX,
   folderTitle,
   formatSize,
   formatTime,
   initialState,
+  isFavorite,
   joinPath,
   kindLabel,
   migrateState,
   type Nav,
   NO_SELECTION,
   parentOf,
+  parseFavorites,
+  previewTarget,
+  removeFavorite,
   pickSelection,
   pruneSelection,
   type Selection,
@@ -34,7 +42,7 @@ const manifest = defineApp({
   title: 'エクスプローラー',
   icon: '📁',
   capabilities: ['files', 'storage', 'settings'],
-  stateVersion: 2,
+  stateVersion: 3,
   defaultSize: [760, 500],
   commands: [
     { id: 'back', title: '前のフォルダへ戻る', args: [] },
@@ -46,6 +54,9 @@ const manifest = defineApp({
   settings: [
     { key: 'explorer.showHidden', type: 'boolean', title: '隠しファイルの表示', help: 'オンにすると、名前が . で始まるファイルとフォルダも一覧に出す。', default: false },
     { key: 'explorer.showExtensions', type: 'boolean', title: '拡張子の表示', help: 'オフにすると、ファイル名の最後の . 以降を一覧で省く。', default: true },
+    { key: 'explorer.showPreview', type: 'boolean', title: 'プレビューの表示', help: 'オンにすると、選んだファイルの中身を右の欄に出す。', default: false },
+    // パスの配列を JSON の文字列で持つ。「お気に入り」のメニューで足し引きする。
+    { key: 'explorer.favorites', type: 'string', title: 'お気に入り', default: '[]', hidden: true },
   ],
 });
 type Ctx = AppContext<typeof manifest, ExplorerState>;
@@ -87,11 +98,14 @@ const readOptions = (ctx: Ctx): ViewOptions => ({
   showExtensions: ctx.host.settings.get('explorer.showExtensions') !== false,
 });
 
-const useOptions = (ctx: Ctx): ViewOptions => {
-  const [o, setO] = useState(readOptions(ctx));
-  useEffect(() => ctx.host.settings.onChange(() => setO(readOptions(ctx))), [ctx]);
-  return o;
+const useSetting = <T,>(ctx: Ctx, read: (ctx: Ctx) => T): T => {
+  const [value, setValue] = useState(() => read(ctx));
+  useEffect(() => ctx.host.settings.onChange(() => setValue(() => read(ctx))), [ctx, read]);
+  return value;
 };
+
+const readPreview = (ctx: Ctx): boolean => ctx.host.settings.get('explorer.showPreview') === true;
+const readFavorites = (ctx: Ctx): unknown => ctx.host.settings.get('explorer.favorites');
 
 /** 掴んだ間の横の動きを、開始時の値からの差で受ける。 */
 const dragX = (e: PointerEvent, start: number, set: (v: number) => void): void => {
@@ -185,7 +199,7 @@ const Address = ({ nav, path }: { nav: Nav; path: string }) => {
 
 type DialogKind = 'options' | 'about';
 
-const OptionsDialog = ({ ctx, opts, onClose }: { ctx: Ctx; opts: ViewOptions; onClose: () => void }) => {
+const OptionsDialog = ({ ctx, opts, preview, onClose }: { ctx: Ctx; opts: ViewOptions; preview: boolean; onClose: () => void }) => {
   const flag = (key: string, label: string, checked: boolean) => <Checkbox label={label} checked={checked} onChange={(v) => ctx.host.settings.set(key, v)} />;
   return (
     <div class="explorer-modal">
@@ -193,6 +207,7 @@ const OptionsDialog = ({ ctx, opts, onClose }: { ctx: Ctx; opts: ViewOptions; on
         <div class="explorer-options">
           {flag('explorer.showHidden', '隠しファイルおよび隠しフォルダを表示する', opts.showHidden)}
           {flag('explorer.showExtensions', '登録されている拡張子は表示する', opts.showExtensions)}
+          {flag('explorer.showPreview', 'プレビューを表示する', preview)}
         </div>
       </Dialog>
     </div>
@@ -202,14 +217,28 @@ const OptionsDialog = ({ ctx, opts, onClose }: { ctx: Ctx; opts: ViewOptions; on
 const AboutDialog = ({ onClose }: { onClose: () => void }) => (
   <div class="explorer-modal">
     <Dialog title="エクスプローラーについて" icon="📁" onClose={onClose} buttons={[{ label: 'OK', primary: true, onClick: onClose }]}>
-      <div>durun-os のエクスプローラー。この PC のフォルダを見て、ファイルを既定のアプリで開きます。</div>
+      <div>durun-os のエクスプローラー。この PC のフォルダを見て、ファイルの中身を確かめ、既定のアプリで開きます。</div>
     </Dialog>
   </div>
 );
 
+/** 「お気に入り」のメニュー。いまのフォルダの足し外しと、覚えたフォルダの一覧。 */
+const favoritesMenu = (ctx: Ctx, nav: Nav, path: string, raw: unknown): MenuBarMenu => {
+  const list = parseFavorites(raw);
+  const save = (next: string[]): void => ctx.host.settings.set('explorer.favorites', JSON.stringify(next));
+  const added = isFavorite(list, path);
+  const toggle = added
+    ? { label: 'お気に入りから外す(R)', onSelect: () => save(removeFavorite(list, path)) }
+    : { label: 'お気に入りに追加(A)', disabled: !path || list.length >= FAVORITES_MAX, onSelect: () => save(addFavorite(list, path)) };
+  const folders = favoriteLabels(list).map((f) => ({ label: f.label, icon: '📁', onSelect: () => nav.go(f.path) }));
+  return { label: 'お気に入り(A)', items: folders.length ? [toggle, 'sep', ...folders] : [toggle] };
+};
+
 const Explorer = ({ ctx, nav }: { ctx: Ctx; nav: Nav }) => {
   const state = useNavState(nav);
-  const opts = useOptions(ctx);
+  const opts = useSetting(ctx, readOptions);
+  const preview = useSetting(ctx, readPreview);
+  const favorites = useSetting(ctx, readFavorites);
   const [tick, setTick] = useState(0);
   const [roots, setRoots] = useState<FileRoot[]>([]);
   const [sel, setSel] = useState<Selection>(NO_SELECTION);
@@ -243,10 +272,12 @@ const Explorer = ({ ctx, nav }: { ctx: Ctx; nav: Nav }) => {
         ...(Object.keys(SORT_LABELS) as SortKey[]).map((k) => ({ label: `${SORT_LABELS[k]}で並べ替え`, checked: state.sort.key === k, radio: true, onSelect: () => nav.setSort(k) })),
         'sep',
         { label: '隠しファイルを表示', checked: opts.showHidden, onSelect: () => toggle('explorer.showHidden', opts.showHidden) },
+        { label: 'プレビュー(P)', checked: preview, onSelect: () => toggle('explorer.showPreview', preview) },
         'sep',
         { label: '最新の情報に更新(R)', shortcut: 'F5', onSelect: refresh },
       ],
     },
+    favoritesMenu(ctx, nav, state.path, favorites),
     { label: 'ツール(T)', items: [{ label: 'フォルダ オプション(O)...', onSelect: () => setDialog('options') }] },
     { label: 'ヘルプ(H)', items: [{ label: 'エクスプローラーについて(A)', onSelect: () => setDialog('about') }] },
   ];
@@ -267,8 +298,9 @@ const Explorer = ({ ctx, nav }: { ctx: Ctx; nav: Nav }) => {
     </TaskBox>
   );
   const status = statusFields(rows, sel);
+  const target = previewTarget(rows, sel);
   return (
-    <div class="explorer-main" style={`--explorer-side:${state.side}px`}>
+    <div class="explorer-main" style={`--explorer-side:${state.side}px;--explorer-preview:${state.preview}px`}>
       <MenuBar menus={menus} />
       <Toolbar items={items} />
       <Address nav={nav} path={state.path} />
@@ -277,9 +309,16 @@ const Explorer = ({ ctx, nav }: { ctx: Ctx; nav: Nav }) => {
           <List nav={nav} state={state} listing={listing} rows={rows} opts={opts} sel={sel} pick={(name, e) => setSel((s) => pickSelection(s, order, name, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }))} clear={() => setSel(NO_SELECTION)} open={open} />
         </SplitView>
         <div class="explorer-splitter" title="ドラッグで幅を変える" onPointerDown={(e) => dragX(e, state.side, nav.setSide)} />
+        {preview && (
+          <>
+            {/* 左へ引くと欄が広がるので、幅を負の値にして差を受ける。開始の値は、窓が狭くて縮んでいるときのために実際の幅を使う。 */}
+            <div class="explorer-preview-splitter" title="ドラッグで幅を変える" onPointerDown={(e) => dragX(e, -((e.currentTarget.nextElementSibling as HTMLElement).offsetWidth), (w) => nav.setPreview(-w))} />
+            <Preview files={ctx.host.files} path={target && joinPath(state.path, target.name)} entry={target} name={target && displayName(target, opts.showExtensions)} selected={sel.names.size} tick={tick} />
+          </>
+        )}
       </div>
       <StatusBar fields={[{ text: status.count, fill: true }, { text: status.size, width: 110 }]} />
-      {dialog === 'options' && <OptionsDialog ctx={ctx} opts={opts} onClose={() => setDialog(undefined)} />}
+      {dialog === 'options' && <OptionsDialog ctx={ctx} opts={opts} preview={preview} onClose={() => setDialog(undefined)} />}
       {dialog === 'about' && <AboutDialog onClose={() => setDialog(undefined)} />}
     </div>
   );

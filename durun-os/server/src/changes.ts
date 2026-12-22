@@ -1,9 +1,10 @@
 // 会話の作業フォルダの変更を git から読む。読むたびに作り直し、表にも資源にも持たない。
-// 比べる相手は作業ツリーと HEAD か、既定のブランチとの分岐点（GitHub の PR が見せる範囲に、まだコミットしていない分を足したもの）。
+// 比べる相手は作業ツリーと HEAD か、既定のブランチとの分岐点（GitHub の PR が見せる範囲に、まだコミットしていない分を足したもの）。会話が範囲を決めて頼んだレビューでは、コミットどうしを比べる。
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runGit } from '@durun-os/claude-link/platform';
-import type { ChangedFile, ChangeSet, DiffBase, DiffHunk, DiffLine, FileDiff, FileStatus } from '@durun-os/sdk/changes';
+import type { ChangedFile, ChangeSet, DiffHunk, DiffLine, DiffRange, DiffTarget, FileDiff, FileStatus } from '@durun-os/sdk/changes';
+import { EMPTY_TREE, parseRange, rangeLabel, resolveRange } from './changeRange.ts';
 
 /** git を作業フォルダで実行して標準出力を返す。テストは差し替えずに本物の git を使う。 */
 export type Git = (cwd: string, args: string[]) => Promise<string>;
@@ -12,8 +13,6 @@ export type Git = (cwd: string, args: string[]) => Promise<string>;
 const MAX_LINES = 5000;
 /** 追加したファイルの行を数えるのは、この大きさまで。 */
 const MAX_UNTRACKED_BYTES = 2 * 1024 * 1024;
-/** 空の木。コミットの無いリポジトリで HEAD の代わりに比べる。 */
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 /** 既定のブランチの候補。origin/HEAD が無いときに順に探す。worktree では手元の main が古いことが多いので origin を先に見る。 */
 const DEFAULT_BRANCHES = ['origin/main', 'origin/master', 'main', 'master'];
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '-M'];
@@ -129,8 +128,14 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
     return undefined;
   };
 
-  /** 比べる相手のコミットと名前。決められなければ理由を返す。 */
-  const resolveBase = async (root: string, base: DiffBase): Promise<{ commit: string; label: string; real: boolean } | { error: string }> => {
+  type Base = { commit: string; label: string; real: boolean; to?: string };
+
+  /** 比べる相手のコミットと名前。to は範囲の終わりのコミットで、無ければ作業ツリーと比べる。決められなければ理由を返す。 */
+  const resolveBase = async (root: string, base: DiffTarget): Promise<Base | { error: string }> => {
+    if (base !== 'head' && base !== 'branch') {
+      const range = parseRange(base);
+      return range ? { commit: range.base, to: range.to, label: await rangeLabel(tryGit, root, range), real: range.base !== EMPTY_TREE } : { error: '範囲の書き方が違います' };
+    }
     const head = await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
     if (base === 'head') return head ? { commit: head, label: 'HEAD', real: true } : { commit: EMPTY_TREE, label: 'HEAD（コミットなし）', real: false };
     if (!head) return { error: 'まだコミットがありません' };
@@ -155,12 +160,13 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
     );
   };
 
-  type Resolved = { root: string; commit: string; set: ChangeSet };
+  /** between は git diff に渡す、比べる相手と、範囲ならその終わり。 */
+  type Resolved = { root: string; between: string[]; set: ChangeSet };
 
-  const load = async (conversation: string, base: DiffBase): Promise<Resolved | undefined> => {
+  const load = async (conversation: string, base: DiffTarget): Promise<Resolved | undefined> => {
     const cwd = deps.cwdOf(conversation);
     if (cwd === undefined) return undefined;
-    const empty = (error: string, root = cwd): Resolved => ({ root, commit: '', set: { conversation, root, base, baseLabel: '', files: [], error } });
+    const empty = (error: string, root = cwd): Resolved => ({ root, between: [], set: { conversation, root, base, baseLabel: '', files: [], error } });
     let root: string;
     try {
       root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim();
@@ -169,25 +175,26 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
     }
     const b = await resolveBase(root, base);
     if ('error' in b) return empty(b.error, root);
+    const between = [b.commit, ...(b.to ? [b.to] : [])];
     try {
-      const [names, nums, added] = await Promise.all([git(root, ['diff', ...DIFF_FLAGS, '--name-status', '-z', b.commit]), git(root, ['diff', ...DIFF_FLAGS, '--numstat', '-z', b.commit]), untracked(root)]);
+      const [names, nums, added] = await Promise.all([git(root, ['diff', ...DIFF_FLAGS, '--name-status', '-z', ...between, '--']), git(root, ['diff', ...DIFF_FLAGS, '--numstat', '-z', ...between, '--']), b.to ? [] : untracked(root)]);
       const counts = parseNumstat(nums);
       const tracked = parseNameStatus(names).map((r): ChangedFile => {
         const c = counts.get(r.path);
         return { ...r, additions: c?.additions ?? 0, deletions: c?.deletions ?? 0, ...(c?.binary ? { binary: true } : {}) };
       });
       const files = [...tracked, ...added].sort((x, y) => x.path.localeCompare(y.path));
-      return { root, commit: b.commit, set: { conversation, root, base, baseLabel: b.label, ...(b.real ? { baseCommit: b.commit } : {}), files } };
+      return { root, between, set: { conversation, root, base, baseLabel: b.label, ...(b.real ? { baseCommit: b.commit } : {}), files } };
     } catch (e) {
       return empty(`差分を読めませんでした（${errorText(e)}）`, root);
     }
   };
 
   /** 会話が無ければ undefined。 */
-  const list = async (conversation: string, base: DiffBase): Promise<ChangeSet | undefined> => (await load(conversation, base))?.set;
+  const list = async (conversation: string, base: DiffTarget): Promise<ChangeSet | undefined> => (await load(conversation, base))?.set;
 
   /** 一覧に載っているファイルだけを読む。会話が無ければ undefined、一覧に無ければ UnknownFile。 */
-  const file = async (conversation: string, base: DiffBase, path: string): Promise<FileDiff | undefined> => {
+  const file = async (conversation: string, base: DiffTarget, path: string): Promise<FileDiff | undefined> => {
     const r = await load(conversation, base);
     if (!r) return undefined;
     const f = r.set.files.find((x) => x.path === path);
@@ -199,12 +206,20 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
       const shown = lines.slice(0, MAX_LINES).map((text, i): DiffLine => ({ kind: 'add', text, new: i + 1 }));
       return { ...head, binary: false, hunks: shown.length ? [{ header: `@@ -0,0 +1,${lines.length} @@`, lines: shown }] : [], ...(lines.length > MAX_LINES ? { truncated: true } : {}) };
     }
-    const out = await git(r.root, ['diff', ...DIFF_FLAGS, '-U3', r.commit, '--', ...(f.oldPath ? [f.oldPath] : []), f.path]);
+    const out = await git(r.root, ['diff', ...DIFF_FLAGS, '-U3', ...r.between, '--', ...(f.oldPath ? [f.oldPath] : []), f.path]);
     const parsed = parseUnified(out);
     return { ...head, binary: parsed.binary || f.binary === true, hunks: parsed.hunks, ...(parsed.truncated ? { truncated: true } : {}) };
   };
 
-  return { list, file };
+  /** 会話から届いた from と to を範囲に替える。どちらのコミットも範囲に含める。決められなければ理由を投げる。 */
+  const range = async (conversation: string, from: string, to: string): Promise<DiffRange> => {
+    const cwd = deps.cwdOf(conversation);
+    const root = cwd === undefined ? undefined : await tryGit(cwd, ['rev-parse', '--show-toplevel']);
+    if (!root) throw new Error('作業フォルダが git のリポジトリではありません。');
+    return resolveRange(tryGit, root, from, to);
+  };
+
+  return { list, file, range };
 };
 
 export type Changes = ReturnType<typeof createChanges>;
