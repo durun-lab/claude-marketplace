@@ -1,5 +1,5 @@
 // 資源 contexts と context/<id> の差分の当て方。素の TS で書き、画面から分けて試す。
-import type { Context, ContextNote, ContextNoteKind, ContextPatch, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
+import type { Context, ContextAbout, ContextNote, ContextNoteKind, ContextPatch, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
 
 /** 今ある行はその場で置き換え、新しい行は後ろに足す。並びは足された順のまま。 */
 const applyRows = <T, K>(rows: T[], p: ListPatch<T, K> | undefined, key: (t: T) => K): T[] => {
@@ -23,6 +23,15 @@ export const applyContext = (c: Context, p: ContextPatch): Context => ({
   notes: p.notes ? [...c.notes, ...p.notes.append] : c.notes,
   handovers: p.handovers ? [...c.handovers, ...p.handovers.append] : c.handovers,
 });
+
+/** 欄の値から、変えた項目だけを返す。何も変えていなければ undefined。開いた後に会話が変えた項目は、触らなければ上書きしない。 */
+export const aboutChange = (before: Required<ContextAbout>, after: Required<ContextAbout>): ContextAbout | undefined => {
+  const change: ContextAbout = {
+    ...(after.name.trim() === before.name.trim() ? {} : { name: after.name }),
+    ...(after.goal.trim() === before.goal.trim() ? {} : { goal: after.goal }),
+  };
+  return Object.keys(change).length ? change : undefined;
+};
 
 /** 選ぶ欄の並び。閉じたコンテキストは後ろにまとめ、名前に印を添える。 */
 export const contextOptions = (list: ContextSummary[], selected: string): { value: string; label: string }[] => [

@@ -16,6 +16,22 @@ export const contextResource = (id: ContextId): string => `${CONTEXT_PREFIX}${id
 /** 中身が変わったことの知らせ。中身は資源で読み直させる。 */
 export const CONTEXT_CHANGED = 'context.changed';
 
+// 名前は窓の見出しに、目的は要約と会話の最初の発言に載るので、長さに限りを置く。
+export const NAME_MAX = 100;
+export const GOAL_MAX = 1000;
+
+/** 命令と HTTP の引数は何が来るか分からないので、型を確かめてそろえる。名前は 1 行にし、目的は空にすると消える。 */
+export const parseAbout = (args: Record<string, unknown>): { name?: string; goal?: string } => {
+  const { name, goal } = args;
+  if (name === undefined && goal === undefined) throw new Error('name か goal を渡してください。');
+  if ((name !== undefined && typeof name !== 'string') || (goal !== undefined && typeof goal !== 'string')) throw new Error('name と goal は文字列で渡してください。');
+  const about = { ...(name === undefined ? {} : { name: name.replace(/\s+/g, ' ').trim() }), ...(goal === undefined ? {} : { goal: goal.replace(/\r\n?/g, '\n').trim() }) };
+  if (about.name === '') throw new Error('名前は空にできません。');
+  if ((about.name?.length ?? 0) > NAME_MAX) throw new Error(`名前は ${NAME_MAX} 文字までです。`);
+  if ((about.goal?.length ?? 0) > GOAL_MAX) throw new Error(`目的は ${GOAL_MAX} 文字までです。`);
+  return about;
+};
+
 /** 資料の本文の置き場所。id は表に書いたものだけを渡す。 */
 export type DocFiles = { write: (context: ContextId, ref: string, body: string) => void; read: (context: ContextId, ref: string) => string | undefined };
 
@@ -128,6 +144,18 @@ export const createContexts = (opts: Options) => {
     return summaryOf(store.get(id) as ContextRow);
   };
 
+  /** 名前と目的を変える。渡した項目だけを変え、同じ値なら差分も知らせも流さない。無いコンテキストなら undefined。 */
+  const update = (id: ContextId, args: Record<string, unknown>): ContextSummary | undefined => {
+    const row = store.get(id);
+    if (!row) return undefined;
+    const { name = row.name, goal = row.goal } = parseAbout(args);
+    if (name !== row.name || goal !== row.goal) {
+      store.setAbout(id, name, goal, now());
+      publish(id, { goal });
+    }
+    return summaryOf(store.get(id) as ContextRow);
+  };
+
   const doc = (context: ContextId, refId: string): ContextDoc | undefined => {
     const row = store.ref(refId);
     if (row?.context !== context) return undefined;
@@ -226,6 +254,7 @@ export const createContexts = (opts: Options) => {
     attach,
     addDoc,
     setState,
+    update,
     doc,
     handOver,
     forget,
