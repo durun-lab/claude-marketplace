@@ -1,6 +1,6 @@
 # コンテキストの設計
 
-1 つの仕事に属する会話・資料・タスク・メモ・外の参照を束ねる「コンテキスト」の設計。「実装の順番」の 1（縦に通す 1 本）まで実装した。人間が決めたことは末尾の節にまとめた。
+1 つの仕事に属する会話・資料・タスク・メモ・外の参照を束ねる「コンテキスト」の設計。「実装の順番」の 1（縦に通す 1 本）と、2 の単位のうち表で「済」のものまで実装した。人間が決めたことは末尾の節にまとめた。
 
 用語は `glossary.md` に従い、利用者に見える単位を「会話」、Claude Code のプロセスや session id を「セッション」と書く。Claude の「コンテキストウィンドウ」は省かずにそう書き、「コンテキスト」だけではこの文書の束を指す（「用語」の節）。
 
@@ -122,16 +122,15 @@ sequenceDiagram
   participant A as 会話 1
   participant B as 会話 2
   participant C as 会話 1 の次
-  H->>M: コンテキストを作る
-  M->>S: create
   H->>M: 会話を始める
-  M->>S: start（コンテキストの id つき）
+  M->>S: start
+  Note over S: 会話 1 つのコンテキストを作る
   S->>A: 起動する
   A->>S: durun-os context open（資料）
   S->>M: Intent（context つき）
   Note over M: 同じコンテキストの葉の隣に開く
-  H->>M: 2 つ目の会話を足す
-  S->>B: 起動し、要約を最初の発言で渡す
+  A->>S: durun-os context start（2 つ目の会話）
+  S->>B: 起動し、依頼と要約を最初の発言で渡す
   B->>S: durun-os context claim-task
   B->>S: durun-os context tell
   S->>A: 送信の列から届ける
@@ -144,9 +143,11 @@ sequenceDiagram
   S->>C: 起動し、最初の発言を送る
   Note over M: 会話 1 の葉を、会話 1 の次に替える
   H->>M: 閉じる
+  M->>S: close
   Note over M: 葉を外し、配置をしまう
   Note over B,C: 会話は動いたまま
   H->>M: 開き直す
+  M->>S: reopen
   Note over M: 配置を戻す
 ```
 
@@ -159,10 +160,11 @@ sequenceDiagram
 
 | とき | 動き |
 |---|---|
-| 閉じる | メインが、そのコンテキストの葉を木から外し、配置（部分木と置き場所、デスクトップ）をしまう。サーバーはコンテキストの状態を `closed` にする。会話のプロセスには触れない |
+| 閉じる | サーバーがコンテキストの状態を `closed` にし、通ったらメインがそのコンテキストの葉を木から外して、配置（部分木と置き場所、デスクトップ）をしまう。アプリ「コンテキスト」の葉も一緒に消える。会話のプロセスには触れない |
 | 閉じている間 | 会話は動き続ける。確認待ちと、作業を終えた知らせは通知で出る。会話が `durun-os context open` を呼ぶと、資料の列には足すが、葉は開かない |
-| 開き直す | メインが、しまった配置を元のデスクトップに戻す（デスクトップが無くなっていれば今のデスクトップ）。葉は Intent から開き直り、会話の葉は今の履歴を読み込む。閉じている間に引き継いだ会話の葉は、次の会話に替える。閉じている間に増えた資料は、アプリ「コンテキスト」の「資料」に出るだけで、葉は開かない |
-| 通知から開く | 閉じているコンテキストの会話を通知から開くと、コンテキストを開き直す |
+| 開き直す | メインが、しまった配置を元の場所に戻す。元の場所が無ければ、親の枝、隣の葉、元のデスクトップ、今のデスクトップの順で探す。葉は Intent から開き直り、会話の葉は今の履歴を読み込む。閉じている間に引き継いだ会話の葉は、次の会話に替える。閉じている間に増えた資料は、アプリ「コンテキスト」の「資料」に出るだけで、葉は開かない |
+| 通知から開く | 閉じているコンテキストの会話を通知から開くと、コンテキストを開き直してから会話を出す |
+| undo と redo | 閉じるも開き直すも 1 回で戻せる。メインがサーバーの状態も木に合わせる |
 
 しまった配置が無いとき（壊れて読めないときなど）は、動いている会話とアプリ「コンテキスト」を並べて開く。
 
@@ -186,7 +188,7 @@ sequenceDiagram
 | 同じコンテキストのほかの会話 | 題名、役割、作業ディレクトリ |
 | 前の会話の履歴 | 載せない。`durun-os context history` で読めると書く |
 
-引き継ぎ書を書けないとき（コンテキストウィンドウが尽きて発言を受け付けない、プロセスが落ちた）は、引き継ぎ書なしで渡す。そのときも困らないよう、メモと決めたことをふだんからコンテキストに書かせる。書かせる指示は、会話の最初の発言に入れる。
+引き継ぎ書を書けないとき（コンテキストウィンドウが尽きて発言を受け付けない、プロセスが落ちた）は、引き継ぎ書なしで渡す。そのときも困らないよう、メモと決めたことをふだんからコンテキストに書かせる。書かせる指示は、MCP の `initialize` の `instructions` に載せる。
 
 ### 始める人
 
@@ -199,7 +201,7 @@ sequenceDiagram
 
 残量は表示だけに使う。引き継ぎのきっかけにも、知らせにも使わない。始めるのは人間か会話自身だけである。
 
-残量は、読める手段があれば会話の値にコンテキストウィンドウの使用量として足し、無ければ出さない。測るためだけの起動や statusline の追加はしない（「環境に置くもの」）。
+残量は、読める手段があれば会話の値にコンテキストウィンドウの使用量として足し、無ければ出さない。測るためだけの起動や statusline の追加はしない（「環境に置くもの」）。分母は自動 compact が走る位置で、出るのは動いている持つセッションだけになる（「実装で決めたこと（カ 残量と会話の欄）」）。
 
 ### 手順
 
@@ -254,7 +256,7 @@ fork と引き継ぎは、どちらも新しい会話を作り `origin` で元�
 | 会話どうしの発言 | `durun-os context tell` が相手の送信の列に入れる。送り手は `agent` と会話の id |
 | 履歴 | 共有しない。読みたいときは `durun-os context history` で相手の履歴を読む |
 
-2 つ目の会話を足すときは、サーバーが最初の発言にコンテキストの要約を載せる。引き継ぎで渡すものと同じ組み立てを使う。
+2 つ目の会話を足すときは、サーバーが最初の発言にコンテキストの要約を載せる。材料の組み立ては `show` と同じで（`contextSummary.ts`）、引き継ぎで渡すものにも使う。
 
 ほかのコンテキストは、読むことだけを許す。`list` で一覧を、`show` と `history` にコンテキストの id を渡して中身を読める。書く操作（資料・タスク・メモ・担当・`tell`・`start`・`handover`）は、自分のコンテキストにだけ効く。
 
@@ -264,7 +266,7 @@ fork と引き継ぎは、どちらも新しい会話を作り `origin` で元�
 |---|---|---|
 | コンテキストの中身 | サーバーが 1 つの口で順に当てる。タスクと参照の担当は、空のときだけ取れる | agent teams のタスクの取り合い |
 | 同じ PR・同じブランチ | 外の参照に担当の会話を 1 つ決める。担当でない会話がその参照のタスクを進行中にしようとしたら断り、担当へ `tell` するよう理由を返す。担当が始めた会話は進めてよい | durun-dashboard の `ownerOf`・`ownedElsewhere`・`actsFor` |
-| 同じファイル（同じ作業ディレクトリ） | 知らせるだけにする。同じ作業ディレクトリで動く会話が 2 つになったら、アプリ「コンテキスト」の「会話」に印を出し、足した会話の最初の発言にも相手の会話を書く。worktree で分けるかは、始める人が作業ディレクトリで選ぶ | agent teams の注意書き（ファイルの持ち主を分ける） |
+| 同じファイル（同じ作業ディレクトリ） | 知らせるだけにする。同じ作業ディレクトリで動く会話が 2 つになったら、`show` と `start` の答えと、足した会話の最初の発言に相手の会話を書く。アプリ「コンテキスト」の印はまだ無い。worktree で分けるかは、始める人が作業ディレクトリで選ぶ | agent teams の注意書き（ファイルの持ち主を分ける） |
 | 同じ会話ログ | コンテキストでは扱わない。書き手を会話ごとに 1 つにする今の決まりのまま | session-sdk.md の「書き手」 |
 
 ### 「セッションの交通整理」との関係
@@ -286,13 +288,13 @@ design.md の「セッションの交通整理」は、1 つの会話への送�
 
 | 欄 | 出すもの |
 |---|---|
-| 会話 | 題名、状態、役割、残量。同じ作業ディレクトリの印。引き継ぎ済みの会話は下に分ける |
+| 会話 | 題名、状態、残量。役割と同じ作業ディレクトリの印はまだ出していない。引き継ぎ済みの会話は下に分ける |
 | タスク | 木、状態、担当 |
 | 資料 | 題名。押すと葉を開く |
-| リンク | PR・JIRA などの外の参照。状態と担当 |
+| リンク | PR・JIRA などの外の参照。題名と担当（PR や JIRA の状態は出していない） |
 | メモ | 決めたことを先に、メモを後に |
 
-操作は「引き継ぐ」「会話を足す」「閉じる」の 3 つ。説明は項目名に混ぜず、`help` に書く。
+操作は「引き継ぐ」「会話を足す」「閉じる」「開き直す」。画面にあるのは「閉じる」「開き直す」で、会話を足すのは命令 `context start` から行う。説明は項目名に混ぜず、`help` に書く。
 
 ## API の骨格
 
@@ -306,9 +308,9 @@ export type ContextTaskId = string;
 /** 資源 contexts の 1 行。一覧とタスクバーに使う。closed は窓を片付けただけで、会話は動いている。 */
 export type ContextSummary = {
   id: ContextId; name: string; state: 'open' | 'closed';
-  /** 引き継ぎ済みの会話は含めない。 */
   conversations: ConversationId[];
-  tasks: { completed: number; total: number };
+  /** タスクの進み具合。中身の列 tasks と名前を分ける。 */
+  progress: { completed: number; total: number };
   updatedAt: number;
 };
 
@@ -319,18 +321,13 @@ export type Context = ContextSummary & {
   refs: ContextRef[];
   tasks: ContextTask[];
   notes: ContextNote[];
-  handovers: Handover[];
 };
 
-export type ContextMember = {
-  conversation: ConversationId; role?: string; startedBy: Sender; joinedAt: number;
-  /** 引き継ぎでつながる前と次の会話。次がある会話は止まっていて、leftAt を持つ。 */
-  replaces?: ConversationId; replacedBy?: ConversationId; leftAt?: number;
-};
+export type ContextMember = { conversation: ConversationId; role?: string; startedBy: Sender; joinedAt: number };
 /** 資料（doc）と外の参照（link）。どちらも Intent で開く。持ち主はコンテキスト。 */
 export type ContextRef = {
   id: ContextRefId; kind: 'doc' | 'link'; intent: Intent; title: string;
-  /** 外の参照の担当。空のときだけ取れる。引き継ぎで次の会話に移る。 */
+  /** 外の参照の担当。空のときだけ取れる。 */
   owner?: ConversationId;
   addedBy: Sender; addedAt: number;
 };
@@ -340,34 +337,40 @@ export type ContextTask = {
   assignee?: ConversationId;
 };
 export type ContextNote = { id: string; kind: 'note' | 'decision'; text: string; by: Sender; at: number };
-export type Handover = { id: string; from: ConversationId; to: ConversationId; note?: string; startedBy: Sender; at: number };
 
 /** capability contexts。読むだけ。ほかのコンテキストも読める。 */
 export type ContextsHost = {
   list: () => Promise<ContextSummary[]>;
-  watch: (w: ResourceWatcher<ContextSummary[], { upsert: ContextSummary[]; remove: ContextId[] }>) => void;
+  watch: (w: ResourceWatcher<ContextSummary[], ContextsPatch>) => void;
   read: (id: ContextId) => Promise<Context>;
   watchOne: (id: ContextId, w: ResourceWatcher<Context, ContextPatch>) => void;
+  /** 資料の本文を読む。 */
+  doc: (id: ContextId, ref: ContextRefId) => Promise<ContextDoc>;
 };
 
-/** capability contexts.control。書く操作を足す。 */
+/** capability contexts.control。書く操作。 */
 export type ContextsControl = {
-  create: (opts: { name: string; goal?: string }) => Promise<Context>;
-  update: (id: ContextId, patch: { name?: string; goal?: string }) => Promise<void>;
-  /** 状態だけを変える。会話は止めない。窓を片付けて戻すのはメイン。 */
+  /** 窓を片付けて配置をしまう。会話は止めない。 */
   close: (id: ContextId) => Promise<void>;
+  /** しまった配置を戻す。 */
   reopen: (id: ContextId) => Promise<void>;
-  /** コンテキストの中で会話を始める。最初の発言に要約が載る。 */
-  start: (id: ContextId, opts: StartOptions & { role?: string }) => Promise<Conversation>;
-  move: (conversation: ConversationId, to: ContextId) => Promise<void>;
-  addRef: (id: ContextId, ref: { kind: 'doc' | 'link'; intent: Intent; title: string }) => Promise<ContextRef>;
-  removeRef: (id: ContextId, ref: ContextRefId) => Promise<void>;
-  setOwner: (id: ContextId, ref: ContextRefId, owner: ConversationId | undefined) => Promise<void>;
-  setTasks: (id: ContextId, tasks: Partial<ContextTask>[]) => Promise<ContextTask[]>;
-  note: (id: ContextId, note: { kind: 'note' | 'decision'; text: string }) => Promise<void>;
-  /** 新しい会話を立てて渡し、前の会話を止める。戻り値の to が次の会話。 */
-  handover: (conversation: ConversationId, opts?: { note?: string }) => Promise<Handover>;
 };
+```
+
+設計にあって、まだ型に無いもの。
+
+- `ContextsControl` の、画面から書く操作。`create`・`update`（名前と目的）・`start`・`move`・`addRef`・`removeRef`・`setOwner`・`setTasks`・`note`。会話を足す・タスク・メモ・担当は命令から書ける。
+- 引き継ぎの型と操作。
+
+```ts
+// ContextSummary の conversations は、引き継ぎ済みの会話を含めない。
+// ContextMember に足す。引き継ぎでつながる前と次の会話。次がある会話は止まっていて、leftAt を持つ。
+replaces?: ConversationId; replacedBy?: ConversationId; leftAt?: number;
+// Context に足す。
+handovers: Handover[];
+export type Handover = { id: string; from: ConversationId; to: ConversationId; note?: string; startedBy: Sender; at: number };
+// ContextsControl に足す。新しい会話を立てて渡し、前の会話を止める。戻り値の to が次の会話。
+handover: (conversation: ConversationId, opts?: { note?: string }) => Promise<Handover>;
 ```
 
 既にある型へ足すもの。
@@ -376,16 +379,16 @@ export type ContextsControl = {
 |---|---|
 | `Intent` | `context?: ContextId`。葉がどのコンテキストのものかを示す。`open` に渡すと、同じコンテキストの葉の隣に開く |
 | `Conversation` | `context: ContextId` と、コンテキストウィンドウの使用量 `contextWindow?: { used: number; size: number }` |
-| `Conversation` の `origin.kind` | `handover`。次の会話が、前の会話と最後の項目を指す |
-| `Op`（`Can` のキー） | `handover`。断る理由（ターンの途中、確認待ち、見るだけの会話、引き継ぎ済み）を値で配る。引き継ぎ済みの会話は `send` と `resume` も理由つきで断る |
-| `Capability` | `contexts`、`contexts.control` |
+| `Conversation` の `origin.kind` | `handover`。次の会話が、前の会話と最後の項目を指す（引き継ぎで足す） |
+| `Op`（`Can` のキー） | `handover`。断る理由（ターンの途中、確認待ち、見るだけの会話、引き継ぎ済み）を値で配る。引き継ぎ済みの会話は `send` と `resume` も理由つきで断る（引き継ぎで足す） |
+| `Capability` | `contexts`、`contexts.control`、`open` |
 
 ### 資源とイベント
 
 | 資源 | 全量 | 差分 |
 |---|---|---|
 | `contexts` | `ContextSummary[]` | `{upsert, remove}` |
-| `context/<id>` | `Context` | 列ごとの `{upsert, remove}`（メモと引き継ぎの記録は `append`） |
+| `context/<id>` | `Context` | `summary` は丸ごと置き換え、列ごとの `{upsert, remove}`。メモは `{append}`（引き継ぎの記録も `append`） |
 
 どちらも今の資源と同じく rev を持ち、版が飛んだら全量を取り直す。変わるとイベント `context.changed` を流す。引き継ぎと、会話が属するコンテキストの替わりは、`conversations` の差分にも出る。
 
@@ -393,22 +396,22 @@ export type ContextsControl = {
 
 範囲は `context`。アプリ「コンテキスト」の id と同じ名前にして、範囲の決まり（アプリの id か `os`）を守る。答えるのはサーバーで、葉が起きていなくても、コンテキストが閉じていても呼べる（`browser` の命令をメインが答えるのと同じ扱い）。
 
-| 操作 | すること | ほかのコンテキスト | durun-dashboard で当たるもの |
-|---|---|---|---|
-| `list` | コンテキストの一覧を読む | 読める | — |
-| `show` | 要約を読む（名前、目的、会話、タスク、資料の題名、決めたこと） | 読める | `list_sessions`・`list_tasks`・`ticket_sessions` |
-| `history` | 会話の履歴を読む。引き継いだ前の会話も読める | 読める | — |
-| `open` | 資料を足して葉を開く。本文かファイルか URL を渡す | 断る | `present` |
-| `link` | 外の参照を足す。担当を取る | 断る | `set_task` の jira、バッジ |
-| `set-tasks` | タスクを足す・変える | 断る | `create_tasks`・`update_tasks` |
-| `claim-task` | 担当が空のタスクを取る | 断る | — |
-| `note` | メモか決めたことを書く | 断る | — |
-| `tell` | 会話へ発言を送る | 断る | `send_to_session` |
-| `start` | 会話を足す | 断る | `start_session` |
-| `handover` | 自分の引き継ぎを始める。引き継ぎ書を渡す | — | — |
-| `rename` | 名前と目的を変える | 断る | `set_task` の theme と title |
+| 操作 | 引数 | すること | ほかのコンテキスト | durun-dashboard で当たるもの |
+|---|---|---|---|---|
+| `list` | — | コンテキストの一覧を読む | 読める | — |
+| `show` | `context` | 要約を読む。`name`・`goal`・`state`・`conversations`（題名、役割、状態、作業フォルダ、自分かどうか）・`sharedCwd`・`docs`・`links`（URL と担当）・`progress`・`tasks`・`decisions`・`notes` | 読める | `list_sessions`・`list_tasks`・`ticket_sessions` |
+| `history` | `conversation`、`limit`、`before` | 会話の発言を読む。引き継いだ前の会話も読める | 読める | — |
+| `open` | `title`、`body` | 本文を資料として足して葉を開く | 断る | `present` |
+| `link` | `url`、`title`、`claim` | 外の参照を足す。担当を取る | 断る | `set_task` の jira、バッジ |
+| `set-tasks` | `tasks` | タスクを足す・変える | 断る | `create_tasks`・`update_tasks` |
+| `claim-task` | `task` | 担当が空のタスクを取る | 断る | — |
+| `note` | `text`、`kind` | メモか決めたことを書く | 断る | — |
+| `tell` | `conversation`、`text` | 会話へ発言を送る | 断る | `send_to_session` |
+| `start` | `prompt`、`role`、`cwd`、`model`、`permissionMode` | 会話を足す | 断る | `start_session` |
+| `handover`（まだ無い） | 引き継ぎ書 | 自分の引き継ぎを始める | — | — |
+| `rename`（まだ無い） | 名前、目的 | 名前と目的を変える | 断る | `set_task` の theme と title |
 
-呼び手の会話は MCP の URL に入れた会話の id で決め、書く操作はその会話のコンテキストにだけ通す。つなぐのは durun-os が起動して持つセッションだけにした（「実装で決めたこと」）。
+呼び手の会話は MCP の URL に入れた会話の id で決め、書く操作はその会話のコンテキストにだけ通す。つなぐのは durun-os が起動して持つセッションだけにした（「実装で決めたこと（1 縦に通す 1 本）」）。
 
 ## 用語
 
@@ -420,12 +423,10 @@ export type ContextsControl = {
 | Claude が一度に読める量 | コンテキストウィンドウ（省かない。画面には出さない） | `contextWindow` |
 | その残り | 残量 | `contextWindow.size` から `contextWindow.used` を引いた値 |
 
-「コンテキスト」と「残量」は用語集（`glossary.md`）に足した。次の行は、実装のときに足す。
+「コンテキスト」「残量」「資料」「外の参照」は用語集（`glossary.md`）に足した。次の行は、実装のときに足す。
 
 | 用語 | 識別子 | 意味 |
 |---|---|---|
-| 資料 | `ContextRef`（`kind: 'doc'`） | コンテキストに属する、Intent で開けるもの。葉を閉じても残る |
-| 外の参照 | `ContextRef`（`kind: 'link'`） | PR・JIRA・URL。担当の会話を 1 つ持てる |
 | 引き継ぎ | `handover`、`Handover` | コンテキストウィンドウを使い果たした会話を止め、新しい会話を立てて同じ仕事を続けさせること。「引き取り」（`adopt`）とは別 |
 
 「引き継ぎ」と「引き取り」は字が近い。紛れるなら、画面の操作名を「引き継ぐ」から別の言い方に替える。
@@ -443,6 +444,7 @@ export type ContextsControl = {
 | 7 | 画面の呼び名 | 束は「コンテキスト」、残量は「残量」 | 用語 |
 | 8 | コンテキストを閉じたとき | 窓だけを片付け、会話は動かしたままにする | 閉じると開き直す |
 | 9 | ほかのコンテキスト | 読むのは許す。書くのは自分のコンテキストだけ | 共有するもの |
+| 10 | 残量の分母 | 自動 compact が走る位置。指揮役の推奨で進めてよいと決めた | 始める人 |
 
 3 に合わせて設計で決めたこと: 同じ会話の中で `/clear` して渡す形は持たず、引き継ぎの道を 1 つにする。前の会話は止めてコンテキストに残し、発言は断る。
 
@@ -451,6 +453,18 @@ export type ContextsControl = {
 
 1. 縦に通す 1 本。会話を始めると会話 1 つのコンテキストができ、会話が `durun-os context open` で本文を渡すと、葉が会話の隣に開き、アプリ「コンテキスト」の「資料」に載り、サーバーを起こし直しても残るまで。通るもの: sdk の型（`Context`、`ContextRef`、`Intent` の `context`）、表、資源 `contexts` と `context/<id>`、命令 `show` と `open`、`apps/context` の最小、資料を出す葉。
 2. 並べて作れるもの。1 で口が決まった後は、次の単位で別々に任せられる。
+
+| 単位 | 中身 | 触る場所 | 先に要るもの | main |
+|---|---|---|---|---|
+| ア タスク | 表、`set-tasks`・`claim-task`、画面の欄 | `server`、`apps/context` | 1 | 済（#418） |
+| イ メモ | 表、`note`、画面の欄、会話に書かせる指示 | `server`、`apps/context` | 1 | 済（#421） |
+| ウ 外の参照 | `link`、担当、断る理由、画面の欄 | `server`、`apps/context` | 1 | 済（#422） |
+| エ 会話を足す | `start`、`tell`、要約の組み立て、同じ作業ディレクトリの知らせ | `server` | 1 | 済（#423） |
+| オ 引き継ぎ | `handover`、引き継ぎ書、新しい会話と付け替え、前の会話の止め方と断る理由、最初の発言、葉の替わり | `server`、`apps/session-chat`、`apps/context` | ア、ウ、エ（付け替える相手と要約の組み立て） | — |
+| カ 残量 | 読める手段があれば使用量を会話の値に出し、会話の欄に表示する | `claude-link`、`server`、`apps/context` | 1 | 済（#419） |
+| キ 閉じる・開き直す | 葉を外して配置をしまう、戻す、閉じている間の `open` の扱い | `hosts/electron`、`system`、`server`、`apps/context` | 1 | 済（#420） |
+| ク 読む命令 | `list`、`history`、ほかのコンテキストの `show` | `server` | 1 | 済（#417） |
+| ケ タスクバー | 同じコンテキストのボタンを寄せる、まとめて前に出す | `shell` | 1 | — |
 
 ### 実装で決めたこと（1 縦に通す 1 本）
 
@@ -469,28 +483,100 @@ export type ContextsControl = {
 | 葉の置き場所 | 木のアクション `openIntent` が決める。近くに置く葉（`near`）があればその右、無ければ同じコンテキストの葉の右。同じコンテキストの葉は、Intent を出した会話（`by`）を出す葉を先にし、手前の葉、今のデスクトップと外の窓の葉の順で探す。見えないデスクトップには開かず、無ければ今のデスクトップに浮かせる | — |
 | 会話の葉のコンテキスト | アプリ「セッション」が、選んだ会話の `context` を葉の Intent に書く。target は会話の id のまま | — |
 | アプリから葉を開く口 | capability `open`（`ctx.host.open(intent)`）。この葉を `near` にして開く | design.md の capability `open` |
-| capability | `contexts` は読むだけ（一覧、中身、差分、資料の本文）。書く口（`contexts.control`）は、画面から書く単位で足す | — |
-| 型の範囲 | `Context` は会話（`members`）と資料（`refs`）だけを持つ。タスク・メモ・外の参照・引き継ぎの記録は、それぞれの単位で型と列を足す。`ContextSummary` の進み具合も単位アで足す（設計の骨格の `tasks` は中身の `tasks` と名前がぶつかるので、別の名前にする） | — |
-| 差分の形 | `contexts` は `{upsert, remove}`。`context/<id>` は `summary` を丸ごと置き換え、列（`members`・`refs`）は id ごとの `{upsert, remove}`。変わるたびにイベント `context.changed` を流す | — |
+| capability | `contexts` は読むだけ（一覧、中身、差分、資料の本文）。書く口は `contexts.control` に分ける | — |
+| 差分の形 | `contexts` は `{upsert, remove}`。`context/<id>` は `summary` を丸ごと置き換え、列（`members`・`refs`・`tasks`）は id ごとの `{upsert, remove}`、メモは `{append}`。変わるたびにイベント `context.changed` を流す | — |
 | 命令 | `show` は JSON で要約を返し、`context` を渡すとほかのコンテキストも読める。`open` は `title` と `body` を受け、呼び手の会話のコンテキストに資料を足してから葉を開かせる。ホストがいないなど葉を開けなくても、資料は残したまま成功で返す | — |
-| アプリ「コンテキスト」 | id は `context`。上に選ぶ欄、下に「資料」の一覧。押すと資料の葉をこの葉の隣に開く。範囲 `context` の命令はサーバーが答えるので、アプリは `commands` を持たない | — |
+| アプリ「コンテキスト」 | id は `context`。上に選ぶ欄、下に「画面」の節の欄。資料を押すと、その葉をこの葉の隣に開く。範囲 `context` の命令はサーバーが答えるので、アプリは `commands` を持たない | — |
 
+### 実装で決めたこと（ア タスク）
 
-| 単位 | 中身 | 触る場所 | 先に要るもの |
-|---|---|---|---|
-| ア タスク | 表、`set-tasks`・`claim-task`、画面の欄 | `server`、`apps/context` | 1 |
-| イ メモ | 表、`note`、画面の欄、最初の発言に書かせる指示 | `server`、`apps/context` | 1 |
-| ウ 外の参照 | `link`、担当、断る理由、画面の欄 | `server`、`apps/context` | 1 |
-| エ 会話を足す | `start`、`tell`、要約の組み立て、同じ作業ディレクトリの印 | `server`、`apps/context` | 1 |
-| オ 引き継ぎ | `handover`、引き継ぎ書、新しい会話と付け替え、前の会話の止め方と断る理由、最初の発言、葉の替わり | `server`、`apps/session-chat`、`apps/context` | ア、ウ、エ（付け替える相手と要約の組み立て） |
-| カ 残量 | 読める手段があれば使用量を会話の値に出し、会話の欄に表示する | `claude-link`、`server`、`apps/context` | 1 |
-| キ 閉じる・開き直す | 葉を外して配置をしまう、戻す、閉じている間の `open` の扱い | `hosts/electron`、`system`、`server` | 1 |
-| ク 読む命令 | `list`、`history`、ほかのコンテキストの `show` | `server` | 1 |
-| ケ タスクバー | 同じコンテキストのボタンを寄せる、まとめて前に出す | `shell` | 1 |
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 書き方 | `set-tasks` は配列をまとめて扱い、1 つでも断る理由があれば何も書かない。id が無ければ足し、あれば渡した項目だけを変える | durun-dashboard の `create_tasks`・`update_tasks` |
+| 指す先 | `parent`・`blockedBy` は同じコンテキストのタスク（循環は断る）、`ref` は同じコンテキストの資料か外の参照、`assignee` は同じコンテキストの会話 | — |
+| 担当 | ほかの会話が担当のタスクは、担当を変えられない。状態と題名は変えられる。`claim-task` は担当が空のときだけ取る | agent teams のタスクの取り合い |
+| ほかのコンテキスト | 書く命令に自分以外の `context` を渡すと断る | — |
+| 画面 | 欄「タスク」に木、状態、担当の会話の題名を出す。題名を引くために、アプリに capability `sessions` を持たせる | durun-dashboard のタスクの木 |
+
+タスクを消す操作は無く、`blockedBy` は待ち先が未完了でも進行中にでき、画面にも出さない。どうするかは Issue #426 で決める。
+
+### 実装で決めたこと（イ メモ）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 書き方 | メモは書き足すだけで、変えたり消したりしない。差分は `notes: { append }` | LangGraph の reducer（追記） |
+| 書かせる指示 | MCP の `initialize` の `instructions` に載せ、URL に会話の id がある呼び手（durun-os が起動して持つ会話）にだけ足す。最初の発言は人間の入力そのもので、発言なしで始める会話もあるため | MCP の `instructions` |
+| `show` | 決めたこと（`decisions`）とメモ（`notes`）を分けて返す。件数は絞らない | — |
+| 画面 | 欄「メモ」に、決めたことを先、メモを後に出す。画面から書く口は無い | — |
+
+指示が会話に届くことは、本物の claude では未確認（Issue #424）。指示の置き場所と `show` の件数は Issue #426 で決める。
+
+### 実装で決めたこと（ウ 外の参照と担当）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| URL | http と https だけ。`new URL().href` にそろえて比べ、同じコンテキストでは 2 行にしない | — |
+| 担当を取る | `link` は担当を取る（`claim: false` なら足すだけ）。同じ URL があれば担当が空のときだけ取り、ほかの会話が担当なら断って `context tell` を案内する | durun-dashboard の PR の担当 |
+| 進行中にする | 担当でない会話が、その参照のタスクを進行中にするのを断る。担当が始めた会話（その先で始めた会話を含む）は進められる（`startedBy` をたどる） | durun-dashboard の `ownedElsewhere`・`actsFor` |
+| 葉 | `link` は葉を開かない。欄「リンク」で押すと、ブラウザの葉で開く | — |
+| 表 | `context_refs` に `owner` の列を持つ。列が無い DB には、起動のときに足す | — |
+
+担当を外す命令と画面の操作（権威の `releaseRef` だけがある）、参照を消す口、別のコンテキストの同じ URL の知らせは無い。どうするかは Issue #426 で決める。
+
+### 実装で決めたこと（エ 会話を足す）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 引き継ぐ設定 | 作業フォルダ、モデル、権限、アカウントは、省くと呼び手と同じ。履歴は渡さない | durun-dashboard の `start_session`、Claude Code のサブエージェント |
+| 権限の上限 | 呼び手より広い権限は断る。durun-os のツールは確認なしで通るので、権限を広げる道にしないため | — |
+| 最初の発言 | 依頼、区切り、送り手、コンテキストの要約の順。題名が発言の頭から作られるため | — |
+| 要約の件数 | 要約の列は、それぞれ先頭から 30 行まで。残りは `show` で読ませる | — |
+| `tell` | 同じコンテキストの会話にだけ送り、送り手の題名と id を本文の頭に添える。作業中なら止めずに渡し、確認待ちなら答えの後に届き、止まっていれば起こす | durun-dashboard の `send_to_session` |
+| `/` で始まる依頼と発言 | スラッシュコマンドとして動かないよう、前に 1 行を置く | — |
+| 送り手 | 会話ログの行の uuid で送信の表の `sender` を引き、起こし直した後の履歴にも付ける | — |
+| 同じ作業フォルダ | 同じコンテキストの中だけを見て、止まった会話は数えない。`show` と `start` の答えと最初の発言で知らせる | agent teams の注意書き |
+
+モデルと権限の指定はメモリだけにあり、サーバーを起こし直すと消える。本物の claude では未確認（Issue #424）。会話を足す数と深さの上限、`tell` に人間の許可を求めるか、`cwd` を限るかは Issue #426 で決める。
+
+### 実装で決めたこと（カ 残量と会話の欄）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 分母 | 自動 compact が走る位置（SDK の `getContextUsage` の `autoCompactThreshold`）。残量 0% が、自動 compact の走る所になる | — |
+| 使用量 | `input + cache_creation + cache_read` の和 | Claude Code の statusline |
+| 尋ねる時 | 最初の応答と、ターンの終わりごと | — |
+| 値を消す時 | compact と clear の後、応答のモデルが替わったときは値を消し、次の応答で尋ね直す | — |
+| 出る会話 | 動いている持つセッション（待機中も含む）。起こし直しや引き取りの直後は次の応答まで出ない。止まった会話、見るだけの会話、端末で続けている会話、自動 compact を切った会話には出ない。`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` がある環境でも出さない（走る位置が答えに入らないため） | — |
+| 画面 | 欄「会話」に題名、状態、残量の割合を出し、マウスを載せるとトークン数を出す | 割合の丸め方は Claude Code の `remaining_percentage` |
+
+会話ログから出さないのは、自動 compact が走る位置が設定・環境変数・起動の引数で変わり、ログに残らないため。本物の claude では未確認（Issue #424）。
+
+### 実装で決めたこと（キ 閉じる・開き直す）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 片付ける範囲 | 中の葉が全部そのコンテキストのものである、いちばん大きい部分木。同じ枠のほかの葉は残す | — |
+| しまう場所 | 木の文書の `shelf`。起こし直しても残り、読めない分だけを捨てる | 外の窓の `outer` |
+| 戻し方 | 外した順に記録し、逆の順に戻す | — |
+| 順番 | サーバーの状態を先に変え、通ったら木を変える。食い違ったまま起き直したら、サーバーの状態に木を合わせる | — |
+| 画面 | アプリ「コンテキスト」に「閉じる」。閉じたコンテキストは選ぶ欄の後ろに「名前（閉じています）」で並べ、選んで「開き直す」 | Mylyn（無効にすると閉じ、有効にし直すと開き直る） |
+
+手触りと本物の claude が動いている間の動きは未確認（Issue #424、#425）。同じ枠を分け合う 2 つのコンテキストを両方閉じ、閉じた順に開き直すと、分割に戻らず重なって浮く。
+
+### 実装で決めたこと（ク 読む命令）
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 履歴の読み | 画面の履歴の読み（`history.page`）を使い、claude を起動しない | — |
+| 返すもの | 発言（誰か、本文、時刻。人間以外は送り手も）。ツールの呼び出しと結果、考えた内容は省く | — |
+| 件数 | `limit` は既定 30、最大 200。続きは `before` で読む | — |
+| 読める会話 | コンテキストに属する会話だけ。外の端末の見るだけのセッションは読ませない | — |
+
+1 件の本文の長さは切っていない。切るかは Issue #426 で決める。
 
 ### dashboard-parity との対応
 
-`dashboard-parity.md`（ブランチ `docs/durun-os-dashboard-parity`）の「セッション」の節の項目を、コンテキストで置き換わるもの、コンテキストの上に載るもの、会話だけで済むものに分ける。
+`dashboard-parity.md` の「セッション」の節の項目を、コンテキストで置き換わるもの、コンテキストの上に載るもの、会話だけで済むものに分ける。
 
 | 項目 | 分け方 | コンテキストでの形 |
 |---|---|---|
