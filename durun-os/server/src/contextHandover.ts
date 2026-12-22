@@ -194,6 +194,7 @@ export const createContextHandover = (deps: Deps) => {
       const p = pendings.get(id);
       if (p?.switching) throw new Refused('もう次の会話へ切り替えています');
       if (p) return void (p.note = note);
+      if (control.isMoving(id)) throw new Refused('引き取りか端末への受け渡しの途中です');
       checkLaunch(id);
       pendings.set(id, { startedBy: { kind: 'agent', id }, note, wasRunning: true });
       control.publish(id);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Driver, DriverEvent, LaunchOptions } from '@durun-os/claude-link/driver';
 import { type PlatformEnv, projectDirName, type SessionRecord } from '@durun-os/claude-link/platform';
@@ -326,5 +327,43 @@ test('引き取りの判定: 止まったのを見た直後に、別のプロセ
   // 判定の材料は session-check が読めるように残る。
   const why = (await s.call('GET', '/api/host/conversations/term/liveness')).body as { last: { records: { pid: number; alive: boolean }[] }[] };
   assert.deepEqual(why.last.map((x) => x.records.map((r) => [r.pid, r.alive])), [[[4242, true]], [[5353, true]]]);
+  s.service.close();
+});
+
+/** OS の端末へ渡せる、待機中の持つ会話。scanning は、止まり終えた後に端末のプロセスを探す間に 1 度呼ばれる。 */
+const releasing = async (s: ReturnType<typeof setup>, scanning: () => void) => {
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  writeLog(s.claude, s.dir, c.claudeSessionId, 'sdk-ts');
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/resume`)).status, 200);
+  s.launches[0].emit({ kind: 'init', claudeSessionId: c.claudeSessionId });
+  let scanned = false;
+  Object.defineProperty(s.state, 'resumers', { get: () => (scanned || ((scanned = true), scanning()), []) });
+  return { c, op: (name: string, body?: unknown) => s.call('POST', `/api/host/conversations/${c.id}/${name}`, body) };
+};
+
+test('端末で続ける: 止める間と端末のプロセスを探す間に届いた送信・再開・rewind は断り、SDK を起こさずに端末だけを開く', async () => {
+  const s = setup();
+  const during: Promise<{ status: number; body?: unknown }>[] = [];
+  const poke = () => during.push(r.op('send', { clientId: `k${during.length}`, text: 'x' }), r.op('resume'), r.op('rewind', { to: 'u', files: true, as: 'inPlace' }));
+  const r = await releasing(s, poke);
+  const done = r.op('release', { to: 'external' });
+  poke();
+  assert.equal((await done).status, 200);
+  assert.equal(during.length, 6);
+  for (const d of await Promise.all(during)) assert.match(JSON.stringify(d), /"status":409.*途中です/);
+  assert.deepEqual(s.log, ['launch', 'close', 'exit', 'open']);
+  s.service.close();
+});
+
+test('端末で続ける: 端末を開く直前に書き手がいれば、OS の端末を開かない', async () => {
+  const s = setup();
+  const r = await releasing(s, () => {
+    const db = new DatabaseSync(join(s.dir, 'data', 'conversations.db'));
+    db.prepare("INSERT INTO writers VALUES (?, 'sdk', NULL, 1, NULL)").run(r.c.id);
+    db.close();
+  });
+  for (const launcher of ['server', 'caller']) assert.deepEqual(await r.op('release', { to: 'external', launcher }), { status: 409, body: { error: '持つセッションが動いています' } });
+  assert.deepEqual(s.opened, []);
+  assert.equal((await s.list())[0].ownership, 'owned');
   s.service.close();
 });

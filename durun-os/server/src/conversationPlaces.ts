@@ -67,13 +67,14 @@ export const createConversationPlaces = ({ store, contexts, history, control, co
     archive: (id: string): Promise<void> => put(id, 'archive'),
     trash: (id: string): Promise<void> => put(id, 'trash'),
     /** 起動はしない。ただし、起こし直しの突き合わせで列に戻った発言があれば流す。 */
-    restore: (id: string): Promise<void> =>
-      control.exclusive(id, async () => {
+    restore: async (id: string): Promise<void> => {
+      await control.exclusive(id, async () => {
         requireCan(id, 'restore');
         store.takeBack(id);
         control.publish(id);
-        if (!store.place(id) && control.hasUnsent(id)) control.flush(id);
-      }),
+      });
+      if (!store.place(id) && control.hasUnsent(id)) control.flush(id);
+    },
     discard: (id: string): Promise<void> =>
       control.exclusive(id, async () => {
         requireCan(id, 'discard');

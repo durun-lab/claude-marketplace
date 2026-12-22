@@ -25,6 +25,8 @@ const EXIT_WAIT_MS = 5_000;
 
 /** OS の端末へ渡してから、端末の claude の記録が現れるまで待つ上限。過ぎたら端末は開かなかったとみなす。 */
 const TERMINAL_START_MS = 3_600_000;
+const MOVING = 'ほかの操作（引き取り、端末への受け渡し、アカウントの切り替え、発言の時点へ戻す操作、一覧から外す操作）の途中です';
+const CLOSING = 'プロセスが止まり終えるのを待っています';
 const STOPPED_BY_HUMAN = '止めました';
 /** 読めないセッション記録を読み直すまでの間。Claude Code が書き直し終えるのを待つ。 */
 const RECORD_REREAD_MS = 200;
@@ -71,8 +73,8 @@ export type HandoverFlow = {
 /** 会話を既にあるコンテキストに加えて始めるときの値。sender は始めた送り手。 */
 export type JoinOptions = { context: string; sender: Sender; title: string; role?: string };
 
-/** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。 */
-type Running = Live & { proc: OwnedProcess; resumedAt?: string };
+/** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。closing は止めるよう頼み、止まり終えるのを待っている間。 */
+type Running = Live & { proc: OwnedProcess; resumedAt?: string; closing?: true };
 
 type Deps = {
   store: ConversationStore;
@@ -163,8 +165,12 @@ export const createConversationsControl = (deps: Deps) => {
 
   /** 組み立ての後に結ぶ。結ぶまでは引き継ぎの途中の会話は無い。 */
   let flow: HandoverFlow = { pending: () => false, turnEnded: () => undefined };
+  /** 引き取り、端末で続ける、アカウントの切り替え、一覧から外す操作の最中の会話。同じ会話への 2 つ目の手続きは断る。値は、届いた送信を列で待たせるなら holds、断るなら refuses。 */
+  const handing = new Map<string, 'holds' | 'refuses'>();
   // 止める会話へ流すと次の会話に渡らないので、引き継ぎの途中の発言は列で待たせ、次の会話の列へ移す。
-  const holdReason = (id: string): string | undefined => placedReason(deps.store, id) ?? (flow.pending(id) ? `${HANDING_OVER}。次の会話に届きます` : blockedBy(id));
+  // 手続きの途中と止まり終える前に流すと、閉じかけのプロセスへ渡して失うか、手放した会話ログの書き手が 2 つになる。
+  const holdReason = (id: string): string | undefined =>
+    placedReason(deps.store, id) ?? (flow.pending(id) ? `${HANDING_OVER}。次の会話に届きます` : handing.has(id) ? MOVING : running.get(id)?.closing ? CLOSING : blockedBy(id));
 
   const handoverOf = (id: string): HandoverState | undefined => {
     const next = deps.contexts.latestOf(id);
@@ -256,6 +262,7 @@ export const createConversationsControl = (deps: Deps) => {
       if (compacted.delete(id)) return void deps.history.reload(id).catch(() => undefined).then(finish);
       return finish();
     }
+    const asked = running.get(id)?.closing === true;
     running.delete(id);
     // exit はプロセスが止まり終えた知らせなので、ここで書き手を none に戻す。
     writers.release(id, 'sdk');
@@ -266,7 +273,9 @@ export const createConversationsControl = (deps: Deps) => {
     // 流している途中だった発言は、引き継ぎの手続きが次の会話へ移すので、ここで failed にしない。
     if (handing) return flow.turnEnded(id);
     // サーバーを止めるときの exit は送信の失敗ではない。次の起動の突き合わせが拾う。
-    if (!closing) void settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
+    const settled = settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
+    // 頼んで止めた会話は、止まり終えるのを待たせていた送信で起こし直す。落ちた会話は、次の送信まで起こさない。
+    if (asked) void settled.then(() => !closing && flush(id));
   };
 
   /** 身元と上限は会話ではなくアカウントに覚える。上限が戻ったら、止めていた送信を流す。 */
@@ -408,6 +417,8 @@ export const createConversationsControl = (deps: Deps) => {
     const placed = placedReason(deps.store, id);
     if (placed) throw new Refused(placed);
     if (isReleased(deps.store, conv)) throw new Refused('端末で続けている会話です。引き取ると送れます');
+    // 手放した後の会話の列に残すと、引き取るまで届かない。
+    if (handing.get(id) === 'refuses') throw new Refused(MOVING);
     const next = handoverOf(id);
     if (next && 'next' in next) throw new Refused(handedOver(next.next));
     const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender, msg.attachments);
@@ -493,6 +504,7 @@ export const createConversationsControl = (deps: Deps) => {
   };
 
   const resume = (id: string): void => {
+    if (handing.has(id)) throw new Refused(MOVING);
     requireCan(id, 'resume');
     ensureRunning(id);
     changed(id);
@@ -552,6 +564,14 @@ export const createConversationsControl = (deps: Deps) => {
    */
   const switchAccount = async (id: string, account: string, opts: { confirm?: boolean } = {}): Promise<SwitchAccountResult> => {
     if (!deps.store.get(id)) throw new NotFound(id);
+    if (handing.has(id)) return { ok: false, reason: MOVING };
+    // 切り替えた後も同じ会話で続くので、途中に届いた送信は断らずに待たせる。
+    const result = await once(id, () => replaceAccount(id, account, opts), 'holds');
+    if (result.ok) flush(id);
+    return result;
+  };
+
+  const replaceAccount = async (id: string, account: string, opts: { confirm?: boolean }): Promise<SwitchAccountResult> => {
     const refusal = parkedRefusal(id);
     if (refusal) return { ok: false, reason: refusal };
     const to = deps.accounts.get(account);
@@ -564,7 +584,6 @@ export const createConversationsControl = (deps: Deps) => {
       deps.accounts.acceptIdentity(account, seen);
       mismatched.delete(id);
       changed(id, { reason: undefined });
-      flush(id);
       return { ok: true };
     }
     const r = running.get(id);
@@ -580,20 +599,18 @@ export const createConversationsControl = (deps: Deps) => {
     lastExit.delete(id);
     deps.history.apply(id, { id: newId(), kind: 'account', at: now(), parts: [{ type: 'text', text: `アカウントを ${to.label} に替えました` }] });
     changed(id);
-    flush(id);
     return { ok: true };
   };
 
   const handover = deps.handover ?? defaultHandover(deps.platform);
-  /** 引き取り、端末で続ける、一覧から外す操作の最中の会話。同じ会話への 2 つ目の手続きは断る。 */
-  const handing = new Set<string>();
-  const once = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
-    if (handing.has(id)) throw new Refused('ほかの操作（引き取り、端末への受け渡し、一覧から外す操作）の途中です');
-    handing.add(id);
+  const once = async <T>(id: string, run: () => Promise<T>, sends: 'holds' | 'refuses' = 'refuses'): Promise<T> => {
+    if (handing.has(id)) throw new Refused(MOVING);
+    handing.set(id, sends);
     try {
       return await run();
     } finally {
       handing.delete(id);
+      if (!closing && queue.unsent(id).some((d) => d.reason === MOVING)) flush(id);
     }
   };
 
@@ -680,6 +697,7 @@ export const createConversationsControl = (deps: Deps) => {
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), EXIT_WAIT_MS);
       exitWaiters.set(id, [...(exitWaiters.get(id) ?? []), () => (clearTimeout(timer), resolve(true))]);
+      r.closing = true;
       r.proc.close();
     });
   };
@@ -798,6 +816,9 @@ export const createConversationsControl = (deps: Deps) => {
         changed(id);
         return info;
       }
+      // 待つ間に起動した書き手がいれば開かない。ここから端末を開くまで await を挟まない。
+      const holder = writers.of(id);
+      if (holder !== 'none') throw new Refused(new WriterBusy(holder).message);
       if (launcher === 'caller') {
         // 前面にいる呼び手（ホスト）が起動すると、端末の窓が前に出る。サーバーは裏のプロセスなので、ここで起動すると裏に開く。
         const launch = handover.terminalCommand({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
