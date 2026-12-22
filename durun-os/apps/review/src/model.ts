@@ -1,5 +1,5 @@
 // 指摘の形と、会話へ送る 1 通の文面。画面から切り離してテストする。
-import type { DiffBase, DiffLine, FileStatus } from '@durun-os/sdk';
+import type { Conversation, DiffBase, DiffLine, FileStatus } from '@durun-os/sdk';
 
 /** 差分の 1 行への指摘。side は行番号がどちらの側のものか（消した行は比べた相手の行番号）。text は書いたときの行の中身。 */
 export type ReviewComment = { id: string; path: string; side: 'old' | 'new'; line: number; text: string; body: string };
@@ -12,6 +12,12 @@ export type Writings = { add?: Writing; fix?: Writing };
 /** 行を押したとき。同じ行に書きかけがあれば、そのまま続ける。 */
 export const startAdd = (w: Writings, at: Omit<Writing, 'id' | 'body'>): Writings =>
   w.add && anchorKey(w.add.path, w.add.side, w.add.line) === anchorKey(at.path, at.side, at.line) ? w : { ...w, add: { ...at, body: '' } };
+
+/** 選び欄に並べる会話。片付けた会話（アーカイブとゴミ箱）と、次の会話へ引き継いだ会話は、もう仕事をしないので外す。 */
+export const pickable = (list: Conversation[]): Conversation[] => {
+  const handedOver = new Set(list.flatMap((c) => (c.origin?.kind === 'handover' ? [c.origin.conversation] : [])));
+  return list.filter((c) => !c.place && !handedOver.has(c.id));
+};
 
 export const BASE_LABELS: Record<DiffBase, string> = { head: '作業ツリーと HEAD', branch: 'main との分岐点から' };
 

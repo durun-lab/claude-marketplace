@@ -5,7 +5,7 @@ import { useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile, type Conversation, type DiffBase, defineApp, ListBox, Select, TextInput, Toolbar } from '@durun-os/sdk';
 import { DiffView } from './diff.tsx';
 import { useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
-import { BASE_LABELS, type ReviewComment, reviewMessage, sendable, statusMark, type Writings } from './model.ts';
+import { BASE_LABELS, pickable, type ReviewComment, reviewMessage, sendable, statusMark, type Writings } from './model.ts';
 import './style.css';
 
 const manifest = defineApp({ id: 'review', title: '差分', icon: '🔍', capabilities: ['changes', 'sessions', 'sessions.control', 'storage'], stateVersion: 1, defaultSize: [820, 560] });
@@ -29,7 +29,7 @@ const fileLabel = (f: ChangedFile, count: number) => (
 
 const Picker = ({ list, choose }: { list: Conversation[]; choose: (id: string) => void }) => (
   <div class="review-pick">
-    <Select value="" options={[{ value: '', label: '（会話を選ぶ）' }, ...list.map((c) => ({ value: c.id, label: c.title }))]} onChange={choose} width="100%" />
+    <Select value="" options={[{ value: '', label: '（会話を選ぶ）' }, ...pickable(list).map((c) => ({ value: c.id, label: c.title }))]} onChange={choose} width="100%" />
   </div>
 );
 

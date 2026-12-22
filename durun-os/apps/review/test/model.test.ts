@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { anchorOf, type ReviewComment, reviewMessage, sendable, startAdd } from '../src/model.ts';
+import type { Conversation } from '@durun-os/sdk';
+import { anchorOf, pickable, type ReviewComment, reviewMessage, sendable, startAdd } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
@@ -39,4 +40,11 @@ test('書きかけの指摘は、同じ行をもう一度押しても消えず�
   const w = { add: { ...at, body: '書きかけ' }, fix };
   assert.equal(startAdd(w, at), w);
   assert.deepEqual(startAdd(w, { ...at, line: 4 }), { add: { ...at, line: 4, body: '' }, fix });
+});
+
+test('選び欄には、アーカイブ・ゴミ箱・引き継ぎ済みの会話を出さない。分岐の元の会話は出す', () => {
+  const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, ...extra }) as Conversation;
+  const from = (conversation: string, kind: 'handover' | 'fork') => ({ origin: { conversation, at: '', kind } }) as Partial<Conversation>;
+  const list = [conv('a'), conv('b', { place: 'archive' }), conv('c', { place: 'trash' }), conv('old'), conv('new', from('old', 'handover')), conv('f', from('a', 'fork'))];
+  assert.deepEqual(pickable(list).map((x) => x.id), ['a', 'new', 'f']);
 });
