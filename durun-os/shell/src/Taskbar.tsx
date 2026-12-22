@@ -1,5 +1,5 @@
 // タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { StartButton, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
 import { activeWorkspace, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus, taskOrder, windowContext } from '@durun-os/system';
 import { AttentionCount, MarkIcon, markTitle, useMarks } from './attention.tsx';
@@ -91,14 +91,23 @@ const Tasks = ({ doc }: { doc: LayoutDoc }) => {
   const names = useContextNames();
   const flash = useSetting('notify.flash') !== false;
   const root = doc.nodes[activeWorkspace(doc).rootId];
-  if (root?.kind !== 'container' || root.layout !== 'free') return <div class="tasks" />;
-  const props = root.props as FreeProps;
-  const shown = props.order.filter((c) => !props.minimized?.includes(c));
-  const top = shown.at(-1);
+  const free = root?.kind === 'container' && root.layout === 'free' ? (root.props as FreeProps) : undefined;
+  const top = free?.order.filter((c) => !free.minimized?.includes(c)).at(-1);
+  const bar = useRef<HTMLDivElement>(null);
+  // 手前の窓のボタンが隠れた段にあると、どれが手前か分からないので、その段まで送る。
+  // 幅が変わると段の割り振りも変わるので、大きさの変化でも送り直す。
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return undefined;
+    const reveal = new ResizeObserver(() => el.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' }));
+    reveal.observe(el);
+    return () => reveal.disconnect();
+  }, [top]);
+  if (root?.kind !== 'container' || !free) return <div class="tasks" />;
   return (
-    <div class="tasks">
+    <div class="tasks" ref={bar} style={{ '--tasks': root.children.length }}>
       {taskOrder(doc, root.children).map((c) => {
-        const min = props.minimized?.includes(c);
+        const min = free.minimized?.includes(c);
         const mark = markUnder(doc, c, marks);
         return (
           <TaskButton
@@ -140,16 +149,16 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
         <Tasks doc={doc} />
         <Tray className="tray">
           <AttentionCount />
-          <button type="button" class="tray-btn" title="元に戻す（Ctrl+Z）" disabled={!history.canUndo} onClick={() => dispatch({ type: 'undo' })}>
+          <button type="button" class="tray-btn tray-history" title="元に戻す（Ctrl+Z）" disabled={!history.canUndo} onClick={() => dispatch({ type: 'undo' })}>
             ↶
           </button>
-          <button type="button" class="tray-btn" title="やり直す（Ctrl+Y）" disabled={!history.canRedo} onClick={() => dispatch({ type: 'redo' })}>
+          <button type="button" class="tray-btn tray-history" title="やり直す（Ctrl+Y）" disabled={!history.canRedo} onClick={() => dispatch({ type: 'redo' })}>
             ↷
           </button>
-          <span class={`server ${server?.state ?? 'offline'}`}>{SERVER_LABEL[server?.state ?? 'offline']}</span>
-          <span>起動 {metrics.startupMs ?? '—'}ms</span>
-          <span>切替 {metrics.switchMs ?? '—'}ms</span>
-          <span>
+          <span class={`server ${server?.state ?? 'offline'}`} role="img" title={SERVER_LABEL[server?.state ?? 'offline']} aria-label={SERVER_LABEL[server?.state ?? 'offline']} />
+          <span class="tray-metric">起動 {metrics.startupMs ?? '—'}ms</span>
+          <span class="tray-metric">切替 {metrics.switchMs ?? '—'}ms</span>
+          <span class="tray-metric">
             {metrics.memoryMb}MB / {metrics.processes}
           </span>
           <UsageTray />
