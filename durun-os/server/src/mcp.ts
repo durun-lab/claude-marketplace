@@ -6,7 +6,7 @@ import { NOTE_INSTRUCTIONS } from './contextNotes.ts';
 const FALLBACK_PROTOCOL = '2025-06-18';
 const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
-const INSTRUCTIONS = 'durun-os は、人間とエージェントが使うデスクトップ環境です。durun-os ツールの command に「<範囲> <操作>」を書いて呼びます。何ができるかは command: "help" で読んでください。durun-os browser の命令は、人間がブラウザペインをこのセッションに貸している間だけ使えます。アプリの命令は、そのアプリの窓が開いていて起きている間だけ効きます。人間に見せたい資料は durun-os context open で開いてください。仕事を別の会話に任せるときは durun-os context start、同じコンテキストの会話へ伝えるときは durun-os context tell を使ってください。';
+const INSTRUCTIONS = 'durun-os は、人間とエージェントが使うデスクトップ環境です。durun-os ツールの command に「<範囲> <操作>」を書いて呼びます。何ができるかは command: "help" で読んでください。durun-os browser の命令は、人間がブラウザペインをこのセッションに貸している間だけ使えます。アプリの命令は、そのアプリの窓が開いていて起きている間だけ効きます。人間に見せたい資料は durun-os context open で開いてください。フォルダやページなど、アプリの窓を開くときは durun-os os open を使ってください。仕事を別の会話に任せるときは durun-os context start、同じコンテキストの会話へ伝えるときは durun-os context tell を使ってください。';
 
 /** MCP の道。durun-os が起動した会話は、この後ろに会話の id を付けた URL を受け取る。 */
 export const MCP_PATH = '/mcp';
