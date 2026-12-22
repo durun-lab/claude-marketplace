@@ -10,7 +10,7 @@ durun-os の中でセッションに指示して、durun-os を開発する一�
 | 2. 指示して見守る | 送信（コマンドの補完、モデルの切り替え、下書き、添付）・書き途中の表示・中断ができ、作業中か答え待ちかは窓の外の印とアプリ「要対応」で分かる | 本物の claude と本物の日本語入力での確かめ |
 | 3. 答える | 権限の確認と AskUserQuestion（選択肢・複数選択・その他・タブ）に答えられる（`apps/session-chat/src/ask.tsx`） | 本物で質問に答えて会話が続くことの確かめ |
 | 4. 知らせを受ける | OS の通知、タスクバーの点滅と印、通知から会話へ飛ぶ（設計書の「会話の知らせと印」） | 人間が Windows で通知を押して確かめる（README の手順） |
-| 5. 結果を見る | 資料はコンテキストに開ける（`durun-os context open`）。差分を見て、行への指摘を会話へ返せる（`apps/review`） | 本物の会話へ指摘を送る確かめ |
+| 5. 結果を見る | 資料はコンテキストに開ける（`durun-os context open`）。差分を見て、行への指摘を会話へ返せる（`apps/review`）。会話からレビューを頼める（`durun-os review request`） | 本物の会話へ指摘を送る確かめと、会話がレビューを頼む確かめ |
 | 6. 動かして確かめる | 決まりは設計書の「durun-os の中で durun-os を開発する」、一通り試す手順は README | 人間に session-check と README の手順を走らせてもらう |
 | 7. PR にする | セッションが `gh` を Bash で打てる | 足りている。PR の画面は後回し |
 
@@ -18,8 +18,9 @@ durun-os の中でセッションに指示して、durun-os を開発する一�
 
 ## いまの状態
 
-- main に入っているもの: 作業場（シェル、デスクトップ、木の組み替え、外の窓とホストへ戻す、ペインの貸し出し）、XP と 98 のスキン、設定とコントロールパネル（項目名は名詞、help の欄）、イベントと差分の配信、コマンドとキー・マウス（進む・戻る、主ボタン、見出しのダブルクリック）、MIDI と OSC、認証の仲介、開発中のアプリの差し替え、壁紙、スタートメニュー、セッションの sdk（D・F・H・J・K まで）、会話を始める欄、質問への答え、会話の知らせと印、要対応（`apps/inbox`）とタスクバーの件数、会話のアーカイブ・ゴミ箱・破棄と題名の変更、送信欄（コマンドの補完、モデルの切り替え、下書き、添付）、割り当ての画面と取り込み・状態の点灯・OSC の送り返し・外の窓への入力、通知領域の使用量、差分のレビュー、エクスプローラー（`apps/explorer`、capability `files`）、コンテキスト（`docs/context.md` の「実装の順番」の 1 と、単位ア〜ケの全部。引き継ぎ #430、タスクバー #427、アプリ「コンテキスト」の欄の崩れの直し #429、資料の本文を読む命令 `context read-doc` #435 を含む）、範囲 `os` の書く操作 `open`・`close`・`switch-desktop`（#432）、会話の葉の、待たせている送信を直す・取り消す欄と rewind の行き先を選ぶ欄（#433）。
-- `pnpm check` は通り、テストは 589 件すべて通る（2026-12-23）。
+- main に入っているもの: 作業場（シェル、デスクトップ、木の組み替え、外の窓とホストへ戻す、ペインの貸し出し）、XP と 98 のスキン、設定とコントロールパネル（項目名は名詞、help の欄）、イベントと差分の配信、コマンドとキー・マウス（進む・戻る、主ボタン、見出しのダブルクリック）、MIDI と OSC、認証の仲介、開発中のアプリの差し替え、壁紙、スタートメニュー、セッションの sdk（D・F・H・J・K まで）、会話を始める欄、質問への答え、会話の知らせと印、要対応（`apps/inbox`）とタスクバーの件数、会話のアーカイブ・ゴミ箱・破棄と題名の変更、送信欄（コマンドの補完、モデルの切り替え、下書き、添付）、割り当ての画面と取り込み・状態の点灯・OSC の送り返し・外の窓への入力、通知領域の使用量、差分のレビュー、エクスプローラー（`apps/explorer`、capability `files`）、コンテキスト（`docs/context.md` の「実装の順番」の 1 と、単位ア〜ケの全部。引き継ぎ #430、タスクバー #427、アプリ「コンテキスト」の欄の崩れの直し #429、資料の本文を読む命令 `context read-doc` #435 を含む）、範囲 `os` の書く操作 `open`・`close`・`switch-desktop`（#432）、会話の葉の、待たせている送信を直す・取り消す欄と rewind の行き先を選ぶ欄（#433）、起動の指定の保存（#447）、会話が会話を足す上限（#448）、要対応で許可に答える（#449）、`context open` を奥に開く（#450）、エクスプローラーのプレビューとお気に入り（#451）、レビューの依頼（#452）、狭い画面の直し（#454）、区切りのレビューの直し（#455・#456）、MCP の会話ごとのトークン（#457）。
+- `pnpm check` は通り、テストは 676 件すべて通る（2026-12-23）。
+- 区切りのコードレビュー（#417〜#444）の指摘と直しの結果は Issue #453。指摘は全部 main に入った。
 - 本物の claude と実機（MIDI・OSC の機器、本物のマウス）で確かめていないものが多い。コンテキスト以降に足した分は、偽の driver・偽の機器・合成の操作でだけ確かめている（Issue #424）。
 - 本物の claude での `pnpm session-check` は、2026-12-08 に 16 項目中 15 項目が通った。落ちた「引き取り」は、人間が OS の端末の窓を開く案内を見られなかったためで、その前の回は同じコードで通っている。出力がバックグラウンドに回ると案内が人間に見えないので、頼むときは途中のログ（`tee` の先）を読んで伝える。その後に足した項目（引き継ぎ、送信欄など）は走らせていない（Issue #424）。session-check は終わると、その回が作った作業場・会話ログ・セッション記録を消す（残すときは `--keep`、`scripts/sessionCheckCleanup.ts`）。
 - 会話を durun-os のサーバーにつなぐのは、持つセッションだけ（起動の `mcpServers` に `/mcp/<会話の id>`）。外の端末のセッションはつながない（人間が決めた）。
@@ -48,10 +49,13 @@ pnpm sandbox
 |---|---|
 | 読む範囲の案内 | `durun-os/CLAUDE.md`、アプリは `apps/CLAUDE.md`（起動と試し方は `durun-os/README.md`） |
 | 設計書 | `durun-os/docs/design.md` |
-| コンテキスト | 設計は `durun-os/docs/context.md`（人間が決めたことは末尾、実装で決めたことは「実装の順番」の下）。型は `sdk/src/contexts.ts`。サーバーの権威は `server/src/contexts.ts`（表は `contextStore.ts`、タスクは `contextTasks.ts`、メモは `contextNotes.ts`、外の参照は `contextLinks.ts`、要約は `contextSummary.ts`、引き継ぎは `contextHandover.ts`、命令は `contextCommands.ts` と `contextConversations.ts`、HTTP は `contextsHttp.ts`）。残量は `claude-link/src/contextWindow.ts`。閉じる・開き直すは `system/src/shelf.ts` と `hosts/electron/src/main/contexts.ts`。タスクバーで寄せる順は `system/src/taskbar.ts`。画面は `apps/context/`（引き継ぎは `handover.tsx`）と `apps/doc/`、引き継いだ会話の葉は `apps/session-chat/src/handover.tsx`、葉の置き場所は `system/src/layout.ts` の `intentPlace` |
+| コンテキスト | 設計は `durun-os/docs/context.md`（人間が決めたことは末尾、実装で決めたことは「実装の順番」の下）。型は `sdk/src/contexts.ts`。サーバーの権威は `server/src/contexts.ts`（表は `contextStore.ts`、タスクは `contextTasks.ts`、メモは `contextNotes.ts`、外の参照は `contextLinks.ts`、要約は `contextSummary.ts`、引き継ぎは `contextHandover.ts`、命令は `contextCommands.ts` と `contextConversations.ts`、HTTP は `contextsHttp.ts`、会話を足す上限は `contextLimits.ts`）。残量は `claude-link/src/contextWindow.ts`。閉じる・開き直すは `system/src/shelf.ts` と `hosts/electron/src/main/contexts.ts`。タスクバーで寄せる順は `system/src/taskbar.ts`。画面は `apps/context/`（引き継ぎは `handover.tsx`）と `apps/doc/`、引き継いだ会話の葉は `apps/session-chat/src/handover.tsx`、葉の置き場所は `system/src/layout.ts` の `intentPlace` |
 | 用語集 | `durun-os/docs/glossary.md`（木・葉・デスクトップ・持つセッションなどの言葉と識別子） |
 | 会話 | 設計は `docs/session-sdk.md`。型は `sdk/src/sessions.ts`。置き場所（アーカイブ・ゴミ箱・破棄）は `server/src/conversationPlaces.ts`、画面は `apps/session-chat/src/places.tsx`。送信欄は `composer.tsx`・`completion.tsx`・`modelPicker.tsx`・`attach.tsx`。使用量は `server/src/accountUsage.ts`、`system/src/usage.ts`、`shell/src/UsageTray.tsx` |
-| 要対応 | 数え方は `system/src/attention.ts`、アプリは `apps/inbox/`、件数と印は `shell/src/attention.tsx`、型は `sdk/src/attention.ts` |
+| 要対応 | 数え方は `system/src/attention.ts`、アプリは `apps/inbox/`（行で答える確認は `permission.ts`、「許す」の守りは `guard.ts`）、件数と印は `shell/src/attention.tsx`、型は `sdk/src/attention.ts` |
+| レビューの依頼 | サーバーは `server/src/reviews.ts`・`reviewCommands.ts`・`reviewsHttp.ts`・`changeRange.ts`、画面は `apps/review/src/request.tsx`、型は `sdk/src/reviews.ts` |
+| エクスプローラー | 画面は `apps/explorer/`、fs を読むのは `hosts/electron/src/main/files.ts`、型は `sdk/src/files.ts` |
+| MCP の呼び手 | `server/src/token.ts`・`main.ts` の `callerOf`、起動で渡すのは `server/src/mcp.ts` の `mcpLaunch` |
 | 機器と割り当て | `system/src/commands.ts`・`bindings.ts`・`learn.ts`・`midi.ts`・`midiProfiles.ts`、`shell/src/devices.ts`、`server/src/osc.ts`・`oscOut.ts`、ホストの `bindings.ts`・`deviceLink.ts`、型は `sdk/src/bindings.ts`、画面は `apps/control-panel/src/bindings.tsx`・`bindingForm.tsx` |
 | 木の操作（素の TS） | `system/src/layout.ts`（アクション、外の窓）、`tree.ts`、`containers.ts`、`arrange.ts`（整列、追従、空き） |
 | 葉の生かし方 | `system/src/apps.ts`（置き場、hidden と suspended、エラー境界、起きている葉の判定） |
@@ -90,6 +94,7 @@ pnpm sandbox
 | タスクバーのボタンの点滅（`flashing`）は ui の共通部品 `TaskButton` に置く | XP の部品は `ui/` に持つ決めごとに合わせる（2026-12-09） |
 | 残量の分母は、自動 compact までの残り | 指揮役の推奨で進めてよいと決めた（2026-12-23） |
 | 実装できるものから先に進め、人の評価が要る点は Issue に残す | 2026-12-23 |
+| 人間の時間が取れない間は続けて進め、指揮役が判断できる点は区切りで見直して決め、Issue #426 に記録する | 2026-12-23。戻しやすく、狭いほうか今の作りにそろえるほうに倒す |
 
 技術スタックや層の決めごと（Electron、`durun-os/` として新しく作る、MCP のツールは `durun-os` 1 つ、など）は設計書の「技術スタック」「層の構成」「MCP のツール」の節にある。
 
@@ -112,11 +117,17 @@ pnpm sandbox
 - エージェントのアプリのコマンドは、本物のセッションからはまだ試していない。持つセッションには MCP を渡すようにしたので、session-check のコンテキストの項目が通れば同じ道で呼べる。キーのほうは、外へ出した窓の葉へは届かないまま。
 - アプリが落ちたときの「再読み込み」の表示は、実機では壊れた保存値で 1 回見ただけ。
 - 確認用に立てたサーバーが残ることがある。終わったら止める。
-- コンテキストの画面とタスクバー、範囲 `os` の書く操作、待たせている送信と rewind の欄は、撮った画面と試しの操作でだけ確かめている。手触りで決める点は Issue #425、狭く作った点は Issue #426。
-- 引き継ぎ: 次の会話は資料の題名しか分からない。前の会話に開いた「差分」の葉は次の会話に替わらない。前の会話が 5 秒以内に止まらないときの分岐はテストしていない。
+- コンテキストの画面とタスクバー、範囲 `os` の書く操作、待たせている送信と rewind の欄、要対応で答える行、レビューの依頼、プレビューは、撮った画面と試しの操作でだけ確かめている。手触りで決める点は Issue #425、狭く作った点は Issue #426。
+- アカウントの身元違いを確かめる画面が無い。身元違いで止まった会話は、覚えている身元でログインし直して「再開」するか、HTTP でしか解けない。
+- 分岐した会話はアカウントを引き継がず、既定のアカウントになる。
+- 会話を足す上限が掛かるのは `context start` だけで、`context tell` で起こすと超えられる。人間が親の会話を破棄すると、子の深さが浅く数えられる。
+- 「端末で続ける」で開く claude には、モデルと権限の指定を渡していない。
+- 発言をストリームに返さないスラッシュコマンドがあると、「まだ届いていません」でアーカイブなどを断り続ける（止めれば解ける）。
+- 窓が多くて隠れたタスクバーの段は、窓が点滅しても見えない。「»」のメニューは矢印キーで操作できない。
+- 引き継ぎ: 前の会話に開いた「差分」の葉は次の会話に替わらない。残っているレビューの頼みは、次の会話に知らせない。前の会話が 5 秒以内に止まらないときの分岐はテストしていない。
 - 本物の claude を起動する確かめ（`pnpm session-check` など）は、エージェントが走らせると auto モードに止められる。スクリプトを用意し、実行は人間に頼む。
-- セッションの sdk の粗: モデルと権限の指定はサーバーのメモリだけで、起こし直すと既定に戻る。`sessions.watch` に購読を外す口が無い。`/compact` の送信は accepted で止まる（使うのに支障は無いので、このまま）。
-- 会話を破棄しても、空のコンテキストと葉の書きかけが残る。アプリ「差分」の会話の選び欄には、アーカイブとゴミ箱の会話も出る。題名を変えた会話は一覧の上へ動く。
+- セッションの sdk の粗: `/compact` の送信は accepted で止まる（使うのに支障は無いので、このまま）。
+- 会話を破棄しても、空のコンテキストと葉の書きかけが残る。題名を変えた会話は一覧の上へ動く。
 - 使用量は、片方の区分しか出なかったり、割合が「—」になったりしうる。見ていない返答とエラーは、起こし直すと要対応から消える。
 - 見るだけのセッション（単位 F）: 端末のターンの途中の書き足しは、セッション記録が変わるまで履歴に出ない。端末の claude が見えるまで引き取りを断る待ちの上限は 1 時間（人間が決めた）。Mac の止まり終え待ちと Terminal.app は実機で試していない。
 - durun-os の端末（単位 K）: シェルの出力と、葉を閉じて開き直したときの流し直しは、別ポートのサーバーと Electron で撮って確かめた。本物の claude を端末で続ける session-check の項目は通っている。端末の TUI の中の `/clear`・`/branch`・`/resume` で id が変わっても、結び直さない。端末へはフックも MCP もまだ渡していない（渡す口 `--settings`・`--mcp-config` はある）。Mac の node-pty は試していない。
@@ -124,15 +135,16 @@ pnpm sandbox
 ## 次にすること
 
 1. 人間の確かめ（Issue #424。本物の claude、実機、本物のマウス）と、Issue #425（手触り）・#426（方針）で決まったことの反映。
-2. durun-dashboard から移す機能（`docs/dashboard-parity.md`）の残りのうち、土台があるもの: 「セッション」「資料」「レビューと PR」「タスク」「通知」「使用量」「アプリ」「ブラウザと端末」「設定と見た目」の節の「一部」の項目。テーマはデスクトップで実現するので作らない。
-3. CodeMirror 6 の葉（差分のレビューに入れるときは、依存の表を変える）。
+2. 身元違いを確かめる画面と、分岐した会話のアカウントの引き継ぎ（Issue #453）。
+3. durun-dashboard から移す機能（`docs/dashboard-parity.md`）の残りのうち、土台があるもの: 「セッション」「資料」「レビューと PR」「タスク」「通知」「使用量」「アプリ」「ブラウザと端末」「設定と見た目」の節の「一部」の項目。テーマはデスクトップで実現するので作らない。
+4. CodeMirror 6 の葉（差分のレビューに入れるときは、依存の表を変える）。
 
 ## まだ決めていないこと
 
-- 推奨のまま進めた点と、決めていない方針（Issue #426。effort と `@` の補完、使用量を取る手段、次に対応する MIDI の機器、消す操作と担当を外す道など）。
-- 画面の手触り（Issue #425。コンテキスト、要対応、送信欄、割り当て、使用量など）。
+- 推奨のまま進めた点と、決めていない方針（Issue #426。`tell` の許可、`start` の作業フォルダの範囲、effort と `@` の補完、使用量を取る手段、次に対応する MIDI の機器、消す操作と担当を外す道、`files` の読める範囲など）。
+- 画面の手触り（Issue #425。コンテキスト、要対応、送信欄、割り当て、使用量、エクスプローラー、レビューの依頼、狭い画面など）。
 - 葉を休ませるまでの待ち時間（今は 5 分。コントロールパネルで変えられる）。
 - 設定ファイルにある、スキーマに無いキーの扱い。案A（70%）ファイルに残して読まないだけ（今の実装、VS Code と同じ）／案B（30%）起動のときに消す。
 - アプリが既定のキーを宣言する口（`CommandDecl.key`）と、外の窓の葉をキーの送り先として後回しにすることで良いか。
-- MCP の入口にもトークンを付けるか（`headersHelper`）。
+- URL に会話の id が無い MCP の入口（ペインの貸し先）にもトークンを付けるか（`headersHelper`）。
 - Electron のメモリ（休ませる前で 600〜1050MB、休ませた後で約 510MB）を許容するか。
