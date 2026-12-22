@@ -1,7 +1,10 @@
 // MCP（Streamable HTTP）の入口。ツールは durun-os 1 つで、命令は commands.ts の決まりで呼び分ける。応答はどれも 1 回の JSON で返す。
 import type { ServerResponse } from 'node:http';
+import type { LaunchOptions } from '@durun-os/claude-link/driver';
 import { type Caller, type Command, createRegistry, DURUN_OS_TOOL, text } from './commands.ts';
 import { NOTE_INSTRUCTIONS } from './contextNotes.ts';
+import { CONVERSATION_TOKEN_HEADER } from './protocol.ts';
+import type { ConversationTokens } from './token.ts';
 
 const FALLBACK_PROTOCOL = '2025-06-18';
 const INVALID_REQUEST = -32600;
@@ -11,8 +14,16 @@ const INSTRUCTIONS = 'durun-os は、人間とエージェントが使うデス�
 /** MCP の道。durun-os が起動した会話は、この後ろに会話の id を付けた URL を受け取る。 */
 export const MCP_PATH = '/mcp';
 
-/** 持つセッションに渡す MCP の URL。呼び手はこの URL の会話の id で決まる。 */
+/** 持つセッションに渡す MCP の URL。呼び手はこの URL の会話の id で決まり、id が本人のものかはヘッダーのトークンで確かめる。 */
 export const mcpUrl = (port: number, conversation: string): string => `http://127.0.0.1:${port}${MCP_PATH}/${encodeURIComponent(conversation)}`;
+
+/** 持つセッションを起動するときに渡す MCP。durun-os のツールは OS 自身のものなので、確認なしで使わせる。 */
+export const mcpLaunch =
+  (port: number, tokens: Pick<ConversationTokens, 'issue'>) =>
+  (conversation: string): Required<Pick<LaunchOptions, 'mcpServers' | 'allowedTools'>> => ({
+    mcpServers: { 'durun-os': { type: 'http', url: mcpUrl(port, conversation), headers: { [CONVERSATION_TOKEN_HEADER]: tokens.issue(conversation) } } },
+    allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`],
+  });
 
 /** MCP の道なら、URL に入った会話の id（無ければ空文字）を返す。MCP の道でなければ undefined。 */
 export const conversationInPath = (path: string): string | undefined => {

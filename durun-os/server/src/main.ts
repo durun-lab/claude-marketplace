@@ -10,10 +10,10 @@ import { createBus } from './bus.ts';
 import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, streamBus, watchSessions } from './busHttp.ts';
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
 import { bodyLimitOf, createConversations, replyJson } from './conversationsHttp.ts';
-import { conversationInPath, createMcp, mcpUrl } from './mcp.ts';
+import { conversationInPath, createMcp, mcpLaunch } from './mcp.ts';
 import { osWindowCommands } from './osCommands.ts';
 import { appCommands, hostApps, OS_COMMANDS, setAppCommands } from './appCommands.ts';
-import { type Caller, DURUN_OS_TOOL } from './commands.ts';
+import type { Caller } from './commands.ts';
 import { contextCommands } from './contextCommands.ts';
 import { contextConversationCommands } from './contextConversations.ts';
 import { DEFAULT_LIMITS, parseContextLimits } from './contextLimits.ts';
@@ -27,7 +27,7 @@ import { spawnPty } from './pty.ts';
 import { reviewCommands } from './reviewCommands.ts';
 import { liveSessions, sessionForPid } from './sessions.ts';
 import { createTerminals } from './terminals.ts';
-import { issueToken } from './token.ts';
+import { createConversationTokens, issueToken } from './token.ts';
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const LOCAL_HOSTS = [`127.0.0.1:${PORT}`, `localhost:${PORT}`];
@@ -67,9 +67,8 @@ const watchRecords = (onChange: () => void): (() => void) => {
 };
 
 const terminals = createTerminals({ bus, spawn: spawnPty });
-// 持つセッションには、会話の id を入れた URL で durun-os の MCP を渡す。durun-os のツールは OS 自身のものなので、確認なしで使わせる。
-const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'http' as const, url: mcpUrl(PORT, conversation) } }, allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`] });
-const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
+const conversationTokens = createConversationTokens();
+const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpLaunch(PORT, conversationTokens) });
 const contextLook = { contexts: conversations.contexts, titleOf: conversations.titleOf, conversationOf: conversations.conversationOf, dirKey: (dir: string) => dirKey(currentPlatform(), dir) };
 // 上限は設定の項目で、ホストが値を知らせる。
 let contextLimits = DEFAULT_LIMITS;
@@ -110,11 +109,14 @@ const json = (res: ServerResponse, value: unknown, status = 200): void => {
 };
 
 /**
- * MCP の呼び手。durun-os が起動した会話は URL に入れた会話の id で決める。
+ * MCP の呼び手。durun-os が起動した会話は URL に入れた会話の id で決め、その会話のプロセスに渡したトークンが無ければ断る。
  * URL に会話の id が無ければ、headersHelper が付けた claude の PID をセッションの記録と照らす（ペインの貸し先だけに使う）。
  */
 const callerOf = (req: IncomingMessage, conversation: string): Caller | undefined => {
-  if (conversation) return conversations.callerOf(conversation);
+  if (conversation) {
+    if (!conversationTokens.accepts(conversation, req.headers)) throw new HttpError(401, 'unauthorized');
+    return conversations.callerOf(conversation);
+  }
   const pid = Number(req.headers['x-claude-pid']);
   const sessionId = Number.isInteger(pid) && pid > 0 ? sessionForPid(CLAUDE_DIR, pid) : undefined;
   return sessionId ? { sessionId } : undefined;
@@ -161,6 +163,11 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
     return void (osc.listen(port, scope), res.writeHead(204).end());
   }
   if (path === PATHS.contextLimits) return void ((contextLimits = parseContextLimits(body, contextLimits)), res.writeHead(204).end());
+  if (path === PATHS.mcpToken) {
+    const id = (body as { conversation?: unknown }).conversation;
+    if (typeof id !== 'string' || !conversations.callerOf(id)) throw new HttpError(404, 'not found');
+    return json(res, { token: conversationTokens.current(id) });
+  }
   if (path === PATHS.oscStates) return void (oscOut.set(parseOscStates(body)), res.writeHead(204).end());
   if (path === PATHS.commands) return void (setAppCommands(body), res.writeHead(204).end());
   if (path.startsWith(PATHS.reply)) return void res.writeHead(answerCall(path.slice(PATHS.reply.length), body) ? 204 : 404).end();
@@ -172,7 +179,8 @@ const route = async (req: IncomingMessage, res: ServerResponse): Promise<void> =
   const conversation = conversationInPath(path);
   if (conversation !== undefined) {
     if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
-    return mcp(res, await readBody(req), callerOf(req, conversation));
+    const caller = callerOf(req, conversation);
+    return mcp(res, await readBody(req), caller);
   }
   if (path.startsWith('/api/host/')) return hostRoute(req, res, path);
   throw new HttpError(404, 'not found');

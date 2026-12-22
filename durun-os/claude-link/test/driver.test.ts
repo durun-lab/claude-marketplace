@@ -203,15 +203,17 @@ test('チェックポイントをいつも有効にし、その場の rewind は
   assert.equal(seen.options?.resumeSessionAt, undefined);
 });
 
-test('MCP サーバーと確認なしのツールを起動の引数で渡し、渡さなければ何も足さない', async () => {
+test('MCP サーバーは引数に載せず標準入力で、確認なしのツールは起動の引数で渡し、渡さなければ何も足さない', async () => {
   const { query, seen } = fakeQuery();
   const driver = createDriver({ query, platform, exists });
   const mcpServers = { 'durun-os': { type: 'http' as const, url: 'http://127.0.0.1:7340/mcp/c1' } };
   driver.launch({ ...launchArgs, mcpServers, allowedTools: ['mcp__durun-os__durun-os'] }, () => undefined);
   assert.deepEqual(seen.options?.mcpServers, mcpServers);
+  assert.equal(seen.options?.mcpServersDelivery, 'initialize');
   assert.deepEqual(seen.options?.allowedTools, ['mcp__durun-os__durun-os']);
   driver.launch(launchArgs, () => undefined);
   assert.equal(seen.options?.mcpServers, undefined);
+  assert.equal(seen.options?.mcpServersDelivery, undefined);
   assert.equal(seen.options?.allowedTools, undefined);
 });
 

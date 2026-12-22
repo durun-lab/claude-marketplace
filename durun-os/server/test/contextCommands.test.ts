@@ -9,7 +9,8 @@ import { contextCommands } from '../src/contextCommands.ts';
 import { createContexts, memoryDocFiles } from '../src/contexts.ts';
 import { createContextStore } from '../src/contextStore.ts';
 import { createConversationStore } from '../src/conversationStore.ts';
-import { conversationInPath, createMcp, mcpUrl } from '../src/mcp.ts';
+import { conversationInPath, createMcp, mcpLaunch, mcpUrl } from '../src/mcp.ts';
+import { createConversationTokens } from '../src/token.ts';
 import type { HostReply } from '../src/protocol.ts';
 
 const setup = (reply: HostReply = { text: '葉 n1 を開きました。' }) => {
@@ -335,4 +336,22 @@ test('決めたことを書かせる指示は、durun-os が起動した会話�
   };
   assert.match(await instructions(c1), /durun-os context note/);
   assert.doesNotMatch(await instructions({ sessionId: 'x' }), /context note/);
+});
+
+test('持つセッションには、起動のたびに替わる会話ごとのトークンを MCP のヘッダーで渡し、前の分とほかの会話の分は通さない', () => {
+  const tokens = createConversationTokens();
+  const launch = mcpLaunch(7340, tokens);
+  const headersOf = (id: string): Record<string, string> => {
+    const server = launch(id).mcpServers['durun-os'];
+    assert.ok(server?.type === 'http' && server.headers);
+    assert.equal(server.url, mcpUrl(7340, id));
+    return server.headers;
+  };
+  const first = headersOf('a');
+  assert.equal(tokens.accepts('a', first), true);
+  assert.equal(tokens.accepts('b', first), false, 'まだ起動していない会話');
+  const b = headersOf('b');
+  assert.deepEqual([tokens.accepts('a', b), tokens.accepts('b', b)], [false, true]);
+  const second = headersOf('a');
+  assert.deepEqual([tokens.accepts('a', first), tokens.accepts('a', second)], [false, true]);
 });

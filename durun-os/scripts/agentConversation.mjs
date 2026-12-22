@@ -20,11 +20,14 @@ const api = async (method, path, body) => {
 export const conversation = process.argv[2] ?? (await api('POST', '/api/host/conversations', { cwd: process.cwd() })).id;
 console.log(`会話 ${conversation}`);
 
+// 会話のプロセスだけが持つトークンを、サーバーのトークンで守られた口から受け取る。
+const { token: conversationToken } = await api('POST', '/api/host/mcp-token', { conversation });
+
 let rpc = 0;
 const call = async (method, params) => {
   const res = await fetch(`${BASE}/mcp/${encodeURIComponent(conversation)}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-durun-conversation-token': conversationToken },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++rpc, method, params }),
   });
   const body = await res.json();
