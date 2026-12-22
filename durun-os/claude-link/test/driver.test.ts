@@ -33,7 +33,8 @@ const fakeQuery = () => {
   return { query, seen };
 };
 
-const settle = () => new Promise((r) => setTimeout(r, 10));
+/** 偽の query は Promise だけで進むので、積まれた処理を 1 巡させれば出尽くす。 */
+const settle = () => new Promise((r) => setImmediate(r));
 
 test('起動の引数: PATH の claude、発言を返させる引数、利用者の設定、決めておいた id', async () => {
   const { query, seen } = fakeQuery();

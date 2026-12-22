@@ -8,6 +8,7 @@ import { type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform
 import type { Conversation, HistoryPage } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
+import { createWatch } from './watch.ts';
 
 type Line = { type: string; uuid: string; parentUuid: string | null; timestamp: string; message: { id?: string; role: string; content: string } };
 
@@ -55,6 +56,8 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'ops-'))) => {
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: claude }, home: dir };
   const bus = createBus({ epoch: 'e' });
   const fake = fakeDriver(logDir);
+  const { changed, until } = createWatch();
+  bus.connect(() => changed());
   const service = createConversations({ dataDir: join(dir, 'data'), bus, driver: fake.driver, platform, titleOf: async () => undefined });
   const call = async (method: string, path: string, body?: unknown) => (await service.handle(method, new URL(path, 'http://x'), async () => body)) ?? { status: 404 };
   const post = (id: string, op: string, body: unknown = {}) => call('POST', `/api/host/conversations/${id}/${op}`, body);
@@ -62,7 +65,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'ops-'))) => {
   const history = async (id: string, q = ''): Promise<HistoryPage> => (await call('GET', `/api/host/conversations/${id}/history${q}`)).body as HistoryPage;
   const log = (sid: string, lines: Line[]): void => writeFileSync(join(logDir, `${sid}.jsonl`), jsonl(lines));
   const start = async (): Promise<Conversation> => (await call('POST', '/api/host/conversations', { cwd: dir })).body as Conversation;
-  return { dir, bus, service, call, post, get, history, log, logDir, start, ...fake };
+  return { dir, bus, until, service, call, post, get, history, log, logDir, start, ...fake };
 };
 
 const ids = (p: HistoryPage): string[] => p.items.map((i) => i.id);
@@ -120,7 +123,8 @@ test('compact のターンが終わったら、会話ログから読み直して
     if (m.kind === 'delta' && m.resource === 'conversations' && (m.patch as { upsert: Conversation[] }).upsert[0]?.state === 'idle') atIdle ??= structuredClone(s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage);
   });
   l.emit({ kind: 'result', ok: true });
-  await new Promise((r) => setTimeout(r, 50));
+  // 読み直しはファイルを読むので、idle の知らせが届くまで待つ。
+  await s.until(() => atIdle !== undefined);
   assert.equal((await s.get(c.id)).state, 'idle');
   assert.ok(atIdle?.items.some((i) => i.kind === 'compact'));
   const live = s.bus.snapshot(`conversation/${c.id}`)?.value as HistoryPage;

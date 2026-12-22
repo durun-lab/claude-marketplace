@@ -103,10 +103,14 @@ const driven = async (env: Record<string, string>) => {
     return Object.assign(gen(), { interrupt: async () => undefined, rewindFiles: async () => ({ canRewind: false }), close: () => undefined, getContextUsage: async (o: unknown) => (asks.push(o), at(367_000)) });
   };
   const events: DriverEvent[] = [];
+  let endTurn = (): void => undefined;
+  const turn = new Promise<void>((r) => (endTurn = r));
   const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', ...env }, home: '/no-such-home' };
-  const proc = createDriver({ query, platform, exists: () => true }).launch({ conversation: 'c', claudeSessionId: 's', resume: false, cwd: '/w' }, (e) => events.push(e));
+  const proc = createDriver({ query, platform, exists: () => true }).launch({ conversation: 'c', claudeSessionId: 's', resume: false, cwd: '/w' }, (e) => void (events.push(e), e.kind === 'result' && endTurn()));
   proc.send({ uuid: 'u', text: 'やあ' });
-  await new Promise((r) => setTimeout(r, 10));
+  // 尋ねた答えは、ターンの終わりの後の 1 巡で出尽くす。
+  await turn;
+  await tick();
   proc.close();
   return { asks, windows: events.filter((e) => e.kind === 'contextWindow') };
 };

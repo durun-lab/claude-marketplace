@@ -69,8 +69,6 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'ctxconv-')), failLaunch: () => 
   return { dir, launches, service, bus, call, begin, run, ok, refuse, launchOf, writeLog };
 };
 
-const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
-
 test('start は呼び手のコンテキストに会話を足し、役割と始めた送り手を残し、durun-os の MCP を渡して起動する', async () => {
   const s = setup();
   const a = await s.begin({ model: 'opus', permissionMode: 'acceptEdits' });
@@ -197,7 +195,6 @@ test('tell は確認待ちの会話には待たせてから届け、送れない
 
   // OS の端末へ渡した会話は見るだけになり、画面からの送信と同じ理由で断る。
   l.emit({ kind: 'result', ok: true });
-  await settle();
   const released = await s.call('POST', `/api/host/conversations/${b.conversation}/release`, { to: 'external' });
   assert.equal(released.status, 200, JSON.stringify(released.body));
   await s.refuse(a.id, 'tell', { conversation: b.conversation, text: 'x' }, /端末で続けている会話です/);
