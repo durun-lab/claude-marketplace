@@ -20,4 +20,4 @@
 .context-table th:nth-child(4) { width: 5.5em; }
 .context-table th:nth-child(3), .context-table tbody:not(.context-handed) td:nth-child(3) { text-align: right; }
 .context-handed th { position: static; border-top: 1px solid var(--sep-dark); }
-.context-handed td { color: var(--text-disabled); }
+.context-handed td:not(:last-child) { color: var(--text-disabled); }

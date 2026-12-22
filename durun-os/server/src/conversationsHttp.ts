@@ -94,7 +94,7 @@ type Options = {
   bus: Bus;
   driver: Driver;
   platform: PlatformEnv;
-  titleOf?: (claudeSessionId: string) => Promise<string | undefined>;
+  titleOf?: (claudeSessionId: string, renamedOnly?: boolean) => Promise<string | undefined>;
   holdReason?: (id: string) => string | undefined;
   hooks?: Hooks;
   /** 見るだけの一覧の読む元。省くと SDK の一覧とセッション記録を読む。 */

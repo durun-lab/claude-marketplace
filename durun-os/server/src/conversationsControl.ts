@@ -88,8 +88,8 @@ type Deps = {
   newId?: () => string;
   /** 自由文を流してはいけない理由。無ければ undefined。省くと、確認待ちの間は流さない。 */
   holdReason?: (id: string) => string | undefined;
-  /** 題名を会話ログから読み直す。テストは差し替える。 */
-  titleOf?: (claudeSessionId: string) => Promise<string | undefined>;
+  /** 題名を会話ログから読み直す。renamedOnly なら、利用者が付けた題名だけを返す。テストは差し替える。 */
+  titleOf?: (claudeSessionId: string, renamedOnly?: boolean) => Promise<string | undefined>;
   /** 見るだけの会話の一覧。引き取る相手を探す。 */
   observed?: Observed;
   handover?: Handover;
@@ -106,9 +106,9 @@ type Deps = {
 /** 端末の大きさ。開く側が知らなければ、この大きさで開いて葉がつないだときに直す。 */
 const DEFAULT_SIZE = { cols: 120, rows: 30 };
 
-const defaultTitle = async (claudeSessionId: string): Promise<string | undefined> => {
+const defaultTitle = async (claudeSessionId: string, renamedOnly?: boolean): Promise<string | undefined> => {
   const info = await sessionInfo(claudeSessionId).catch(() => undefined);
-  return info?.customTitle ?? info?.summary;
+  return info?.customTitle ?? (renamedOnly ? undefined : info?.summary);
 };
 
 export class NotFound extends Error {}
@@ -283,7 +283,8 @@ export const createConversationsControl = (deps: Deps) => {
 
   const refreshTitle = async (id: string): Promise<void> => {
     const row = deps.store.get(id);
-    const title = row && (await titleOf(row.claudeSessionId));
+    // 引き継いだ会話は前の会話の題名で通す。最初の発言は durun-os が組み立てた文で、そこから作られる題名は仕事を表さない。
+    const title = row && (await titleOf(row.claudeSessionId, deps.store.origin(id)?.kind === 'handover'));
     if (!row || !title || title === row.title) return;
     deps.store.touch(id, { title, updatedAt: now() });
     list?.publish(id);

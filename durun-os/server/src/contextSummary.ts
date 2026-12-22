@@ -57,7 +57,10 @@ const MAX_LINES = 30;
 const TASK_STATE: Record<ContextTaskState, string> = { pending: '未着手', in_progress: '進行中', completed: '完了' };
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
-export const nameOf = (title: string | undefined, id: string): string => `「${oneLine(title ?? '') || '名前なし'}」（conversation: ${id}）`;
+// 題名は最初の発言の全文になることがあり、並べると要約より長くなる。
+const TITLE_CHARS = 40;
+const short = (s: string): string => (s.length > TITLE_CHARS ? `${s.slice(0, TITLE_CHARS)}…` : s);
+export const nameOf = (title: string | undefined, id: string): string => `「${short(oneLine(title ?? '')) || '名前なし'}」（conversation: ${id}）`;
 
 const section = (title: string, lines: string[]): string[] => {
   if (!lines.length) return [];

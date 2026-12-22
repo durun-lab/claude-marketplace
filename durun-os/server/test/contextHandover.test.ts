@@ -23,6 +23,8 @@ type Setup = { dir?: string; noteMs?: number; failLaunch?: () => boolean };
 
 const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLaunch = () => false }: Setup = {}) => {
   const launches: Launch[] = [];
+  /** 利用者が付けた題名。Claude Code の session id ごと。 */
+  const renamed = new Map<string, string>();
   /** 起動と停止の順番。 */
   const order: string[] = [];
   const driver: Driver = {
@@ -48,7 +50,7 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
     bus,
     driver,
     platform,
-    titleOf: async () => undefined,
+    titleOf: async (id, renamedOnly) => (renamedOnly ? renamed.get(id) : undefined),
     observed: { sessions: async () => [], records: () => [] },
     handover: { records: () => ({ records: [], unreadable: 0 }), resumers: async () => [], liveness: async (r) => ({ pid: r.pid, alive: false }) as never, waitForExit: async () => true, openTerminal: async () => undefined, terminalCommand: () => undefined },
     ...(noteMs === undefined ? {} : { handoverNoteMs: noteMs }),
@@ -94,7 +96,7 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
     return c;
   };
   const context = (c: Conversation) => service.contexts.read(c.context as string) as Context;
-  return { dir, work, launches, order, service, bus, got, call, op, conv, no, run, ok, launchOf, endTurn, begin, idle, context };
+  return { dir, work, launches, renamed, order, service, bus, got, call, op, conv, no, run, ok, launchOf, endTurn, begin, idle, context };
 };
 
 const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
@@ -370,6 +372,21 @@ test('サーバーを起こし直しても引き継ぎの記録とつながり�
   // 会話ログに載る前に落ちた最初の発言は、次の会話へ流し直す。
   assert.deepEqual(second.launches.map((l) => [l.opts.conversation, l.sent.length]), [[h.to, 1]]);
   second.service.close();
+});
+
+test('次の会話は前の会話の題名のままで、利用者が付けた題名だけを映す', async () => {
+  const s = setup();
+  const a = await s.idle();
+  const h = (await s.op(a.id, 'handover', { note: 'n' })).body as Handover;
+  s.endTurn(h.to);
+  await settle();
+  assert.equal(s.conv(h.to).title, '設計を決める');
+  s.renamed.set(s.conv(h.to).claudeSessionId, '付けた名前');
+  await s.op(h.to, 'send', { clientId: 'k', text: 'x' });
+  s.endTurn(h.to);
+  await settle();
+  assert.equal(s.conv(h.to).title, '付けた名前');
+  s.service.close();
 });
 
 test('引き継ぎの列が無い前からの表にも、列を足して読む', () => {

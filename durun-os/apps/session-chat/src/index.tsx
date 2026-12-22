@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
 import { HandedOver, useFollowHandover } from './handover.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
-import { nextOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
+import { latestOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
 import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
 import './style.css';
@@ -31,7 +31,7 @@ const ConversationList = ({ list, selected, onSelect }: { list: Conversation[]; 
       <div key={c.id} class="ui-list-item session-chat-row" role="option" aria-selected={c.id === selected} onPointerDown={() => onSelect(c)}>
         <span class="session-chat-rowtitle">{c.title}</span>
         <span class="session-chat-rowmeta">
-          {nextOf(list, c.id) ? '引き継ぎ済み' : stateLabel(c)} · {ownerLabel(c)}
+          {latestOf(list, c.id) ? '引き継ぎ済み' : stateLabel(c)} · {ownerLabel(c)}
         </span>
       </div>
     ))}
@@ -141,7 +141,7 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
         <NewConversation cwd={cwd} setCwd={setCwd} onStart={start} error={startError} settings={ctx.host.settings} accounts={accounts} />
         <ConversationList list={list} selected={selected} onSelect={choose} />
       </div>
-      <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} next={nextOf(list, conversation.id)} choose={choose} draft={draft} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
+      <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} next={latestOf(list, conversation.id)} choose={choose} draft={draft} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
     </div>
   );
 };
