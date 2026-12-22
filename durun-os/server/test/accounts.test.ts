@@ -9,7 +9,7 @@ import type { Account, Conversation, Delivery, HistoryPage, SwitchAccountResult 
 import { createAccounts, crossesGroup, limitHoldReason, limitOf, sameIdentity } from '../src/accounts.ts';
 import { createBus } from '../src/bus.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
-import { tick } from './watch.ts';
+import { echoing, tick } from './watch.ts';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'acc-'));
 
@@ -92,6 +92,7 @@ const setup = ({ manualExit = false } = {}) => {
     fork: async () => 'forked',
     launch: (opts, on) => {
       const l = { opts, sent: [] as OutgoingMessage[], emit: on, closed: false };
+      l.emit = echoing(on, l.sent);
       launches.push(l);
       return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), manualExit || on({ kind: 'exit' })) };
     },

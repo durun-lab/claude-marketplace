@@ -288,3 +288,57 @@ test('止めた直後に起こし直しても、新しいプロセスへ流し�
   assert.deepEqual(s.launches[1].sent.map((m) => m.text), ['次']);
   s.service.close();
 });
+
+/** 1 つ目のターンが終わり、作業中に送った 2 つ目の発言がまだ届いていない会話。 */
+const between = async (s: ReturnType<typeof setup>) => {
+  const c = await s.start();
+  const first = await s.send(c.id, 'k1');
+  await s.send(c.id, 'k2', '追加');
+  const l = s.launches[0];
+  l.emit({ kind: 'accepted', uuid: first.item ?? '' });
+  l.emit({ kind: 'result', ok: true });
+  const conv = () => s.service.conversationOf(c.id) as Conversation;
+  const second = l.sent[1]?.uuid ?? '';
+  return { c, l, conv, second };
+};
+
+test('作業中に送った発言が届くまでは、待機中でも、止める操作を理由つきで断る。届いて次のターンが始まると作業中になる', async () => {
+  const s = setup();
+  const { c, l, conv, second } = await between(s);
+  assert.equal(conv().state, 'idle');
+  for (const op of ['archive', 'trash', 'handover', 'release', 'switchAccount'] as const) assert.match((conv().can[op] as { no: string }).no ?? '', /まだ届いていません/, op);
+  for (const [op, body] of [['archive'], ['handover', { note: 'n' }], ['release', { to: 'external' }]] as const) assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/${op}`, body)).status, 409, op);
+  l.emit({ kind: 'init', claudeSessionId: c.claudeSessionId });
+  assert.equal(conv().state, 'working');
+  l.emit({ kind: 'accepted', uuid: second });
+  l.emit({ kind: 'result', ok: true });
+  assert.deepEqual([conv().state, conv().can.archive, conv().can.handover], ['idle', true, true]);
+  s.service.close();
+});
+
+test('2 つ目のターンの間に会話が引き継ぎを頼んでも、ターンの終わりまで止めない', async () => {
+  for (const started of [false, true]) {
+    const s = setup();
+    const { c, l, conv } = await between(s);
+    if (started) l.emit({ kind: 'init', claudeSessionId: c.claudeSessionId });
+    s.service.requestHandover(c.id, '続き');
+    await tick();
+    await tick();
+    assert.notEqual(conv().state, 'stopped');
+    assert.equal(s.launches.length, 1);
+    l.emit({ kind: 'result', ok: true });
+    await s.until(() => s.launches.length === 2);
+    s.service.close();
+  }
+});
+
+test('clear の後に新しい id を知らせる init では、待機中の会話を作業中にしない', async () => {
+  const s = setup();
+  const c = await s.start();
+  const d = await s.send(c.id, 'k1', '/clear');
+  s.launches[0].emit({ kind: 'accepted', uuid: d.item ?? '' });
+  s.launches[0].emit({ kind: 'result', ok: true });
+  s.launches[0].emit({ kind: 'init', claudeSessionId: 'after-clear' });
+  assert.equal(s.service.conversationOf(c.id)?.state, 'idle');
+  s.service.close();
+});

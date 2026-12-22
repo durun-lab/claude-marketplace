@@ -31,8 +31,8 @@ const RUNNING: readonly ConversationState[] = ['starting', 'idle', 'working', 'w
 /** ターンの途中。止めると作業が切れるので、端末へ渡さない。 */
 export const isBusy = (state: ConversationState | undefined): boolean => state === 'starting' || state === 'working' || state === 'waiting';
 
-/** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。 */
-export type Facts = { hasLog: boolean; origin?: OriginRow; place?: ConversationPlace };
+/** 会話の表と会話ログから分かること。動いているプロセスとは別に、止まっている会話でも決まる。writing は、流したがまだ届いていない送信があるか。 */
+export type Facts = { hasLog: boolean; writing?: boolean; origin?: OriginRow; place?: ConversationPlace };
 
 /** 破棄した会話の印は一覧の置き場所ではないので、除いて読む。 */
 const placeOf = (store: ConversationStore, id: string): { place?: ConversationPlace } => {
@@ -53,14 +53,18 @@ const handoverCan = (h: HandoverState): Partial<Can> => {
   return 'next' in h ? { ...stopped, send: no } : stopped;
 };
 
-const canHandover = (state: ConversationState | undefined): Can['handover'] =>
-  state === 'waiting' ? { no: '確認への答えを待っています。答えてターンが終わると引き継げます' } : isBusy(state) ? { no: '作業中です。ターンが終わると引き継げます' } : true;
+/** 前のターンが終わっていても、流した発言はこれからターンになる。今プロセスを止めると、読まれないまま失う。 */
+const undelivered = (then: string) => ({ no: `送った発言がまだ届いていません。届いてターンが終わるか、会話を止めると${then}` });
+
+const canHandover = (state: ConversationState | undefined, writing: boolean | undefined): Can['handover'] =>
+  state === 'waiting' ? { no: '確認への答えを待っています。答えてターンが終わると引き継げます' } : isBusy(state) ? { no: '作業中です。ターンが終わると引き継げます' } : writing ? undelivered('引き継げます') : true;
 
 /** 一覧から外すと止めるので、ターンの途中と答え待ちの間は断る。発言をまだ受けていない起動中（starting）は、止めても失うものが無い。 */
-const mustStay = (live: Live | undefined, handover: HandoverState | undefined): { stay?: string } => {
+const mustStay = (live: Live | undefined, handover: HandoverState | undefined, writing: boolean | undefined): { stay?: string } => {
   if (live?.state === 'waiting') return { stay: '確認への答えを待っています。答えてターンが終わると一覧から外せます' };
   if (live?.state === 'working') return { stay: '作業中です。ターンが終わると一覧から外せます' };
-  return handover && 'pending' in handover ? { stay: HANDING_OVER } : {};
+  if (handover && 'pending' in handover) return { stay: HANDING_OVER };
+  return writing ? { stay: undelivered('一覧から外せます').no } : {};
 };
 
 /** 操作ごとにできるかを決める。断る理由は画面がそのまま出せる文にする。 */
@@ -77,13 +81,13 @@ export const canOf = (live: Live | undefined, facts: Facts, handover?: HandoverS
     rewind: !facts.hasLog ? NO_LOG : busy ? { no: '動いている間は戻せません。止めてから戻してください' } : true,
     resume: live && RUNNING.includes(live.state) ? { no: '動いています' } : true,
     adopt: { no: '持つセッションです' },
-    release: isBusy(live?.state) ? { no: '作業中です。ターンが終わると端末で続けられます' } : true,
-    switchAccount: isBusy(live?.state) ? { no: 'ターンの終わりを待つか、中断してください' } : true,
+    release: isBusy(live?.state) ? { no: '作業中です。ターンが終わると端末で続けられます' } : facts.writing ? undelivered('端末で続けられます') : true,
+    switchAccount: isBusy(live?.state) ? { no: 'ターンの終わりを待つか、中断してください' } : facts.writing ? undelivered('切り替えられます') : true,
     setModel: true,
-    handover: canHandover(live?.state),
+    handover: canHandover(live?.state, facts.writing),
     ...(handover ? handoverCan(handover) : {}),
   };
-  return withPlace(can, { ...(facts.place ? { place: facts.place } : {}), ...mustStay(live, handover), inTable: true });
+  return withPlace(can, { ...(facts.place ? { place: facts.place } : {}), ...mustStay(live, handover, facts.writing), inTable: true });
 };
 
 const RUNNING_IN_TERMINAL = '端末で動いています。終了すると引き取れます';
@@ -166,7 +170,7 @@ export const transcriptOf = (store: ConversationStore, platform: PlatformEnv, ro
 
 export const factsOf = (store: ConversationStore, platform: PlatformEnv, row: ConversationRow): Facts => {
   const origin = store.origin(row.id);
-  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(origin ? { origin } : {}), ...placeOf(store, row.id) };
+  return { hasLog: transcriptOf(store, platform, row) !== undefined, ...(store.hasWriting(row.id) ? { writing: true } : {}), ...(origin ? { origin } : {}), ...placeOf(store, row.id) };
 };
 
 /** その場の rewind をした後、続きが書かれるまでは、戻った先を葉として読む。 */

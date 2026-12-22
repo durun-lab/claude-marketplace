@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { Driver, DriverEvent, LaunchOptions, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage, TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
 import type { Conversation, PtyInfo } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
@@ -14,7 +14,7 @@ import type { BusMessage, PtyPatch, PtySnapshot } from '../src/protocol.ts';
 import { createTerminals, ptyResource, type PtySpawn, trimTail } from '../src/terminals.ts';
 import { markOf, turnsAfter } from '../src/turns.ts';
 import { createWriters, WriterBusy } from '../src/writers.ts';
-import { createWatch, tick } from './watch.ts';
+import { createWatch, echoing, tick } from './watch.ts';
 
 type FakePty = { file: string; args: string[]; cwd: string; pid: number; written: string[]; sizes: [number, number][]; emit: (d: string) => void; exit: (code: number) => void };
 
@@ -113,9 +113,10 @@ const fakeDriver = (log: string[]) => {
   const driver: Driver = {
     fork: async () => 'forked',
     launch: (opts, on) => {
-      launches.push({ opts, emit: on });
+      const sent: OutgoingMessage[] = [];
+      launches.push({ opts, emit: echoing(on, sent) });
       log.push('launch');
-      return { send: () => undefined, interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => (log.push('close'), void setTimeout(() => (log.push('exit'), on({ kind: 'exit' })), 5)) };
+      return { send: (m) => void sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => (log.push('close'), void setTimeout(() => (log.push('exit'), on({ kind: 'exit' })), 5)) };
     },
   };
   return { driver, launches };

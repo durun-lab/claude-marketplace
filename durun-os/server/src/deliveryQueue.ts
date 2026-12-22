@@ -34,9 +34,10 @@ export const toDelivery = (r: DeliveryRow): Delivery => ({
   ...(isUnsent(r) ? { unsent: { text: r.text, sender: r.sender, ...(r.files ? { files: r.files } : {}), can: unsentCan(r) } } : {}),
 });
 
-type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number };
+/** onDelivered は、流した送信が届いたか失敗したかに決まったとき。会話の can が変わる。 */
+type Deps = { store: ConversationStore; bus: Bus; platform: PlatformEnv; now: () => number; onDelivered?: (conversation: string) => void };
 
-export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
+export const createDeliveryQueue = ({ store, bus, platform, now, onDelivered }: Deps) => {
   const defined = new Set<string>();
 
   /** 資源は会話ごと。画面が読む前でも、状態が変わる前でも、1 度だけ登録する。 */
@@ -53,12 +54,14 @@ export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
 
   const set = (row: DeliveryRow, state: DeliveryState, reason?: string): void => {
     if (row.state === state && row.reason === reason) return;
+    const wasWriting = row.state === 'writing';
     store.setDelivery(row.clientId, state, reason);
     row.state = state;
     if (reason) row.reason = reason;
     else delete row.reason;
     if (row.files && (state === 'recorded' || state === 'cancelled')) store.dropAttachments(row.clientId);
     publish(row);
+    if (wasWriting) onDelivered?.(row.conversation);
   };
 
   /** 直すか取り消す送信を引く。できなければ理由を返す。 */

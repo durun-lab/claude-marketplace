@@ -13,6 +13,7 @@ import { contextCommands } from '../src/contextCommands.ts';
 import { contextConversationCommands } from '../src/contextConversations.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import { createConversationStore } from '../src/conversationStore.ts';
+import { echoing } from './watch.ts';
 
 type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void };
 
@@ -22,6 +23,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'ctxconv-')), failLaunch: () => 
     launch: (opts, on) => {
       if (failLaunch()) throw new Error('起動の失敗');
       const l: Launch = { opts, sent: [], emit: on };
+      l.emit = echoing(on, l.sent);
       launches.push(l);
       return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => on({ kind: 'exit' }) };
     },

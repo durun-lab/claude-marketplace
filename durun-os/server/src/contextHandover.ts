@@ -198,8 +198,8 @@ export const createContextHandover = (deps: Deps) => {
       checkLaunch(id);
       pendings.set(id, { startedBy: { kind: 'agent', id }, note, wasRunning: true });
       control.publish(id);
-      // ターンの外から呼ばれたら終わりの知らせは来ないので、答えを返した後に切り替える。
-      if (!control.isBusy(id)) setImmediate(() => void go(id));
+      // ターンの外から呼ばれたら終わりの知らせは来ないので、答えを返した後に切り替える。流した発言があれば、これからのターンの終わりを待つ。
+      if (!control.isBusy(id) && !store.hasWriting(id)) setImmediate(() => void go(id));
     },
 
     close: (): void => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import type { Driver, DriverEvent, LaunchOptions } from '@durun-os/claude-link/driver';
+import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
 import { type PlatformEnv, projectDirName, type SessionRecord } from '@durun-os/claude-link/platform';
 import type { SDKSessionInfo } from '@durun-os/claude-link/transcript';
 import type { Conversation, ConversationsPatch, HistoryPage } from '@durun-os/sdk/sessions';
@@ -12,6 +12,7 @@ import { createBus } from '../src/bus.ts';
 import type { Handover } from '../src/conversationsControl.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import type { BusMessage } from '../src/protocol.ts';
+import { echoing } from './watch.ts';
 
 type Log = string[];
 
@@ -21,10 +22,11 @@ const fakeDriver = (log: Log) => {
   const driver: Driver = {
     fork: async () => 'forked',
     launch: (opts, on) => {
-      launches.push({ opts, emit: on });
+      const sent: OutgoingMessage[] = [];
+      launches.push({ opts, emit: echoing(on, sent) });
       log.push('launch');
       return {
-        send: () => undefined,
+        send: (m) => void sent.push(m),
         interrupt: async () => undefined,
         setModel: async () => undefined,
         answer: () => false,

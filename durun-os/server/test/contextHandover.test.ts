@@ -17,7 +17,7 @@ import { createContextStore } from '../src/contextStore.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
 import { createConversationStore } from '../src/conversationStore.ts';
 import type { BusMessage } from '../src/protocol.ts';
-import { createWatch, tick } from './watch.ts';
+import { createWatch, echoing, tick } from './watch.ts';
 
 type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void; closed: boolean };
 type Setup = { dir?: string; noteMs?: number; failLaunch?: () => boolean };
@@ -35,6 +35,7 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
       if (failLaunch()) throw new Error('起動の失敗');
       order.push(`launch ${opts.conversation}`);
       const l: Launch = { opts, sent: [], emit: on, closed: false };
+      l.emit = echoing(on, l.sent);
       launches.push(l);
       changed();
       // 止める頼みと止まり終えの間には間がある。

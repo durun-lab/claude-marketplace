@@ -129,7 +129,7 @@ export const createConversationsControl = (deps: Deps) => {
   const newId = deps.newId ?? randomUUID;
   const titleOf = deps.titleOf ?? defaultTitle;
   const running = new Map<string, Running>();
-  const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now });
+  const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now, onDelivered: (id) => list?.publish(id) });
   const writers = createWriters(deps.store);
   /** durun-os の端末へ移す直前の会話ログの項目。端末を終えたとき、その後のターンだけを数える。 */
   const turnMarks = new Map<string, TurnMark>();
@@ -224,10 +224,14 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
     if (e.kind === 'init') {
+      const cleared = deps.store.get(id)?.claudeSessionId !== e.claudeSessionId;
       followSession(id, e.claudeSessionId);
       if (e.model) usedModels.set(id, e.model);
-      // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
-      return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : {});
+      const state = running.get(id)?.state;
+      if (state === 'starting') return changed(id, { state: 'idle' });
+      // init はターンの始まりごとに届く。前の result で待機に戻した後に始まるターン（作業中に送った発言や裏の作業の知らせ）は、これで知る。
+      // clear の後に新しい id を知らせる init だけは、ターンの始まりとは限らない。
+      return changed(id, state === 'idle' && (!cleared || deps.store.hasWriting(id)) ? { state: 'working' } : {});
     }
     if (e.kind === 'ask') {
       const r = running.get(id);
@@ -588,6 +592,7 @@ export const createConversationsControl = (deps: Deps) => {
     }
     const r = running.get(id);
     if (r && (r.state === 'working' || r.state === 'waiting')) return { ok: false, reason: 'ターンの終わりを待つか、中断してください' };
+    if (deps.store.hasWriting(id)) return { ok: false, reason: '送った発言がまだ届いていません。届くのを待つか、会話を止めてください' };
     const from = deps.accounts.get(currentId);
     if (from && crossesGroup(from, to) && !opts.confirm) return { ok: false, reason: `区分が変わります（${from.group ?? '区分なし'} → ${to.group ?? '区分なし'}）`, confirm: 'crossGroup' };
     const env = deps.accounts.launchEnv(account);
@@ -807,7 +812,7 @@ export const createConversationsControl = (deps: Deps) => {
       const refusal = parkedRefusal(id);
       if (refusal) throw new Refused(refusal);
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
-      if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
+      if (queue.unsent(id).length || deps.store.hasWriting(id)) throw new Refused('届いていない発言があります。届くのを待つか、取り消すか、会話を止めてください');
       if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId, id))) throw new Refused('プロセスが止まり終えませんでした');
       if (to === 'terminal') {
         const mark = markOf((await deps.history.page(id).catch(() => undefined))?.items ?? []);

@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   client_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, conversation TEXT NOT NULL, text TEXT NOT NULL, sender TEXT NOT NULL,
   state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS deliveries_by_conversation ON deliveries (conversation, state);
 CREATE TABLE IF NOT EXISTS delivery_attachments (client_id TEXT PRIMARY KEY, files TEXT NOT NULL, attachments TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slash_commands (conversation TEXT PRIMARY KEY, dir TEXT NOT NULL, commands TEXT NOT NULL, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS places (id TEXT PRIMARY KEY, archived_at INTEGER, trashed_at INTEGER, discarded_at INTEGER);
@@ -251,6 +252,8 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       const r = db.prepare(`${DELIVERIES} WHERE d.client_id = ?`).get(clientId) as Raw | undefined;
       return r && deliveryOf(r);
     },
+    /** 流したが、届いた知らせがまだ無い送信があるか。一覧を作るたびに会話ごとに読む。 */
+    hasWriting: (conversation: string): boolean => db.prepare("SELECT 1 FROM deliveries WHERE conversation = ? AND state = 'writing' LIMIT 1").get(conversation) !== undefined,
     /** 会話ログには送り手が残らないので、送信の表から発言の uuid で引く。 */
     senders: (conversation: string, uuids: string[]): Map<string, DeliveryRow['sender']> =>
       new Map((db.prepare('SELECT uuid, sender FROM deliveries WHERE conversation = ? AND uuid IN (SELECT value FROM json_each(?))').all(conversation, JSON.stringify(uuids)) as Raw[]).map((r) => [String(r.uuid), JSON.parse(String(r.sender)) as DeliveryRow['sender']])),
