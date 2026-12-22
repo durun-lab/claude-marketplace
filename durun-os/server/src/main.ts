@@ -69,7 +69,7 @@ const terminals = createTerminals({ bus, spawn: spawnPty });
 const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'http' as const, url: mcpUrl(PORT, conversation) } }, allowedTools: [`mcp__durun-os__${DURUN_OS_TOOL.name}`] });
 const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
 const contextLook = { contexts: conversations.contexts, titleOf: conversations.titleOf, conversationOf: conversations.conversationOf, dirKey: (dir: string) => dirKey(currentPlatform(), dir) };
-const contextCmds = [...contextCommands({ ...contextLook, open: (intent, by) => callHost({ type: 'open', intent, by }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
+const contextCmds = [...contextCommands({ ...contextLook, open: (call) => callHost({ type: 'open', ...call }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
 const osCmds = [...OS_COMMANDS, ...osWindowCommands({ contexts: conversations.contexts, call: callHost, apps: hostApps })];
 const mcp = createMcp(() => [...osCmds, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
