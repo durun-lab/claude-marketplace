@@ -207,6 +207,10 @@ export const retryOf = ({ sender, text, files }: FailedDelivery): 'send' | 'draf
 /** 履歴に出さない項目。待たせている送信は送信欄の上に、届かなかった送信は専用の欄に出す。 */
 export const unseenItems = (all: Delivery[]): Set<string | undefined> => new Set([...heldOf(all), ...all.filter((d) => d.state === 'failed')].map((d) => d.item));
 
+/** 履歴の下の欄に並ぶものの鍵。届いた、消えた、並びが変わったのどれでも変わる。 */
+export const waitingKey = (c: Conversation, all: Delivery[]): string =>
+  JSON.stringify([c.pending.map((p) => p.id), c.unverifiedIdentity !== undefined, failedOf(all).map((d) => d.clientId), heldOf(all).map((d) => d.clientId)]);
+
 /** 直している送信が待ちから外れていれば、その訳。まだ待っていれば undefined。 */
 export const lostEdit = (all: Delivery[], clientId: string): string | undefined => {
   const d = all.find((x) => x.clientId === clientId);
