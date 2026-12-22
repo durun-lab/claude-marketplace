@@ -9,6 +9,7 @@ import { onContext, openMenu } from './Menu.tsx';
 import { run } from './commands.ts';
 import { frameMenu, workspaceMenu } from './menus.ts';
 import { StartPanel } from './StartPanel.tsx';
+import { TrayMetrics } from './TrayMetrics.tsx';
 import { UsageTray } from './UsageTray.tsx';
 
 const SERVER_LABEL: Record<ServerStatus['state'], string> = { connected: 'サーバー: 貸し出し可', 'no-token': 'サーバー: トークン無し', unsupported: 'サーバー: 貸し出しに未対応', offline: 'サーバー: 未接続' };
@@ -156,11 +157,7 @@ export const Taskbar = ({ doc, history, metrics, server }: TaskbarProps) => {
             ↷
           </button>
           <span class={`server ${server?.state ?? 'offline'}`} role="img" title={SERVER_LABEL[server?.state ?? 'offline']} aria-label={SERVER_LABEL[server?.state ?? 'offline']} />
-          <span class="tray-metric">起動 {metrics.startupMs ?? '—'}ms</span>
-          <span class="tray-metric">切替 {metrics.switchMs ?? '—'}ms</span>
-          <span class="tray-metric">
-            {metrics.memoryMb}MB / {metrics.processes}
-          </span>
+          <TrayMetrics doc={doc} metrics={metrics} />
           <UsageTray />
           <Clock />
         </Tray>
