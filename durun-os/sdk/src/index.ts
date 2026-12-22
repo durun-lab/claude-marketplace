@@ -36,7 +36,7 @@ export type PaneView = {
  * sessions は会話を読むだけ、sessions.control は起動を伴う操作を足す。liveSessions は動いている Claude Code の一覧（ペインの貸し先）。
  * pty は durun-os の端末で、宣言できるのは端末のアプリ（id が terminal）だけ。auth は仲介した要求、auth.manage は秘密の登録・削除と許可の取り消し。
  * contexts はコンテキストを読むだけ、contexts.control は閉じる・開き直す・引き継ぐを足す。open は Intent を出して葉を開く。changes は会話の作業フォルダの git の差分を読むだけ。
- * files はこの PC のフォルダの一覧を読み、ファイルを既定のアプリで開く。bindings は入力とコマンドの割り当て表を読み書きする。attention は要対応の会話の一覧を読み、その会話の葉を前に出す。
+ * files はこの PC のフォルダの一覧とファイルの中身を読み、ファイルを既定のアプリで開く。bindings は入力とコマンドの割り当て表を読み書きする。attention は要対応の会話の一覧を読み、その会話の葉を前に出す。
  * reviews は会話が頼んだ差分のレビューを読み、答えを会話へ送る。
  */
 export type Capability = 'storage' | 'browserPane' | 'sessions' | 'sessions.control' | 'liveSessions' | 'resources' | 'settings' | 'pty' | 'auth' | 'auth.manage' | 'contexts' | 'contexts.control' | 'open' | 'changes' | 'files' | 'bindings' | 'attention' | 'reviews';
@@ -64,6 +64,8 @@ type SettingBase = {
   help?: string;
   /** 並べるカテゴリの id。アプリの項目で省くと、そのアプリのカテゴリに入る。 */
   category?: string;
+  /** コントロールパネルに出さない。アプリの画面で足し引きする値（お気に入りなど）を、全部の窓で共有して保存するときに使う。 */
+  hidden?: boolean;
 };
 
 export type SettingOption = { value: string; label: string; description?: string };

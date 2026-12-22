@@ -73,7 +73,7 @@ const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: crea
 const contextLook = { contexts: conversations.contexts, titleOf: conversations.titleOf, conversationOf: conversations.conversationOf, dirKey: (dir: string) => dirKey(currentPlatform(), dir) };
 // 上限は設定の項目で、ホストが値を知らせる。
 let contextLimits = DEFAULT_LIMITS;
-const contextCmds = [...contextCommands({ ...contextLook, open: (intent, by) => callHost({ type: 'open', intent, by }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control, limits: () => contextLimits }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
+const contextCmds = [...contextCommands({ ...contextLook, open: (call) => callHost({ type: 'open', ...call }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control, limits: () => contextLimits }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
 const osCmds = [...OS_COMMANDS, ...osWindowCommands({ contexts: conversations.contexts, call: callHost, apps: hostApps })];
 const reviewCmds = reviewCommands({ reviews: conversations.reviews, changes: conversations.changes });
 const mcp = createMcp(() => [...osCmds, ...contextCmds, ...reviewCmds, ...BROWSER_COMMANDS, ...appCommands()]);

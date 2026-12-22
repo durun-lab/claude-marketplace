@@ -52,6 +52,7 @@ const api: ShellApi = {
   files: {
     list: (path) => invoke('files:list', path),
     roots: () => invoke('files:roots'),
+    read: (path) => invoke('files:read', path),
     openPath: (path) => invoke('files:open', path),
   },
   pty: {

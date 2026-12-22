@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AttentionItem, AttentionList, ContextSummary } from '@durun-os/sdk';
-import { ALL, applyContexts, optionsOf, rowsOf, timeText } from '../src/model.ts';
+import { ALL, applyPatch, optionsOf, rowsOf, timeText } from '../src/model.ts';
 
 const NOW = new Date(2026, 11, 23, 15, 0).getTime();
 const item = (conversation: string, kind: AttentionItem['kind'], at: number, context?: string): AttentionItem => ({ conversation, kind, at, title: conversation, body: '', ...(context ? { context } : {}) });
@@ -36,6 +36,6 @@ test('今日のものは時刻だけ、前の日のものは日付を付ける',
   assert.equal(timeText(new Date(2026, 11, 22, 9, 5).getTime(), NOW), '12/22 09:05');
 });
 
-test('コンテキストの差分を id ごとに置き換える', () => {
-  assert.deepEqual(applyContexts(contexts, { upsert: [context('k1', '検索 2')], remove: ['k3'] }).map((c) => c.name), ['依存の更新', '検索 2']);
+test('一覧の差分を id ごとに置き換える', () => {
+  assert.deepEqual(applyPatch(contexts, { upsert: [context('k1', '検索 2')], remove: ['k3'] }).map((c) => c.name), ['依存の更新', '検索 2']);
 });
