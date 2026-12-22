@@ -19,6 +19,7 @@ import { contextConversationCommands } from './contextConversations.ts';
 import { contextHandoverCommand } from './contextHandover.ts';
 import { answerCall, callHost, onHostClosed, streamHost } from './hostLink.ts';
 import { createOscReceiver, parseOscListen } from './osc.ts';
+import { createOscSender, parseOscStates } from './oscOut.ts';
 import { BROWSER_COMMANDS, setLeases } from './panes.ts';
 import { AUTH_PATHS, type AuthFetchBody, BUS_PATHS, PATHS } from './protocol.ts';
 import { spawnPty } from './pty.ts';
@@ -116,7 +117,8 @@ const callerOf = (req: IncomingMessage, conversation: string): Caller | undefine
 
 // OSC のポートは設定の項目で、ホストが値を知らせる。サーバーを起こし直したら、つなぎ直したホストが送り直す。
 const osc = createOscReceiver({ onInput: (address, value) => bus.input(address, value), onError: (e) => process.stderr.write(`OSC を受けられません: ${e.message}\n`) });
-process.on('exit', () => osc.close());
+const oscOut = createOscSender({ ownPort: osc.port, onError: (e) => process.stderr.write(`OSC を送れません: ${e.message}\n`) });
+process.on('exit', () => (osc.close(), oscOut.close()));
 
 const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string): Promise<void> => {
   if (!hasToken(req)) throw new HttpError(401, 'unauthorized');
@@ -153,6 +155,7 @@ const hostRoute = async (req: IncomingMessage, res: ServerResponse, path: string
     const { port, scope } = parseOscListen(body);
     return void (osc.listen(port, scope), res.writeHead(204).end());
   }
+  if (path === PATHS.oscStates) return void (oscOut.set(parseOscStates(body)), res.writeHead(204).end());
   if (path === PATHS.commands) return void (setAppCommands(body), res.writeHead(204).end());
   if (path.startsWith(PATHS.reply)) return void res.writeHead(answerCall(path.slice(PATHS.reply.length), body) ? 204 : 404).end();
   throw new HttpError(404, 'not found');

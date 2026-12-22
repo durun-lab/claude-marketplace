@@ -126,6 +126,14 @@ export const SYSTEM_SETTINGS: readonly SettingSchema[] = [
     ],
   },
   {
+    key: 'devices.oscReply',
+    type: 'string',
+    title: 'OSC の送り先',
+    category: 'devices',
+    help: 'コマンドの状態を、割り当てた OSC のアドレスへ送り返す相手。「192.168.1.20:9000」のように、アドレスとポート番号を書く。空にすると送らない。',
+    default: '',
+  },
+  {
     key: 'notify.desktop',
     type: 'enum',
     title: 'OS の通知',

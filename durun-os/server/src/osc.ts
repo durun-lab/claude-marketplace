@@ -1,4 +1,4 @@
-// OSC 1.0 の受信。UDP で受けて、メッセージとバンドルを読み、アドレスと値（0〜1 を想定）を渡す。送り返しは作らない。
+// OSC 1.0 の受信。UDP で受けて、メッセージとバンドルを読み、アドレスと値（0〜1 を想定）を渡す。送り返しは oscOut.ts。
 // 対応する型は i（int32）、f（float32）、s（文字列）、T、F。仕様: https://opensoundcontrol.stanford.edu/spec-1_0.html
 import dgram from 'node:dgram';
 
