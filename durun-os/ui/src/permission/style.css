@@ -1,0 +1,10 @@
+/* 許可の確認の 1 行。要点は 1 行で省略し、広げると入力の全部を読める。 */
+.ui-ask { display: flex; align-items: flex-start; gap: 4px; }
+.ui-ask-what { flex: 1; min-width: 0; }
+.ui-ask-what summary { display: flex; align-items: baseline; gap: 6px; line-height: 20px; white-space: nowrap; }
+/* 列に並べると details の印が出ないので、同じ形を置く。 */
+.ui-ask-what summary::before { content: '▸'; flex: none; }
+.ui-ask-what[open] summary::before { content: '▾'; }
+.ui-ask-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-ask-body { flex: none; }
+.ui-ask-what pre { max-height: 12em; margin: 2px 0 4px; overflow: auto; border: 1px solid var(--sep-dark); padding: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }

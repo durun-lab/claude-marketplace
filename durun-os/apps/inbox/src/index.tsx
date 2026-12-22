@@ -1,11 +1,10 @@
 // アプリ「要対応」。人間の答えを待っている会話と見ていない知らせを、コンテキストとデスクトップをまたいで 1 か所に並べ、押すと会話の葉へ飛ぶ。
 // 許可の確認は、行の下の「許す」「断る」でその場で答えられる。
 import { render } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, type AttentionList, type ContextSummary, type Conversation, defineApp, LinkButton, Select } from '@durun-os/sdk';
+import { useEffect, useState } from 'preact/hooks';
+import { AppBoundary, type AppContext, type AppModule, type AttentionList, type ContextSummary, type Conversation, defineApp, LinkButton, PermissionAsk, Select, useSettled } from '@durun-os/sdk';
 import { useAnswer } from './answer.ts';
-import { AskLine } from './asks.tsx';
-import { createSettle, orderKey } from './guard.ts';
+import { orderKey } from './guard.ts';
 import { ALL, applyPatch, optionsOf, type Row, rowsOf } from './model.ts';
 import { type Ask, asksOf } from './permission.ts';
 import './style.css';
@@ -33,7 +32,7 @@ const Rows = ({ row: r, asks, answering: { busy, refused, answer }, settled, rev
         {/* 狭い葉ではコンテキストの列が畳まれるので、残りの 4 列にまたがせ、5 列目は同じく畳まれるセルで埋める。 */}
         <td class="inbox-asks" colSpan={4}>
           {asks.map((a) => (
-            <AskLine key={a.id} ask={a} busy={busy.has(a.id)} settled={settled} onAnswer={(allow) => answer({ conversation: r.id, title: r.title }, a.id, allow)} />
+            <PermissionAsk key={a.id} ask={a} busy={busy.has(a.id)} settled={settled} onAnswer={(allow) => answer({ conversation: r.id, title: r.title }, a.id, allow)} />
           ))}
           {refused?.conversation === r.id && <div class="inbox-refused" role="alert">{refused.reason}</div>}
         </td>
@@ -42,15 +41,6 @@ const Rows = ({ row: r, asks, answering: { busy, refused, answer }, settled, rev
     )}
   </tbody>
 );
-
-/** 一覧の並びが落ち着いているか。並びが変わった描画から、しばらく偽になる。 */
-const useSettled = (key: string): boolean => {
-  const [, redraw] = useState(0);
-  const settle = useRef<ReturnType<typeof createSettle>>();
-  settle.current ??= createSettle(() => redraw((n) => n + 1));
-  useEffect(() => () => settle.current?.stop(), []);
-  return settle.current.see(key);
-};
 
 const View = ({ ctx }: { ctx: Ctx }) => {
   const { attention, contexts, sessions } = ctx.host;
