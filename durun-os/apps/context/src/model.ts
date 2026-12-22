@@ -1,5 +1,5 @@
 // 資源 contexts と context/<id> の差分の当て方。素の TS で書き、画面から分けて試す。
-import type { Context, ContextPatch, ContextsPatch, ContextSummary, ListPatch } from '@durun-os/sdk';
+import type { Context, ContextPatch, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, ListPatch } from '@durun-os/sdk';
 
 /** 今ある行はその場で置き換え、新しい行は後ろに足す。並びは足された順のまま。 */
 const applyRows = <T, K>(rows: T[], p: ListPatch<T, K> | undefined, key: (t: T) => K): T[] => {
@@ -19,4 +19,21 @@ export const applyContext = (c: Context, p: ContextPatch): Context => ({
   ...(p.goal === undefined ? {} : { goal: p.goal }),
   members: applyRows(c.members, p.members, (m) => m.conversation),
   refs: applyRows(c.refs, p.refs, (r) => r.id),
+  tasks: applyRows(c.tasks, p.tasks, (t) => t.id),
 });
+
+export const TASK_STATES: Record<ContextTaskState, { label: string; icon: string }> = {
+  pending: { label: '未着手', icon: '⬜' },
+  in_progress: { label: '進行中', icon: '▶' },
+  completed: { label: '完了', icon: '✅' },
+};
+
+export type TaskBranch = { task: ContextTask; children: TaskBranch[] };
+
+/** 親ごとに束ねて木にする。並びは足した順。親が列に無いタスクは根に置く。 */
+export const taskTree = (tasks: ContextTask[]): TaskBranch[] => {
+  const branches = new Map(tasks.map((task) => [task.id, { task, children: [] as TaskBranch[] }]));
+  const roots: TaskBranch[] = [];
+  for (const b of branches.values()) (branches.get(b.task.parent ?? '')?.children ?? roots).push(b);
+  return roots;
+};
