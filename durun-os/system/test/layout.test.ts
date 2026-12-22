@@ -254,3 +254,16 @@ test('開いた会話の印は、人間がアプリを替えた葉と、複製�
   assert.deepEqual(marked(run(d, { type: 'intent', leaf: id as string, intent: { action: 'view', type: 'doc' } })), [id], 'アプリが Intent を書き換えても残る');
   assert.deepEqual(marked(run(d, { type: 'setApp', leaf: id as string, app: 'notes', intent: { action: 'view', type: 'notes' } })), []);
 });
+
+test('Intent を出した会話の「差分」の葉が手前にあっても、会話の葉の隣に開く', () => {
+  const context = 'k1';
+  const base = run(
+    defaultDoc(),
+    { type: 'setApp', leaf: 'chat', app: 'session-chat', intent: { action: 'view', type: 'session-chat', target: 'c1', context } },
+    { type: 'setApp', leaf: 'notes', app: 'review', intent: { action: 'view', type: 'review', target: 'c1', context } },
+    { type: 'raise', parent: 'desk', child: 'notes' },
+  );
+  const d = run(base, { type: 'openIntent', intent: { action: 'view', type: 'doc', target: 'r1', context }, by: 'c1' });
+  assert.equal(box(d, 'work').children.length, 3);
+  assert.equal(parentOf(d, 'notes')?.id, 'desk');
+});

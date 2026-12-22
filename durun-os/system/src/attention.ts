@@ -2,7 +2,7 @@
 // 知らせの出どころは会話の持ち主（サーバー）で、葉は休んでいても開いていなくてもよい（端末のベルと Slack の通知と同じ向き）。
 import type { AttentionItem, AttentionKind, AttentionList, Conversation, ConversationId, Intent } from '@durun-os/sdk';
 import { activeWorkspace, frontLeaves } from './layout.ts';
-import { outerOf, parentOf, subtreeIds, workspaceOf } from './tree.ts';
+import { CONVERSATION_APP, outerOf, parentOf, showsConversation, subtreeIds, workspaceOf } from './tree.ts';
 import type { FreeProps, LayoutAction, LayoutDoc } from './types.ts';
 
 /** 葉の印。state は今の様子、alert は知らせたのにまだ見ていないこと（Windows の FlashWindowEx の FLASHW_TIMERNOFG と同じく、見るまで残す）。 */
@@ -17,16 +17,15 @@ export type AttentionSummary = { working: number; waiting: number; alert: number
 export type AttentionView = { marks: Marks; list: AttentionList };
 export const emptyAttention = (): AttentionView => ({ marks: {}, list: { needs: [], working: [] } });
 
-/** 会話を開くアプリ。会話の葉が 1 つも無いときに、通知から開く先。 */
-export const CONVERSATION_APP = 'session-chat';
+export { CONVERSATION_APP };
 /** 要対応を並べるアプリ。タスクバーの件数から開く先。 */
 export const INBOX_APP = 'inbox';
 
 export const conversationIntent = (c: Pick<Conversation, 'id' | 'context'>): Intent => ({ action: 'view', type: CONVERSATION_APP, target: c.id, ...(c.context ? { context: c.context } : {}) });
 
-/** その会話を出している葉。会話の id は durun-os が振る一意の値なので、Intent の target と照らせば足りる。 */
+/** その会話を出している葉。返答を読み、確認に答えられる会話のアプリの葉だけで、同じ会話を指す「差分」の葉は入らない。 */
 export const leavesShowing = (doc: LayoutDoc, id: ConversationId): string[] =>
-  Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && n.intent.target === id ? [n.id] : []));
+  Object.values(doc.nodes).flatMap((n) => (showsConversation(n, id) ? [n.id] : []));
 
 /** 待っているものの鍵。見るだけの会話は pending を持たないので、状態の waiting を 1 つの鍵にする。 */
 const waitingKeys = (c: Conversation): string[] => (c.pending.length ? c.pending.map((p) => p.id) : c.state === 'waiting' ? ['waiting'] : []);

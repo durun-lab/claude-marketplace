@@ -4,7 +4,7 @@ import { alignRects, fitRects } from './arrange.ts';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
 import { cleanShelf, contextLeaves, shelfProblem, shelve, unshelve, withCurrentIntents } from './shelf.ts';
 import { raisedOrder } from './taskbar.ts';
-import { cloneSubtree, closeNode, containerOf, detach, dropSubtree, isRoot, type NewId, parentOf, place, relocate, subtreeIds, workspaceOf } from './tree.ts';
+import { cloneSubtree, closeNode, containerOf, detach, dropSubtree, isRoot, type NewId, parentOf, place, relocate, showsConversation, subtreeIds, workspaceOf } from './tree.ts';
 import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type Place, type SplitProps, type TabsProps, type Workspace } from './types.ts';
 
 export { outerOf, parentOf, workspaceOf, within } from './tree.ts';
@@ -386,10 +386,7 @@ export const intentPlace = (doc: LayoutDoc, intent: Intent, near?: string, by?: 
       const n = doc.nodes[id];
       return n?.kind === 'leaf' && n.intent.context === intent.context;
     });
-    const mine = same.find((id) => {
-      const n = doc.nodes[id];
-      return by !== undefined && n?.kind === 'leaf' && n.intent.target === by;
-    });
+    const mine = by === undefined ? undefined : same.find((id) => showsConversation(doc.nodes[id], by));
     if (mine ?? same[0]) return beside((mine ?? same[0]) as string);
   }
   return { kind: 'float', parent: ws.rootId, rect: INTENT_RECT };
