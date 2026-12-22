@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Inline, parseInline, safeUrl } from '../src/inline.ts';
+import { MAX_NEST } from '../src/limits.ts';
 
 /** 木を短い印に直して比べる。リンクは <a URL>文</a>。 */
 const show = (nodes: Inline[]): string =>
@@ -86,11 +87,35 @@ test('HTML は文字のまま残す', () => {
   for (const text of ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '<b>太字</b><br>', '&lt;b&gt;']) same([[text, text]]);
 });
 
+/** 木の深さ。同じ形が並ぶので、先頭の分だけを見る。 */
+const depth = (list: Inline[]): number => Math.max(0, ...[...new Set(list)].slice(0, 100).map((n) => ('children' in n ? 1 + depth(n.children) : 0)));
+
+test('1 組の長い印からも、限りより深い木を作らず、余った印は文字に戻す', () => {
+  for (const s of ['*'.repeat(1000), '_'.repeat(1001)]) {
+    const nodes = parseInline(`${s}a${s}`);
+    assert.equal(depth(nodes), MAX_NEST);
+    assert.match(show(nodes).replace(/<[^>]+>/g, ''), /^([*_])\1+a\1+$/);
+  }
+  // 外の印の中にさらに長い印があっても、合わせて数える。
+  const nested = parseInline(Array.from({ length: 15 }, (_, i) => (i % 2 ? '__' : '**').repeat(5)).join('x ') + 'a' + '**__'.repeat(100));
+  assert.ok(depth(nested) <= MAX_NEST);
+});
+
 test('印だけが並ぶ長い本文でも、木を深くせずに読み終える', () => {
   const size = 20_000;
   for (const s of ['[', '![', '*a ', '**a _b ', '`a``', '<', 'http://%', '[a](']) {
     const nodes = parseInline(s.repeat(size));
-    const depth = (list: Inline[]): number => Math.max(0, ...[...new Set(list)].slice(0, 100).map((n) => ('children' in n ? 1 + depth(n.children) : 0)));
     assert.ok(depth(nodes) < 50, s);
   }
+});
+
+test('URL に見えるリンクの文が行き先と違えば、行き先のホストを添える', () => {
+  const host = (text: string): string | undefined => parseInline(text).flatMap((n) => (n.type === 'link' ? [n.host ?? '同じ'] : []))[0];
+  for (const label of ['https://github.com/a', '**github.com**', '`github.com/a`', 'HTTPS://github.com:8443', 'https://github.com を見る', 'http://']) assert.equal(host(`[${label}](https://evil.example/x)`), 'evil.example', label);
+  assert.equal(host('[github.com](https://github.com@evil.example/)'), 'evil.example');
+  for (const same of ['[https://github.com/a](https://github.com/b)', '[GitHub.com](https://github.com/)', '[例え.jp](https://例え.jp/)', '[PR 466](https://github.com/x)', '[変更した。確認する](https://github.com/x)', 'https://github.com/x', '<https://github.com/x>']) assert.equal(host(same), '同じ', same);
+});
+
+test('リンクの文の制御文字は、見える形で出す', () => {
+  same([['[git\u202Ehub\u200B](https://example.com/)', '<a https://example.com/>git\\u202Ehub\\u200B</a>']]);
 });

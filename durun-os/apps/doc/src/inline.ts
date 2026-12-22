@@ -1,18 +1,19 @@
 // 行内の Markdown の読み手。描く木だけを返し、HTML の文字列は作らない。読めない書き方は文字のまま残す。
+import { visibleText } from '@durun-os/sdk/text';
+import { LINK_SCAN_MAX, MAX_NEST } from './limits.ts';
+
+/** link の host は、文が別の行き先に見えるときだけ付く、本当の行き先のホスト。 */
 export type Inline =
   | { type: 'text' | 'code'; text: string }
   | { type: 'strong' | 'em' | 'del'; children: Inline[] }
-  | { type: 'link'; href: string; children: Inline[] }
+  | { type: 'link'; href: string; host?: string; children: Inline[] }
   | { type: 'br' };
 
 type Delim = { type: 'delim'; mark: string; size: number; count: number; opens: boolean; closes: boolean };
-type Frame = { delim?: Delim; children: Inline[] };
+/** depth は、中でいちばん深い強調の段の数。 */
+type Frame = { delim?: Delim; children: Inline[]; depth: number };
 type Read = { node: Inline | Delim; end: number };
 
-/** 重なりの深さの限り。描画の再帰があふれないよう、これより深い印は文字のまま出す。 */
-const MAX_NEST = 20;
-/** リンクの文と URL を探す長さの限り。閉じない括弧が並んでも、読む時間を本文の長さに比例させる。 */
-const LINK_SCAN_MAX = 2000;
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const WORD = /[\p{L}\p{N}_]/u;
@@ -27,6 +28,28 @@ export const safeUrl = (raw: string): string | undefined => {
   if (!/^https?:\/\//i.test(raw) || !URL.canParse(raw)) return undefined;
   const url = new URL(raw);
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : undefined;
+};
+
+const DOMAIN = /^(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?=[:/?#]|$)/u;
+
+const plainText = (nodes: readonly Inline[]): string => nodes.map((n) => ('text' in n ? n.text : 'children' in n ? plainText(n.children) : ' ')).join('');
+
+/** URL かドメインに見える文のホスト。見えなければ undefined、見えても URL として読めなければ空。 */
+const shownHost = (text: string): string | undefined => {
+  const s = text.trim();
+  const full = /^https?:\/\//i.test(s) ? s : DOMAIN.test(s) ? `https://${s}` : undefined;
+  if (full === undefined) return undefined;
+  return URL.canParse(full) ? new URL(full).host : '';
+};
+
+const revealed = (nodes: readonly Inline[]): Inline[] =>
+  nodes.map((n) => ('text' in n ? { ...n, text: visibleText(n.text) } : 'children' in n ? { ...n, children: revealed(n.children) } : n));
+
+/** リンクを作る。文は会話が自由に書けるので、行き先と違う URL に見せたり、見えない文字で並びを変えたりできないようにする。 */
+const linkOf = (href: string, children: readonly Inline[]): Inline => {
+  const shown = shownHost(plainText(children));
+  const { host } = new URL(href);
+  return { type: 'link', href, ...(shown === undefined || shown === host ? {} : { host }), children: revealed(children) };
 };
 
 const runLength = (text: string, at: number): number => {
@@ -71,14 +94,14 @@ const readBareUrl = (text: string, at: number): Read | undefined => {
   const href = found.length <= LINK_SCAN_MAX ? safeUrl(shown) : undefined;
   // URL として読めないひと続きは、中を読み直さずに文字で出す。
   if (!href) return { node: { type: 'text', text: found }, end: at + found.length };
-  return { node: { type: 'link', href, children: [{ type: 'text', text: shown }] }, end: at + shown.length };
+  return { node: linkOf(href, [{ type: 'text', text: shown }]), end: at + shown.length };
 };
 
 const readAngleUrl = (text: string, at: number): Read | undefined => {
   ANGLE_URL.lastIndex = at;
   const m = ANGLE_URL.exec(text);
   const href = m?.[1] && safeUrl(m[1]);
-  return m && href ? { node: { type: 'link', href, children: [{ type: 'text', text: m[1] as string }] }, end: at + m[0].length } : undefined;
+  return m && href ? { node: linkOf(href, [{ type: 'text', text: m[1] as string }]), end: at + m[0].length } : undefined;
 };
 
 /** 閉じる印が無い長さは dead に覚え、同じ長さを何度も探さない。 */
@@ -139,7 +162,7 @@ const readLink = (text: string, at: number, inLink: boolean): Read | undefined =
   const href = safeUrl(raw);
   if (!href) return { node: { type: 'text', text: text.slice(at, end + 1) }, end: end + 1 };
   const children: Inline[] = image ? [{ type: 'text', text: label || raw }] : parse(label || raw, true);
-  return { node: { type: 'link', href, children }, end: end + 1 };
+  return { node: linkOf(href, children), end: end + 1 };
 };
 
 /**
@@ -181,37 +204,43 @@ const collapse = (stack: Frame[], to: number): void => {
   while (stack.length > to + 1) {
     const f = stack.pop() as Frame;
     const d = f.delim as Delim;
-    const under = (stack.at(-1) as Frame).children;
-    pushText(under, d.mark.repeat(d.count));
-    append(under, f.children);
+    const under = stack.at(-1) as Frame;
+    pushText(under.children, d.mark.repeat(d.count));
+    append(under.children, f.children);
+    under.depth = Math.max(under.depth, f.depth);
   }
 };
 
 /** 開くとも閉じるとも読める印は、長さの和が 3 の倍数なら組にしない（CommonMark の決まり）。「**太字の*斜体*も**」の * を ** と組にしないため。 */
 const pairs = (o: Delim, c: Delim): boolean => o.mark === c.mark && !((o.closes || c.opens) && (o.size + c.size) % 3 === 0 && o.size % 3 !== 0);
 
-/** 閉じる印を、いちばん近い開く印と組にする。組にできた分だけ count を減らす。 */
+/** 閉じる印を、いちばん近い開く印と組にする。組にできた分だけ count を減らす。1 組の長い印からも何段もできるので、段の数で止める。 */
 const closeDelim = (stack: Frame[], d: Delim): void => {
   while (d.closes && d.count > 0) {
     const at = stack.findLastIndex((f) => f.delim && pairs(f.delim, d));
     if (at < 0) return;
     collapse(stack, at);
     const frame = stack.at(-1) as Frame;
+    if (frame.depth >= MAX_NEST) return;
     const opener = frame.delim as Delim;
     const use = Math.min(2, d.count, opener.count);
     const node: Inline = { type: d.mark === '~' ? 'del' : use === 2 ? 'strong' : 'em', children: frame.children };
     d.count -= use;
     opener.count -= use;
-    if (opener.count > 0) frame.children = [node];
-    else {
+    if (opener.count > 0) {
+      frame.children = [node];
+      frame.depth++;
+    } else {
       stack.pop();
-      (stack.at(-1) as Frame).children.push(node);
+      const under = stack.at(-1) as Frame;
+      under.children.push(node);
+      under.depth = Math.max(under.depth, frame.depth + 1);
     }
   }
 };
 
 const parse = (text: string, inLink: boolean): Inline[] => {
-  const stack: Frame[] = [{ children: [] }];
+  const stack: Frame[] = [{ children: [], depth: 0 }];
   const dead = new Set<number>();
   let plain = 0;
   const flush = (to: number): void => pushText((stack.at(-1) as Frame).children, text.slice(plain, to));
@@ -229,7 +258,7 @@ const parse = (text: string, inLink: boolean): Inline[] => {
       continue;
     }
     closeDelim(stack, node);
-    if (node.count > 0 && node.opens && stack.length <= MAX_NEST) stack.push({ delim: node, children: [] });
+    if (node.count > 0 && node.opens && stack.length <= MAX_NEST) stack.push({ delim: node, children: [], depth: 0 });
     else pushText((stack.at(-1) as Frame).children, node.mark.repeat(node.count));
   }
   flush(text.length);

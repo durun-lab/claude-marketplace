@@ -10,7 +10,12 @@
 .inbox-table td.inbox-asks { padding: 0 4px 4px 1.5em; white-space: normal; }
 .inbox-ask { display: flex; align-items: flex-start; gap: 4px; }
 .inbox-what { flex: 1; min-width: 0; }
-.inbox-what summary { overflow: hidden; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-what summary { display: flex; align-items: baseline; gap: 6px; line-height: 20px; white-space: nowrap; }
+/* 列に並べると details の印が出ないので、同じ形を置く。 */
+.inbox-what summary::before { content: '▸'; flex: none; }
+.inbox-what[open] summary::before { content: '▾'; }
+.inbox-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inbox-body { flex: none; }
 .inbox-what pre { max-height: 12em; margin: 2px 0 4px; overflow: auto; border: 1px solid var(--sep-dark); padding: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-refused { padding: 2px 0; overflow-wrap: anywhere; white-space: normal; }
 .inbox-kind { width: 7em; }

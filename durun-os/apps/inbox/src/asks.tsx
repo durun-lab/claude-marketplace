@@ -25,12 +25,15 @@ const useCut = (line: string) => {
 export const AskLine = ({ ask, busy, settled, onAnswer }: Props) => {
   const { el, cut } = useCut(ask.line);
   const [read, setRead] = useState(false);
-  const block = allowBlock({ no: ask.no, hidden: cut && !read, settled });
+  const block = allowBlock({ no: ask.no, cut, body: ask.bodyLines !== undefined, read, settled });
   return (
     <div class="inbox-ask">
       <details class="inbox-what" onToggle={(e) => e.currentTarget.open && setRead(true)}>
-        <summary ref={el} title={ask.detail}>
-          <b>{ask.tool}</b> <code>{ask.line}</code>
+        <summary title={ask.detail}>
+          <span class="inbox-line" ref={el}>
+            <b>{ask.tool}</b> <code>{ask.line}</code>
+          </span>
+          {ask.bodyLines !== undefined && <span class="inbox-body">中身 {ask.bodyLines} 行</span>}
         </summary>
         <pre>{ask.detail}</pre>
       </details>

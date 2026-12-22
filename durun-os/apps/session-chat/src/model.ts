@@ -1,5 +1,6 @@
 // 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
 import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, Delivery, HistoryPatch, HookHealth, Item, Op, Question, Sender, StartOptions, UnsentDelivery, FailedDelivery } from '@durun-os/sdk';
+import { visibleText } from '@durun-os/sdk/text';
 
 const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
 
@@ -138,7 +139,7 @@ const SUMMARY_MAX = 80;
 /** ツールの入力を 1 行にする。長ければ切る。 */
 export const inputSummary = (input: unknown): string => {
   const s = typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
-  const one = s.replace(/\s+/g, ' ');
+  const one = visibleText(s).replace(/\s+/g, ' ');
   return one.length > SUMMARY_MAX ? `${one.slice(0, SUMMARY_MAX)}…` : one;
 };
 

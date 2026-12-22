@@ -112,6 +112,9 @@ svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; tex
 /* 帯の高さには矢印 2 つしか入らないので、ボタンの高さを半分ずつ使い、つまみは出さない。 */
 .tasks::-webkit-scrollbar-button { height: calc(var(--task-h) / 2); }
 .taskbar .tasks::-webkit-scrollbar-thumb { display: none; }
+/* 隠れた段に点滅している窓があれば、その向きの矢印を、点滅が残す色で塗る。 */
+.tasks.is-flash-up::-webkit-scrollbar-button:vertical:start:decrement, .tasks.is-flash-down::-webkit-scrollbar-button:vertical:end:increment { border-radius: 2px; background-color: var(--flash); background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 11'><path d='M5 4l3.5 3.5L12 4' fill='none' stroke='%23fff' stroke-width='2'/></svg>"); }
+.tasks.is-flash-up::-webkit-scrollbar-button:vertical:start:decrement { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 11'><path d='M5 7.5L8.5 4 12 7.5' fill='none' stroke='%23fff' stroke-width='2'/></svg>"); }
 .tray-btn { flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: 2px; background: transparent; color: inherit; font-size: 13px; line-height: 1; }
 .tray-btn:hover:not(:disabled) { border-color: currentColor; }
 .tray-btn:disabled { opacity: 0.45; }

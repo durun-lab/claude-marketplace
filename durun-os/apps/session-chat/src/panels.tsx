@@ -1,5 +1,6 @@
 // 会話の見出し、操作、答えの場所、新しい会話。操作の可否は can だけで決める。
 import { type Account, Button, type Conversation, Select, type SettingsHost, type StartOptions, TextInput, type ToolItem } from '@durun-os/sdk';
+import { visibleText } from '@durun-os/sdk/text';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { QuestionForm } from './ask.tsx';
@@ -70,7 +71,7 @@ export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: 
       {c.pending.map((p) =>
         p.kind === 'permission' ? (
           <div key={p.id} class="session-chat-ask">
-            <span class="session-chat-askname">{p.tool} の許可</span>
+            <span class="session-chat-askname">{visibleText(p.tool)} の許可</span>
             <Button compact disabled={no !== undefined} title={no} onClick={() => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'permission', allow: true }))}>
               許す
             </Button>

@@ -10,6 +10,20 @@ test('コマンドは改行の印を残して 1 行にし、広げた所には�
   assert.deepEqual(describe('Bash', { description: '掃除', command: 'pnpm test\n  rm -rf dist' }), { line: 'pnpm test ⏎ rm -rf dist', detail: 'command: pnpm test\n  rm -rf dist\ndescription: 掃除' });
 });
 
+test('改行として実行される文字は、どれも改行の印にする', () => {
+  for (const br of ['\r', '\u2028', '\u2029', '\r\n']) {
+    const d = describe('PowerShell', { command: `Write-Output one${br}Write-Output two` });
+    assert.equal(d?.line, 'Write-Output one ⏎ Write-Output two');
+    assert.equal(d?.detail, 'command: Write-Output one\nWrite-Output two');
+  }
+});
+
+test('並びを偽る文字と見えない文字は、行にも広げた所にも見える形で出す', () => {
+  const d = describe('Bash', { command: 'echo \u202Efdp.exe\u200B', description: 'a\u2066b' });
+  assert.equal(d?.line, 'echo \\u202Efdp.exe\\u200B');
+  assert.equal(d?.detail, 'command: echo \\u202Efdp.exe\\u200B\ndescription: a\\u2066b');
+});
+
 test('サンドボックスの外で動かすコマンドは、行にそう出す', () => {
   assert.equal(describe('Bash', { command: 'ls', dangerouslyDisableSandbox: true })?.line, '（サンドボックスの外）ls');
 });
@@ -17,6 +31,17 @@ test('サンドボックスの外で動かすコマンドは、行にそう出�
 test('ファイルはパス、検索は語と場所を要点にする', () => {
   assert.equal(describe('Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' })?.line, '/w/a.ts');
   assert.equal(describe('Grep', { pattern: 'token', path: '/w' })?.line, 'token  /w');
+});
+
+test('書き込む中身の行数を添える。中身が空でも、読むだけのツールとは分ける', () => {
+  const lines = (tool: string, input: object): number | undefined => describe(tool, { file_path: '/a', notebook_path: '/a', ...input })?.bodyLines;
+  assert.equal(lines('Write', { content: 'a\nb\n' }), 2);
+  assert.equal(lines('Write', { content: '' }), 0);
+  assert.equal(lines('Edit', { old_string: 'a\nb', new_string: 'c' }), 1);
+  assert.equal(lines('MultiEdit', { edits: [{ old_string: 'a', new_string: 'b\rc' }, { old_string: 'd', new_string: 'e' }] }), 3);
+  assert.equal(lines('NotebookEdit', { edit_mode: 'delete' }), 0);
+  assert.equal(lines('Read', {}), undefined);
+  assert.equal(describe('Bash', { command: 'ls' })?.bodyLines, undefined);
 });
 
 test('知らないツールと、要点の値が無い入力は、要点を出さない', () => {

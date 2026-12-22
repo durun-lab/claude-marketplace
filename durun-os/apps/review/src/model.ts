@@ -73,6 +73,22 @@ export const followRequest = (s: ReviewState, r: ReviewRequest | undefined): Rev
   return s.comments.length || s.writings?.add?.body.trim() ? { ...s, request: r.id } : { ...s, base: r.base, path: undefined, request: r.id };
 };
 
+/** 今「指摘なし」を押せない理由。seen は頼まれた範囲の差分を一度出したこと、shown は今選んでいる範囲の差分が出ていること。 */
+export const approveBlock = (o: { comments: number; writings?: Writings; seen: boolean; shown: boolean }): string | undefined => {
+  if (o.comments) return '書いた指摘があります';
+  if ([o.writings?.add, o.writings?.fix].some((w) => w?.body.trim())) return '書きかけの指摘があります';
+  return o.seen && o.shown ? undefined : '頼まれた範囲の差分が、まだ出ていません';
+};
+
+type Sent = { comments: readonly ReviewComment[]; summary: string };
+
+/** 送り終えた分だけを外す。送る間に足した指摘、直した指摘、書き替えたひとことは残す。 */
+export const afterSent = (s: ReviewState, sent: Sent): Pick<ReviewState, 'comments' | 'summary'> => {
+  const fix = s.writings?.fix;
+  const done = (c: ReviewComment): boolean => sent.comments.some((x) => x.id === c.id && x.body === c.body) && !(fix?.id === c.id && fix.body !== c.body);
+  return { comments: s.comments.filter((c) => !done(c)), summary: s.summary === sent.summary ? '' : s.summary };
+};
+
 const STATUS_MARKS: Record<FileStatus, string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', untracked: 'U' };
 export const statusMark = (s: FileStatus): string => STATUS_MARKS[s];
 

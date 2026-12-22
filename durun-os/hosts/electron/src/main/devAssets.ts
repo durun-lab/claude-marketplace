@@ -7,6 +7,7 @@ export const VENDOR = {
   'preact/hooks': 'vendor/hooks.js',
   'preact/jsx-runtime': 'vendor/jsx-runtime.js',
   '@durun-os/sdk': 'vendor/sdk.js',
+  '@durun-os/sdk/text': 'vendor/sdk-text.js',
 } as const;
 
 export const importMapJson = (): string => JSON.stringify({ imports: Object.fromEntries(Object.entries(VENDOR).map(([name, file]) => [name, `/${file}`])) });

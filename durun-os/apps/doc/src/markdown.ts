@@ -1,6 +1,7 @@
 // 資料の Markdown の読み手。CommonMark と GFM のうち、報告に要る書き方だけを読む。
 // 読まない書き方（HTML、参照リンク、下線の見出しなど）は、消さずに文字のまま段落に残す。
 import { type Inline, parseInline } from './inline.ts';
+import { MAX_BODY, MAX_DEPTH, MAX_FILLED_CELLS, MAX_NODES } from './limits.ts';
 
 export type Align = 'left' | 'center' | 'right' | undefined;
 export type ListItem = { checked?: boolean; blocks: Block[] };
@@ -13,12 +14,14 @@ export type Block =
   | { type: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { type: 'rule' };
 
+/** filled は本文の全部で埋めたセルの数。引用や箇条書きの中の表も同じ数に足す。 */
+type Scope = { depth: number; total: { filled: number } };
+const deeper = (s: Scope): Scope => ({ ...s, depth: s.depth + 1 });
+
 type Taken = { block: Block; next: number };
 type Fence = { mark: string; size: number; indent: number };
 type Marker = { kind: string; indent: number; offset: number; number: number; rest: string };
 
-/** 引用と箇条書きの入れ子の限り。これより深い中身は、文字のまま段落で出す。 */
-const MAX_DEPTH = 20;
 const TAB = 4;
 /** これ以上の字下げは、見出しや箇条書きの印ではなく、字下げのコードとみなす（CommonMark と同じ）。 */
 const CODE_INDENT = 4;
@@ -142,26 +145,32 @@ const takeIndented = (lines: readonly string[], at: number): Taken => {
   return { block: { type: 'code', text: lines.slice(at, end).map((l) => dedent(l, CODE_INDENT)).join('\n').trimEnd() }, next: end };
 };
 
-const takeQuote = (lines: readonly string[], at: number, depth: number): Taken => {
+const takeQuote = (lines: readonly string[], at: number, scope: Scope): Taken => {
   let end = at;
   while (end < lines.length && isQuote(lines[end] as string)) end++;
   const inner = lines.slice(at, end).map((l) => l.trimStart().slice(1).replace(/^ /, ''));
-  return { block: { type: 'quote', blocks: parseBlocks(inner, depth + 1) }, next: end };
+  return { block: { type: 'quote', blocks: parseBlocks(inner, deeper(scope)) }, next: end };
 };
 
-const takeTable = (lines: readonly string[], at: number, t: { head: string[]; align: Align[] }): Taken => {
+const takeTable = (lines: readonly string[], at: number, t: { head: string[]; align: Align[] }, scope: Scope): Taken => {
   const width = t.head.length;
-  const rows: Inline[][][] = [];
+  const rows: string[][] = [];
+  let filled = 0;
   let end = at + 2;
   // 縦棒の無い行は、空行を挟まずに続けた文とみなして表を閉じる。
   for (; end < lines.length && lines[end]?.includes('|'); end++) {
     if (fenceOf(lines[end] as string) || isQuote(lines[end] as string)) break;
     const cells = cellsOf(lines[end] as string);
-    // 多すぎるセルは捨てず、最後の列に文字のまま残す。
-    const fit = Array.from({ length: width }, (_, i) => (i === width - 1 ? cells.slice(i).join(' | ') : (cells[i] ?? '')));
-    rows.push(fit.map(parseInline));
+    rows.push(cells);
+    filled += Math.max(0, width - cells.length);
   }
-  return { block: { type: 'table', align: t.align, head: t.head.map(parseInline), rows }, next: end };
+  const wide = filled > MAX_FILLED_CELLS;
+  if (!wide) scope.total.filled += filled;
+  // 列の多い見出しに短い行を並べると、小さい本文から大量のセルができるので、表にせず文字で出す。
+  if (wide || scope.total.filled > MAX_NODES) return { block: { type: 'paragraph', children: [{ type: 'text', text: lines.slice(at, end).join('\n') }] }, next: end };
+  // 多すぎるセルは捨てず、最後の列に文字のまま残す。
+  const fit = (cells: string[]): Inline[][] => Array.from({ length: width }, (_, i) => parseInline(i === width - 1 ? cells.slice(i).join(' | ') : (cells[i] ?? '')));
+  return { block: { type: 'table', align: t.align, head: t.head.map(parseInline), rows: rows.map(fit) }, next: end };
 };
 
 /** 項目に続く行をどこまで含めるか。空行のあとは、字下げした行だけが同じ項目に入る。 */
@@ -195,21 +204,21 @@ const itemIndent = (lines: readonly string[], m: Marker): number => {
   return first !== undefined && (least < m.offset || markerOf(first)) ? least : m.offset;
 };
 
-const itemOf = (m: Marker, more: readonly string[], depth: number): ListItem => {
+const itemOf = (m: Marker, more: readonly string[], scope: Scope): ListItem => {
   const cut = itemIndent(more, m);
   const task = /^\[([ xX])\]\s+(?=\S)/.exec(m.rest);
   const first = task ? m.rest.slice(task[0].length) : m.rest;
-  const blocks = parseBlocks([first, ...more.map((l) => dedent(l, cut))], depth + 1);
+  const blocks = parseBlocks([first, ...more.map((l) => dedent(l, cut))], deeper(scope));
   return task ? { checked: task[1] !== ' ', blocks } : { blocks };
 };
 
-const takeList = (lines: readonly string[], at: number, first: Marker, depth: number): Taken => {
+const takeList = (lines: readonly string[], at: number, first: Marker, scope: Scope): Taken => {
   const items: ListItem[] = [];
   let loose = false;
   let next = at;
   for (let m: Marker | undefined = first; m && m.kind === first.kind && m.indent < first.indent + CHILD_INDENT; ) {
     const end = itemEnd(lines, next, m);
-    items.push(itemOf(m, lines.slice(next + 1, end), depth));
+    items.push(itemOf(m, lines.slice(next + 1, end), scope));
     next = end;
     while (next < lines.length && isBlank(lines[next] as string)) next++;
     m = next < lines.length ? markerOf(lines[next] as string) : undefined;
@@ -224,35 +233,52 @@ const takeParagraph = (lines: readonly string[], at: number): Taken => {
   return { block: { type: 'paragraph', children: parseInline(lines.slice(at, end).map((l) => l.trim()).join('\n')) }, next: end };
 };
 
-const take = (lines: readonly string[], at: number, depth: number): Taken => {
+const take = (lines: readonly string[], at: number, scope: Scope): Taken => {
   const line = lines[at] as string;
-  if (depth > MAX_DEPTH) return { block: { type: 'paragraph', children: [{ type: 'text', text: lines.slice(at).join('\n') }] }, next: lines.length };
+  if (scope.depth > MAX_DEPTH) return { block: { type: 'paragraph', children: [{ type: 'text', text: lines.slice(at).join('\n') }] }, next: lines.length };
   if (indentOf(line) >= CODE_INDENT) return takeIndented(lines, at);
   const fence = fenceOf(line);
   if (fence) return takeFence(lines, at, fence);
   const heading = headingOf(line);
   if (heading) return { block: heading, next: at + 1 };
   if (isRule(line)) return { block: { type: 'rule' }, next: at + 1 };
-  if (isQuote(line)) return takeQuote(lines, at, depth);
+  if (isQuote(line)) return takeQuote(lines, at, scope);
   const marker = markerOf(line);
-  if (marker) return takeList(lines, at, marker, depth);
+  if (marker) return takeList(lines, at, marker, scope);
   const table = tableHead(lines, at);
-  return table ? takeTable(lines, at, table) : takeParagraph(lines, at);
+  return table ? takeTable(lines, at, table, scope) : takeParagraph(lines, at);
 };
 
-const parseBlocks = (lines: readonly string[], depth: number): Block[] => {
+const parseBlocks = (lines: readonly string[], scope: Scope): Block[] => {
   const blocks: Block[] = [];
   for (let at = 0; at < lines.length; ) {
     if (isBlank(lines[at] as string)) {
       at++;
       continue;
     }
-    const { block, next } = take(lines, at, depth);
+    const { block, next } = take(lines, at, scope);
     blocks.push(block);
     at = next;
   }
   return blocks;
 };
 
-/** 資料の本文を読む。どんな本文でも例外を投げない。 */
-export const parseMarkdown = (body: string): Block[] => parseBlocks(body.split(/\r\n?|\n/), 0);
+const inlineCount = (nodes: readonly Inline[]): number => nodes.reduce((n, x) => n + 1 + ('children' in x ? inlineCount(x.children) : 0), 0);
+
+/** 描くときにできる要素の、おおよその数。 */
+const blockCount = (blocks: readonly Block[]): number =>
+  blocks.reduce((n, b) => {
+    if ('children' in b) return n + 1 + inlineCount(b.children);
+    if (b.type === 'quote') return n + 1 + blockCount(b.blocks);
+    if (b.type === 'list') return n + 1 + b.items.reduce((m, i) => m + 1 + blockCount(i.blocks), 0);
+    if (b.type === 'table') return n + 1 + [b.head, ...b.rows].reduce((m, r) => m + 1 + r.reduce((k, c) => k + 1 + inlineCount(c), 0), 0);
+    return n + 1;
+  }, 0);
+
+/** 資料の本文を読む。どんな本文でも例外を投げず、整形の限りを超えたら undefined を返す。 */
+export const parseMarkdown = (body: string): Block[] | undefined => {
+  if (body.length > MAX_BODY) return undefined;
+  const scope: Scope = { depth: 0, total: { filled: 0 } };
+  const blocks = parseBlocks(body.split(/\r\n?|\n/), scope);
+  return scope.total.filled > MAX_NODES || blockCount(blocks) > MAX_NODES ? undefined : blocks;
+};

@@ -1,5 +1,5 @@
 // 読んだ Markdown を Preact の要素に組む。本文は会話が書いた信頼できない内容なので、文字と属性の値としてだけ渡す。
-import { type ComponentChildren, createContext } from 'preact';
+import { Component, type ComponentChildren, createContext } from 'preact';
 import { useContext, useMemo } from 'preact/hooks';
 import type { Inline } from './inline.ts';
 import { type Align, type Block, type ListItem, parseMarkdown } from './markdown.ts';
@@ -31,9 +31,12 @@ const InlineView = ({ node }: { node: Inline }) => {
       return <br />;
     case 'link':
       return (
-        <Link href={node.href}>
-          <Inlines nodes={node.children} />
-        </Link>
+        <>
+          <Link href={node.href}>
+            <Inlines nodes={node.children} />
+          </Link>
+          {node.host && <span class="doc-link-host">（{node.host}）</span>}
+        </>
       );
     default: {
       const Tag = node.type;
@@ -139,6 +142,14 @@ const BlockView = ({ block }: { block: Block }) => {
   }
 };
 
+/** 本文を文字のまま出す。why は、整形を選んだのに原文を出している訳。 */
+export const Source = ({ body, why }: { body: string; why?: string }) => (
+  <>
+    {why && <div class="doc-note">{why}</div>}
+    <div class="doc-source">{body}</div>
+  </>
+);
+
 const Blocks = ({ blocks }: { blocks: Block[] }) => (
   <>
     {blocks.map((b, i) => (
@@ -147,9 +158,9 @@ const Blocks = ({ blocks }: { blocks: Block[] }) => (
   </>
 );
 
-/** 資料の本文を整形して描く。リンクを押すと open に URL を渡す。 */
-export const MarkdownView = ({ body, open }: { body: string; open: OpenUrl }) => {
+const Rendered = ({ body, open }: { body: string; open: OpenUrl }) => {
   const blocks = useMemo(() => parseMarkdown(body), [body]);
+  if (!blocks) return <Source body={body} why="長いため、原文を表示しています" />;
   return (
     <OpenContext.Provider value={open}>
       <div class="doc-md">
@@ -158,3 +169,19 @@ export const MarkdownView = ({ body, open }: { body: string; open: OpenUrl }) =>
     </OpenContext.Provider>
   );
 };
+
+type ViewProps = { body: string; open: OpenUrl };
+
+/**
+ * 本文を整形して描く。限りを超えた本文は、訳を添えて原文で出す。リンクを押すと open に URL を渡す。
+ * 描画の例外はここで受けて原文に替える。葉ごと止めると、原文への切り替えも押せなくなるため。
+ */
+export class MarkdownView extends Component<ViewProps, { failed?: string }> {
+  componentDidCatch(): void {
+    this.setState({ failed: this.props.body });
+  }
+
+  render({ body, open }: ViewProps, { failed }: { failed?: string }) {
+    return failed === body ? <Source body={body} why="整形できないため、原文を表示しています" /> : <Rendered body={body} open={open} />;
+  }
+}

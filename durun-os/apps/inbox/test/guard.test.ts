@@ -40,8 +40,16 @@ test('追加・削除・並べ替え・確認の増減・断られた理由の�
 });
 
 test('省略された要点は、広げるまで許せない。答えられない理由があれば、それを先に出す', () => {
-  assert.equal(allowBlock({ hidden: false, settled: true }), undefined);
-  assert.match(allowBlock({ hidden: true, settled: true }) ?? '', /広げて/);
-  assert.match(allowBlock({ hidden: false, settled: false }) ?? '', /直後/);
-  assert.equal(allowBlock({ no: '引き継ぎの途中です', hidden: true, settled: false }), '引き継ぎの途中です');
+  const open = { cut: false, body: false, read: false, settled: true };
+  assert.equal(allowBlock(open), undefined);
+  assert.match(allowBlock({ ...open, cut: true }) ?? '', /広げて/);
+  assert.equal(allowBlock({ ...open, cut: true, read: true }), undefined);
+  assert.match(allowBlock({ ...open, settled: false }) ?? '', /直後/);
+  assert.equal(allowBlock({ no: '引き継ぎの途中です', cut: true, body: true, read: false, settled: false }), '引き継ぎの途中です');
+});
+
+test('書き込む中身があれば、要点が収まっていても広げるまで許せない', () => {
+  const write = { cut: false, body: true, read: false, settled: true };
+  assert.match(allowBlock(write) ?? '', /中身/);
+  assert.equal(allowBlock({ ...write, read: true }), undefined);
 });
