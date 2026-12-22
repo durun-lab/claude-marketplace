@@ -258,3 +258,33 @@ test('エージェントの送信は、送り手が分かり、人間は直せ�
   assert.equal(s.launches[0].sent.length, 1);
   s.service.close();
 });
+
+test('人間が止めたとき、流している途中だった送信は理由つきの failed になり、引き継いでも起こし直しても流れない', async () => {
+  const s = setup();
+  const c = await s.start();
+  await s.send(c.id, 'k1', '捨てる');
+  assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/stop`)).status, 200);
+  await s.until(() => deliveryStates(s.got, c.id).at(-1) === 'failed');
+  assert.equal((s.bus.snapshot(`deliveries/${c.id}`)?.value as Delivery[])[0].reason, '止めました');
+  const h = (await s.call('POST', `/api/host/conversations/${c.id}/handover`, { note: 'n' })).body as { to: string };
+  assert.deepEqual(s.launches.at(-1)?.sent.map((m) => m.text.startsWith('「')), [true], h.to);
+  s.service.close();
+  const again = setup(s.dir);
+  await again.service.reconciled;
+  assert.ok(!again.launches.flatMap((l) => l.sent).some((m) => m.text === '捨てる'));
+  again.service.close();
+});
+
+test('止めた直後に起こし直しても、新しいプロセスへ流した送信は failed にせず、会話ログに載っていた送信は recorded にする', async () => {
+  const s = setup();
+  const c = await s.start();
+  const read = await s.send(c.id, 'k0', '読まれた');
+  await s.send(c.id, 'k1', '捨てる');
+  writeLog(s, c, [read.item ?? '']);
+  await s.call('POST', `/api/host/conversations/${c.id}/stop`);
+  await s.send(c.id, 'k2', '次');
+  await s.until(() => deliveryStates(s.got, c.id).includes('failed'));
+  assert.deepEqual(await s.stored(c.id), ['recorded', 'failed', 'writing']);
+  assert.deepEqual(s.launches[1].sent.map((m) => m.text), ['次']);
+  s.service.close();
+});

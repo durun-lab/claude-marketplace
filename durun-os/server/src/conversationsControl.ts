@@ -25,6 +25,7 @@ const EXIT_WAIT_MS = 5_000;
 
 /** OS の端末へ渡してから、端末の claude の記録が現れるまで待つ上限。過ぎたら端末は開かなかったとみなす。 */
 const TERMINAL_START_MS = 3_600_000;
+const STOPPED_BY_HUMAN = '止めました';
 /** 読めないセッション記録を読み直すまでの間。Claude Code が書き直し終えるのを待つ。 */
 const RECORD_REREAD_MS = 200;
 /** 止まったのを見てから探し直すまでの間。同じ会話を開き直すプロセスが起動し終えるのを待つ。 */
@@ -284,8 +285,10 @@ export const createConversationsControl = (deps: Deps) => {
 
   /** 会話ログに載ったものは recorded にしてから、まだ流している最中だったものを failed にする。 */
   const settleAfterExit = async (id: string, reason: string): Promise<void> => {
+    // 照らす間に起こし直したプロセスへ流した分を巻き込まないよう、相手は今の時点で決める。
+    const lost = queue.writing(id);
     await queue.verify(id).catch(() => undefined);
-    if (!closing) queue.failWriting(id, reason);
+    if (!closing) queue.failWriting(id, lost, reason);
   };
 
   const refreshTitle = async (id: string): Promise<void> => {
@@ -321,7 +324,7 @@ export const createConversationsControl = (deps: Deps) => {
     let proc: OwnedProcess | undefined;
     // 止めたプロセスの事実は捨てる。止めた直後に起こし直した新しいプロセスの状態を、古い exit で消さないため。
     const on = (e: DriverEvent): void => {
-      if (proc && running.get(id)?.proc !== proc) return;
+      if (proc && running.get(id)?.proc !== proc) return e.kind === 'exit' ? dropped.get(proc)?.() : undefined;
       onEvent(id, e);
     };
     try {
@@ -336,11 +339,33 @@ export const createConversationsControl = (deps: Deps) => {
     return proc;
   };
 
+  /** 表から外したプロセスが止まり終えたら呼ぶ後始末。 */
+  const dropped = new Map<OwnedProcess, () => void>();
+
+  /** 人間が止めた送信を後から流さないよう、止めた時点で流している途中だったものを failed にする。止まる前に会話ログへ書かれることがあるので、止まり終えてから照らす。 */
+  const settleStopped = (id: string, proc: OwnedProcess): void => {
+    const lost = queue.writing(id);
+    if (!lost.length) return;
+    const settle = (): void => {
+      clearTimeout(timer);
+      dropped.delete(proc);
+      if (closing) return;
+      void queue
+        .verify(id)
+        .catch(() => undefined)
+        .then(() => !closing && queue.failWriting(id, lost, STOPPED_BY_HUMAN));
+    };
+    const timer = setTimeout(settle, EXIT_WAIT_MS);
+    timer.unref();
+    dropped.set(proc, settle);
+  };
+
   /** プロセスを止める。表から先に外すので、止まり終えるのを待たずに次の起動ができる。 */
   const stopProcess = (id: string): boolean => {
     const r = running.get(id);
     if (!r) return false;
     running.delete(id);
+    settleStopped(id, r.proc);
     r.proc.close();
     // 止めたプロセスの exit は捨てるので、書き手はここで外す。次に起こすのも durun-os の SDK なので枝は分かれない。
     writers.release(id, 'sdk');

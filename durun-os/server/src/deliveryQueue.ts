@@ -92,6 +92,8 @@ export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
     for (const d of open) if (await inTranscript(id, d.uuid)) set(d, 'recorded');
   };
 
+  const writing = (id: string): DeliveryRow[] => store.deliveries({ conversation: id, settled: false }).filter((d) => d.state === 'writing');
+
   return {
     ensureResource,
     verify,
@@ -121,14 +123,15 @@ export const createDeliveryQueue = ({ store, bus, platform, now }: Deps) => {
     },
     open: (): DeliveryRow[] => store.deliveries({ settled: false }),
     find: (id: string, uuid: string): DeliveryRow | undefined => store.deliveries({ conversation: id, settled: false }).find((d) => d.uuid === uuid),
+    /** 流したが、届いた知らせがまだ無い送信の clientId。 */
+    writing: (id: string): string[] => writing(id).map((d) => d.clientId),
     /**
-     * 流している最中にプロセスが終わった送信を failed にする。本文は表に残る。
+     * 流している最中にプロセスが終わった送信（lost）を failed にする。本文は表に残る。
      * 引き継ぎの最初の発言が届いていない会話は、まだ仕事を受け取っていないので、列に残して次の起動で流し直す。
      */
-    failWriting: (id: string, reason: string): void => {
-      const rows = store.deliveries({ conversation: id, settled: false });
-      const state = rows.some(opens) ? 'held' : 'failed';
-      for (const d of rows) if (d.state === 'writing') set(d, state, reason);
+    failWriting: (id: string, lost: string[], reason: string): void => {
+      const state = store.deliveries({ conversation: id, settled: false }).some(opens) ? 'held' : 'failed';
+      for (const d of writing(id)) if (lost.includes(d.clientId)) set(d, state, reason);
     },
   };
 };
