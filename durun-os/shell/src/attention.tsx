@@ -1,7 +1,7 @@
 // 知らせと印を、枠の見出しとタスクバーに描く。決めるのはメインで、届いた値の写しは system の attentionClient が持つ。
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { attentionView, type AttentionView, type LeafMark, type Marks, onAttention } from '@durun-os/system';
+import { attentionView, type AttentionView, type LeafMark, type Marks, needsHelp, onAttention } from '@durun-os/system';
 
 const useAttention = (): AttentionView => {
   const [v, setV] = useState(attentionView);
@@ -47,7 +47,7 @@ export const markTitle = (mark: LeafMark | undefined): string | undefined => {
 export const AttentionCount = () => {
   const { needs, working } = useAttention().list;
   return (
-    <button type="button" class={`tray-btn tray-attention${needs.length ? ' has-needs' : ''}`} title="要対応を開く。答え待ち、送信の失敗、エラー、見ていない返答のある会話の数" onClick={() => window.shell.attention.openInbox()}>
+    <button type="button" class={`tray-btn tray-attention${needs.length ? ' has-needs' : ''}`} title={`要対応を開く。${needsHelp()}`} onClick={() => window.shell.attention.openInbox()}>
       作業中 {working.length}・要対応 {needs.length}
     </button>
   );

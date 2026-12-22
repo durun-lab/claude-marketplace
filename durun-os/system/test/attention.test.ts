@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AttentionList, Conversation, Pending, ReviewRequest } from '@durun-os/sdk';
-import { type AttentionSummary, createAttention, inboxLeaf, type Marks, markUnder, type Notice, noticeOf, noticeText, openInboxAction, revealLeaf, reviewLeaf, targetLeaf } from '../src/attention.ts';
+import { type AttentionSummary, createAttention, inboxLeaf, type Marks, markUnder, needsHelp, type Notice, noticeOf, noticeText, openInboxAction, revealLeaf, reviewLeaf, targetLeaf } from '../src/attention.ts';
 import type { LayoutDoc } from '../src/types.ts';
 
 const conv = (id: string, state: Conversation['state'], extra: Partial<Conversation> = {}): Conversation =>
@@ -321,4 +321,8 @@ test('レビューの頼みと、続くターンの終わりは、「差分」�
   att.update([conv('c1', 'idle')]);
   assert.deepEqual(notices.map((n) => n.kind), ['review', 'done']);
   assert.deepEqual(last()?.marks, { a: { alert: true } });
+});
+
+test('件数の説明は、数える種類をどれも挙げる', () => {
+  assert.equal(needsHelp(), '答え待ち、送信の失敗、エラー、レビューの依頼、見ていない返答のある会話の数');
 });

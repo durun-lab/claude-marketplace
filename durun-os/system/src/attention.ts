@@ -23,6 +23,12 @@ export const REVIEW_APP = 'review';
 /** 要対応を並べるアプリ。タスクバーの件数から開く先。 */
 export const INBOX_APP = 'inbox';
 
+/** 要対応に数えるものの名前。種類を足すと、ここに書くまで型検査が落ちる。 */
+const NEED_NAMES: Record<AttentionKind, string> = { waiting: '答え待ち', undelivered: '送信の失敗', failed: 'エラー', review: 'レビューの依頼', done: '見ていない返答' };
+
+/** 要対応の件数が何の数かの説明。 */
+export const needsHelp = (): string => `${Object.values(NEED_NAMES).join('、')}のある会話の数`;
+
 export const conversationIntent = (c: Pick<Conversation, 'id' | 'context'>): Intent => ({ action: 'view', type: CONVERSATION_APP, target: c.id, ...(c.context ? { context: c.context } : {}) });
 
 export const reviewIntent = (c: Pick<Conversation, 'id' | 'context'>): Intent => ({ ...conversationIntent(c), type: REVIEW_APP });

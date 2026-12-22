@@ -1,6 +1,6 @@
 export * from './types.ts';
 export * from './layout.ts';
-export { type AttentionView, type LeafMark, type Marks, markUnder } from './attention.ts';
+export { type AttentionView, type LeafMark, type Marks, markUnder, needsHelp } from './attention.ts';
 export { attentionView, onAttention, startAttention } from './attentionClient.ts';
 export * from './apps.ts';
 export { flashBeyond, hasConversation, taskOrder, windowContext } from './taskbar.ts';
