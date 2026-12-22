@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import type { Driver, DriverEvent, LaunchOptions, OutgoingMessage } from '@durun-os/claude-link/driver';
 import { dirKey, type PlatformEnv, projectDirName } from '@durun-os/claude-link/platform';
 import type { Context, Handover } from '@durun-os/sdk/contexts';
-import type { Conversation, Op } from '@durun-os/sdk/sessions';
+import type { Conversation, Delivery, Op } from '@durun-os/sdk/sessions';
 import { createBus } from '../src/bus.ts';
 import { createRegistry } from '../src/commands.ts';
 import { contextCommands } from '../src/contextCommands.ts';
@@ -270,6 +270,31 @@ test('引き継ぎの途中に届いた発言は次の会話へ移し、最初�
   assert.equal(s.launchOf(a.id).sent.length, 1);
   assert.deepEqual(s.launchOf(to).sent.slice(1).map((m) => m.text), ['確認の間に', '途中に']);
   assert.match(s.launchOf(to).sent[0]?.text ?? '', /続きです/);
+  s.service.close();
+});
+
+test('片付けていない届かなかった送信は、届かなかったまま次の会話へ移り、送り直せる。片付けたものと前の会話への clear は移さない', async () => {
+  const s = setup();
+  const a = await s.idle();
+  await s.op(a.id, 'send', { clientId: 'k1', text: '読んで', attachments: [{ name: 'a.txt', mediaType: 'text/plain', data: 'eA==' }] });
+  await s.op(a.id, 'send', { clientId: 'k2', text: '消したもの' });
+  await s.op(a.id, 'send', { clientId: 'k3', text: '/clear' });
+  s.launchOf(a.id).emit({ kind: 'exit', error: '落ちた' });
+  await s.until(() => s.conv(a.id).undelivered?.length === 3);
+  await s.op(a.id, 'cancel-delivery', { clientId: 'k2' });
+  const { to } = (await s.op(a.id, 'handover', { note: 'n' })).body as Handover;
+  assert.deepEqual(s.conv(to).undelivered, [{ clientId: 'k1', reason: '落ちた' }]);
+  assert.deepEqual(s.conv(a.id).undelivered?.map((u) => u.clientId), ['k3']);
+  // 送り直すかは人間が決めるので、引き継ぎでは流さない。
+  assert.equal(s.launchOf(to).sent.length, 1);
+  await s.service.prepareResource(`deliveries/${to}`);
+  const lost = (s.bus.snapshot(`deliveries/${to}`)?.value as Delivery[]).filter((d) => d.failed);
+  assert.deepEqual(lost.map((d) => d.failed), [{ text: '読んで', sender: HUMAN, files: ['a.txt'] }]);
+  // 送り直しは、新しい送信を送ってから前のものを消す。
+  await s.op(to, 'send', { clientId: 'k4', text: '読んで' });
+  assert.equal((await s.op(to, 'cancel-delivery', { clientId: 'k1' })).status, 200);
+  assert.equal(s.launchOf(to).sent.at(-1)?.text, '読んで');
+  assert.equal(s.conv(to).undelivered, undefined);
   s.service.close();
 });
 

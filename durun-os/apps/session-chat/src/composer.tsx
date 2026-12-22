@@ -53,10 +53,14 @@ const Field = ({ c, sessions, store }: Props) => {
     setError('');
     // 送る間に次の文を書けるよう先に空け、断られたら書きかけの前に戻す。
     const { text, attachments } = draft.take();
-    sessions.send(c.id, { clientId: newClientId(), text, ...(attachments.length ? { attachments } : {}) }).catch((e: Error) => {
+    const failed = (reason: string): void => {
       draft.giveBack({ text, attachments });
-      setError(e.message);
-    });
+      setError(reason);
+    };
+    sessions.send(c.id, { clientId: newClientId(), text, ...(attachments.length ? { attachments } : {}) }).then(
+      (d) => d.state === 'failed' && failed(d.reason ?? '送れませんでした'),
+      (e: Error) => failed(e.message),
+    );
   };
   const attach = async (files: File[]): Promise<void> => {
     setError('');

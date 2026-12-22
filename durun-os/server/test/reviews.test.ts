@@ -175,7 +175,7 @@ const service = async () => {
     return { error: res.isError === true, text: res.content.map((x) => (x.type === 'text' ? x.text : '')).join('') };
   };
   const open = () => bus.snapshot('reviews')?.value as ReviewRequest[];
-  return { ...r, c, s, call, run, open, launches, until };
+  return { ...r, c, s, driver, call, run, open, launches, until };
 };
 
 test('命令で頼むと資源に載り、答えが会話へ届いて頼みが消える', async () => {
@@ -244,6 +244,19 @@ test('compare が断る場合: 書き方、ほかの指定との併用、オプ�
   await refused({ compare: 'alone...HEAD' }, /共通のコミットがありません/);
   await refused({ compare: 'HEAD...main' }, /変更がない/);
   assert.deepEqual(t.open(), []);
+  t.s.close();
+});
+
+test('claude を起こせない会話への答えは理由を返し、頼みを残して、届かなかった送信に数えない', async () => {
+  const t = await service();
+  await t.run('request', { summary: 's' });
+  t.driver.launch = () => {
+    throw new Error('起動の失敗');
+  };
+  const res = await t.call('POST', `/api/host/reviews/${t.open()[0]?.id}/answer`, { clientId: 'a', text: 'x' });
+  assert.deepEqual(res, { status: 409, body: { error: '起動の失敗' } });
+  assert.equal(t.open().length, 1);
+  assert.equal(t.s.conversationOf(t.c.id)?.undelivered, undefined);
   t.s.close();
 });
 

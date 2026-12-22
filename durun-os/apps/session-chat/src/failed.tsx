@@ -52,7 +52,11 @@ export const FailedList = ({ c, all, list, sessions, fill }: FailedListProps) =>
   };
   const dismiss = (d: FailedSend): Promise<unknown> => sessions.cancelDelivery(c.id, d.clientId);
   // 送れたと分かってから消す。断られたときに本文を失わないため。
-  const resend = (d: FailedSend): Promise<unknown> => sessions.send(c.id, { clientId: crypto.randomUUID(), text: d.failed.text }).then(() => dismiss(d));
+  const resend = async (d: FailedSend): Promise<unknown> => {
+    const sent = await sessions.send(c.id, { clientId: crypto.randomUUID(), text: d.failed.text });
+    if (sent.state === 'failed') throw new Error(sent.reason ?? '送れませんでした');
+    return dismiss(d);
+  };
   return (
     <div class="session-chat-held">
       <div class="session-chat-heldhead">届かなかった送信</div>

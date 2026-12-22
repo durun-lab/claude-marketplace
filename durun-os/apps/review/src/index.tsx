@@ -49,17 +49,17 @@ const SendBar = ({ ctx, c, s, set, baseLabel, request }: SendBarProps) => {
     (request ? ctx.host.reviews.answer(request.id, msg) : ctx.host.sessions.send(c.id, msg)).then(
       (d) => {
         setBusy(false);
-        if (d.state === 'failed') return setStatus(d.reason ?? '送れませんでした');
+        if (d.state === 'failed') return setStatus(`送れませんでした: ${d.reason ?? '理由は分かりません'}`);
         set({ comments: [], summary: '' });
         setStatus('送りました');
       },
-      (e: Error) => (setBusy(false), setStatus(e.message)),
+      (e: Error) => (setBusy(false), setStatus(`送れませんでした: ${e.message}`)),
     );
   };
   return (
     <div class="review-send">
       <TextInput value={s.summary} onInput={(summary) => set({ summary })} placeholder="全体へのひとこと" width="100%" />
-      <span class="review-status">{no ?? status}</span>
+      <span class="review-status" title={no ?? status}>{no ?? status}</span>
       {request && <ApproveButton comments={ready.length} no={busy ? '送信中' : no} onClick={() => send(approveMessage(where))} />}
       <Button primary disabled={!ready.length || busy || no !== undefined} title={no} onClick={() => send(reviewMessage(ready, where))}>
         送る（{ready.length} 件）
