@@ -3,10 +3,11 @@
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, defineApp, GroupBox, ListBox, Select } from '@durun-os/sdk';
+import { Conversations } from './conversations.tsx';
 import { applyContext, applyContexts } from './model.ts';
 import './style.css';
 
-const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'open'], stateVersion: 1, defaultSize: [360, 420] });
+const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'open', 'sessions'], stateVersion: 1, defaultSize: [360, 420] });
 
 type Ctx = AppContext<typeof manifest, never>;
 
@@ -59,6 +60,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
       <div class="context-head">
         <Select value={selected} options={options} onChange={choose} width="100%" />
       </div>
+      {context && <Conversations sessions={ctx.host.sessions} members={context.members} />}
       {context ? <Docs ctx={ctx} context={context} /> : <div class="context-empty">{selected ? '読み込み中' : 'コンテキストを選んでください'}</div>}
     </div>
   );
