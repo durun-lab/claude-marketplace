@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -13,18 +13,23 @@ import { echoing, tick } from './watch.ts';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'acc-'));
 
-test('表: 既定は最初からあり消せない。profile は置き場所を作り、消すと置き場所も消す', () => {
+test('表: 既定は最初からあり外せない。profile は置き場所を作り、外すと空の置き場所だけを消す', () => {
   const root = join(tmp(), 'accounts');
   const a = createAccounts({ path: ':memory:', root, newId: () => 'p1', now: () => 5 });
   assert.deepEqual(a.list(), [{ id: 'default', label: '既定', kind: 'default' }]);
   const p = a.add({ label: '仕事', kind: 'profile', group: 'work' });
-  assert.deepEqual(p, { id: 'p1', label: '仕事', kind: 'profile', group: 'work' });
+  assert.deepEqual(p, { id: 'p1', label: '仕事', kind: 'profile', group: 'work', login: 'needed' });
   assert.ok(existsSync(join(root, 'p1')));
   assert.deepEqual(a.launchEnv('p1'), { kind: 'profile', dir: join(root, 'p1') });
   assert.deepEqual(a.launchEnv('default'), { kind: 'default' });
-  assert.equal(a.remove('default'), false);
-  assert.equal(a.remove('p1'), true);
+  assert.equal(a.remove('default'), undefined);
+  assert.deepEqual(a.remove('p1'), { left: false });
   assert.equal(existsSync(join(root, 'p1')), false);
+  // 中身のある置き場所は、人間が消せるように残す。
+  a.add({ label: '個人', kind: 'profile' });
+  writeFileSync(join(root, 'p1', 'x'), '');
+  assert.deepEqual(a.remove('p1'), { left: true });
+  assert.ok(existsSync(join(root, 'p1', 'x')));
   assert.deepEqual(a.launchEnv('p1'), { error: 'そのアカウントはもうありません' });
   a.close();
 });
@@ -223,11 +228,17 @@ test('起動に使えないアカウントなら送信を failed にし、既定
   const p = (await s.call('POST', '/api/host/accounts', { label: 'x', kind: 'profile' })).body as Account;
   const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir, account: p.id })).body as Conversation;
   s.service.prepareResource(`deliveries/${c.id}`);
-  assert.equal((await s.call('POST', `/api/host/accounts/${p.id}/remove`)).status, 200);
+  // アーカイブした会話は外すのを妨げないので、戻すとアカウントの無い会話になる。
+  await s.call('POST', `/api/host/conversations/${c.id}/archive`);
+  assert.deepEqual(await s.call('POST', `/api/host/accounts/${p.id}/remove`), { status: 200, body: { left: false } });
+  await s.call('POST', `/api/host/conversations/${c.id}/restore`);
   await s.send(c.id, 'k1');
   assert.equal(s.delivery(c.id, 'k1')?.state, 'failed');
   assert.equal(s.launches.length, 0);
   assert.equal((await s.call('POST', '/api/host/accounts/default/remove')).status, 409);
+  // 元の区分が分からないので、確かめてから替える。
+  assert.deepEqual(await s.switchTo(c.id, 'default'), { ok: false, reason: '区分が変わります（外したアカウント → 区分なし）', confirm: 'crossGroup' });
+  assert.deepEqual(await s.switchTo(c.id, 'default', true), { ok: true });
   s.service.close();
 });
 

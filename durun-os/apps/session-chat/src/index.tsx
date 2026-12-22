@@ -2,6 +2,7 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
+import { AccountPanel } from './accountSwitch.tsx';
 import { type ChatState, type ChatStore, createChatStore, migrateState, STATE_VERSION } from './chatState.ts';
 import { Composer } from './composer.tsx';
 import { FailedList } from './failed.tsx';
@@ -124,16 +125,19 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
   };
   const reply = useMemo<ReplyView>(() => ({ source, open: (url) => ctx.host.open({ action: 'view', type: 'browser', target: url, ...(c.context ? { context: c.context } : {}) }) }), [source, c.context]);
   const deliveries = useDeliveries(ctx.host.sessions, c.id);
+  const [switching, setSwitching] = useState(false);
+  const checking = !next && !c.place && c.unverifiedIdentity;
   return (
     <>
-      <Head c={c} accounts={accounts} title={<Title key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} />} />
+      <Head c={c} accounts={accounts} title={<Title key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} />} open={switching} {...(checking ? {} : { toggle: () => setSwitching(!switching) })} />
+      {switching && !checking && <AccountPanel c={c} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} close={() => setSwitching(false)} />}
       <Ops key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} source={source} setSource={showSource} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} c={c} waiting={unseenItems(deliveries)} rewound={rewound} reply={reply} />
       {/* 会話ごとに作り直し、畳んだ欄は選び直すと開く。 */}
       <div class="session-chat-waiting" key={c.id}>
         <PendingList c={c} order={waitingKey(c, deliveries)} sessions={ctx.host.sessions} fail={setError} />
-        {!next && !c.place && c.unverifiedIdentity && <IdentityCheck c={c} seen={c.unverifiedIdentity} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
+        {checking && <IdentityCheck c={c} seen={checking} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
         {!c.place && <FailedList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
         {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
       </div>

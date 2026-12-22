@@ -266,6 +266,7 @@ const waitEnter = () => new Promise((resolve) => process.stdin.once('data', reso
 
 const switchFlow = async (s, c) => {
   const acc = await s.call('POST', '/api/host/accounts', { label: '確かめ', kind: 'profile' });
+  if (acc.login !== 'needed') throw new Error(`足したばかりのアカウントが未ログインになっていません: ${acc.login}`);
   const dir = join(DATA, 'accounts', acc.id);
   console.log(`\n別の端末で次を打ち、既定とは別のアカウントで /login して /exit してから、ここで Enter を押してください。\n  CLAUDE_SECURESTORAGE_CONFIG_DIR="${dir}" claude\n`);
   await waitEnter();
@@ -277,8 +278,11 @@ const switchFlow = async (s, c) => {
   if (failedReason(s, c.id)) throw new Error(`別のアカウントでの resume が通りませんでした（${failedReason(s, c.id)}）`);
   const accounts = await s.call('GET', '/api/host/accounts');
   const def = accounts.find((a) => a.id === 'default')?.identity;
-  const other = accounts.find((a) => a.id === acc.id)?.identity;
+  const added = accounts.find((a) => a.id === acc.id);
+  const other = added?.identity;
   if (!other) throw new Error('新しいアカウントの身元を覚えていません');
+  // 身元が分かれば、アカウントの一覧は「確認済み」になる。
+  if (added.login) throw new Error(`身元を聞けたのに、ログインの様子が ${added.login} のままです`);
   if (def && def.email === other.email && def.organization === other.organization) throw new Error(`既定と同じ身元でした（${other.email}）。別のアカウントでサインインしてください`);
   const now = (await s.call('GET', '/api/host/conversations')).find((x) => x.id === c.id);
   if (now?.claudeSessionId !== c.claudeSessionId) throw new Error('session id が変わりました');

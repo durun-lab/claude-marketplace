@@ -166,7 +166,7 @@ export const CHANGES_PATHS = {
   prefix: '/api/host/changes/',
 } as const;
 
-/** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で消す。会話の切り替えは conversations/<id>/account。 */
+/** アカウントの表。GET で一覧、POST で足す（本文は AddAccountOptions）、POST <id>/remove で外す（答えは { left }）、POST <id>/login でログインの端末を開く（答えは PtyInfo）。会話の切り替えは conversations/<id>/account。 */
 export const ACCOUNT_PATHS = {
   root: '/api/host/accounts',
   prefix: '/api/host/accounts/',

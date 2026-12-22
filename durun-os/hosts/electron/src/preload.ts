@@ -30,6 +30,7 @@ const api: ShellApi = {
     switchAccount: (id, account, opts) => invoke('conversations:account', id, account, opts),
     accounts: () => invoke('accounts:list'),
     addAccount: (opts) => invoke('accounts:add', opts),
+    loginAccount: (id) => invoke('accounts:login', id),
     removeAccount: (id) => invoke('accounts:remove', id),
     adopt: (id) => invoke('conversations:adopt', id),
     release: (id, to) => invoke('conversations:release', id, to),

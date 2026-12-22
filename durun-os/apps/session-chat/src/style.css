@@ -21,6 +21,11 @@
 .session-chat-tools-measure { position: absolute; top: 0; right: 0; left: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .session-chat-tools-menu { position: absolute; z-index: 6; top: 100%; right: 2px; color: var(--text); white-space: nowrap; }
 .session-chat-chip { flex: none; padding: 0 5px; border: 1px solid var(--sep-dark); border-radius: 4px; font-size: 11px; }
+.session-chat-accountchip { background: transparent; color: inherit; font-family: inherit; cursor: default; }
+.session-chat-accountchip:hover, .session-chat-accountchip[aria-expanded='true'] { background: var(--hilite); color: var(--hilite-text); }
+.session-chat-identity.session-chat-accountpanel { border-top: 0; border-bottom: 1px solid var(--sep-dark); }
+.session-chat-accounthead { display: flex; justify-content: space-between; }
+.session-chat-warning { font-weight: bold; }
 .session-chat-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-disabled); }
 .session-chat-banner { padding: 3px 6px; border-bottom: 1px solid var(--sep-dark); }
 .session-chat-log { flex: 1; min-height: var(--session-chat-log-min); overflow: auto; padding: 6px; background: var(--window); }

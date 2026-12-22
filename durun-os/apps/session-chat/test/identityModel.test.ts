@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Conversation } from '@durun-os/sdk';
-import { continueLines, identityText, identityView, switchLine, targetOptions } from '../src/identityModel.ts';
+import { afterSwitch, continueLines, identityText, identityView, notReady, switchLine, targetOptions } from '../src/identityModel.ts';
 
 const conv = { id: 'c', account: 'default' } as Conversation;
 const account = (id: string, label: string, email?: string): Account => ({ id, label, kind: 'profile', ...(email ? { identity: { email, organization: 'o1', seenAt: 1 } } : {}) });
@@ -36,4 +36,14 @@ test('替える先は今のアカウントを除き、初めは選ばれてい�
   assert.deepEqual(targetOptions(conv, accounts), [{ value: '', label: '選んでください' }, { value: 'p1', label: '仕事' }]);
   assert.deepEqual(targetOptions(conv, accounts.slice(0, 1)), [{ value: '', label: 'ほかのアカウントはありません' }]);
   assert.match(switchLine(accounts[1], 1), /1 件を、アカウント「仕事」（身元 w@example.com/);
+});
+
+test('替える先の区分とログインの様子を選択肢に添え、まだ使えなければ訳を出す', () => {
+  const p = account('p1', '仕事');
+  assert.deepEqual(targetOptions(conv, [{ ...p, group: 'work', login: 'needed' }])[1], { value: 'p1', label: '仕事（work） 未ログイン' });
+  assert.match(notReady({ ...p, login: 'needed' }) ?? '', /ログインしていません/);
+  assert.match(notReady({ ...p, login: 'open' }) ?? '', /途中/);
+  assert.equal(notReady({ ...p, login: 'unchecked' }), undefined);
+  assert.match(afterSwitch(0), /次の送信から/);
+  assert.match(afterSwitch(2), /すぐ/);
 });

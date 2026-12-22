@@ -39,8 +39,20 @@ export const continueLines = (v: IdentityView, held: number): string[] => [
 /** アカウントを替えると起きること。 */
 export const switchLine = (to: Account, held: number): string => `${flowing(held)}を、アカウント「${to.label}」（身元 ${identityText(to.identity, undefined)}）へ送ります。`;
 
+/** 替えた後、いつから新しいアカウントで動くか。 */
+export const afterSwitch = (held: number): string => (held ? '動いているプロセスは止め、替えるとすぐ、待たせている送信を新しいアカウントで送ります。' : '動いているプロセスは止め、次の送信から新しいアカウントで動きます。');
+
+/** 替えてもすぐには使えない訳。 */
+export const notReady = (to: Account): string | undefined => {
+  if (to.login === 'needed') return `「${to.label}」はまだログインしていません。コントロール パネルの「アカウント」でログインしてください。`;
+  return to.login === 'open' ? `「${to.label}」はログインの途中です。ログインの端末を終えると替えられます。` : undefined;
+};
+
+/** 選択肢に出す名前。 */
+export const accountOption = (a: Account): { value: string; label: string } => ({ value: a.id, label: `${a.label}${a.group ? `（${a.group}）` : ''}${a.login === 'needed' ? ' 未ログイン' : ''}` });
+
 /** 替える先の選択肢。今のアカウントは除き、選び忘れたまま替えないよう、初めは選ばせない。 */
 export const targetOptions = (c: Conversation, accounts: Account[]): { value: string; label: string }[] => {
   const others = accounts.filter((a) => a.id !== c.account);
-  return [{ value: '', label: others.length ? '選んでください' : 'ほかのアカウントはありません' }, ...others.map((a) => ({ value: a.id, label: a.label }))];
+  return [{ value: '', label: others.length ? '選んでください' : 'ほかのアカウントはありません' }, ...others.map(accountOption)];
 };

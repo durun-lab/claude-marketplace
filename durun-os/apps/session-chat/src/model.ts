@@ -26,9 +26,11 @@ export const applyList = (list: Conversation[], p: ConversationsPatch): Conversa
 };
 
 export const applyAccounts = (list: Account[], p: AccountsPatch): Account[] => {
-  const gone = new Set([...p.remove, ...p.upsert.map((a) => a.id)]);
-  const kept = list.filter((a) => !gone.has(a.id));
-  return [...kept, ...p.upsert];
+  // 選択肢の並びが動かないよう、変わったアカウントは元の位置で置き換える。
+  const next = new Map(list.map((a) => [a.id, a]));
+  for (const a of p.upsert) next.set(a.id, a);
+  for (const id of p.remove) next.delete(id);
+  return [...next.values()];
 };
 
 const LIMIT_LABEL: Record<AccountLimit['state'], string> = { ok: '', warning: '上限が近い', reached: '上限' };
