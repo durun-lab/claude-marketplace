@@ -74,7 +74,8 @@ export const linkBus = (opts: Options) => {
         const res = await fetch(`${opts.base}${BUS_PATHS.resource}${encodeURIComponent(resource)}`, { headers: headers(), signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
         if (!res.ok) return undefined;
         const snap = (await res.json()) as ResourceSnapshot;
-        since.revs[resource] = snap.rev;
+        // 前からの受け手はまだ古い版にいるかもしれないので、覚えた版は上げない。余分に届く差分は、受け手ごとの版が読み捨てる。
+        since.revs[resource] ??= snap.rev;
         return snap;
       } catch {
         return undefined;
