@@ -175,6 +175,7 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'compact') return void compacted.add(id);
     if (e.kind === 'hook' || e.kind === 'authFailed') return;
     if (e.kind === 'identity' || e.kind === 'rateLimit') return onAccountFact(id, e);
+    if (e.kind === 'contextWindow') return list?.observeWindow(id, e.value);
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
     if (e.kind === 'init') {
@@ -361,7 +362,8 @@ export const createConversationsControl = (deps: Deps) => {
   const conversation = (id: string): Conversation => {
     const row = deps.store.get(id);
     if (!row) throw new NotFound(id);
-    return toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id), deps.contexts.contextOf(id));
+    const c = toConversation(row, liveOf(id), factsOf(deps.store, deps.platform, row), deps.accounts.accountOf(id), deps.contexts.contextOf(id));
+    return list?.withWindow(c) ?? c;
   };
 
   const start = (opts: StartOptions): Conversation => {

@@ -166,7 +166,7 @@ test('プロセスが止まると、確認待ちは消える', async () => {
 });
 
 test('読む経路のファイル（持つ会話と見るだけの会話）は、claude-link の driver を import しない', () => {
-  for (const file of ['conversationsRead.ts', 'conversationsObserved.ts']) {
+  for (const file of ['conversationsRead.ts', 'conversationsObserved.ts', 'contextWindows.ts']) {
     const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
     const specs = [...src.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
     assert.ok(specs.includes('@durun-os/claude-link/transcript'), file);

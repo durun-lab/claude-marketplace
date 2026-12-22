@@ -2,8 +2,9 @@
 // claude を起動しないことを守るため、claude-link からは transcript と platform だけを import する（テストで確かめる）。
 import { findTranscript, type PlatformEnv, type SessionRecord } from '@durun-os/claude-link/platform';
 import { type HistoryRead, type ItemBody, readHistory } from '@durun-os/claude-link/transcript';
-import type { Can, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, Writer } from '@durun-os/sdk/sessions';
+import type { Can, ContextWindow, Conversation, ConversationResource, ConversationsPatch, ConversationsResource, ConversationState, HistoryPage, HistoryPatch, HookHealth, Item, PageOptions, Pending, Writer } from '@durun-os/sdk/sessions';
 import type { Bus } from './bus.ts';
+import { createContextWindows } from './contextWindows.ts';
 import type { ConversationRow, ConversationStore, OriginRow, SegmentRow } from './conversationStore.ts';
 import type { Observed, ObservedChanges } from './conversationsObserved.ts';
 
@@ -187,6 +188,13 @@ export const createConversationList = ({
   terminalOf = () => undefined,
   openingTerminal = () => false,
 }: Deps & { contextOf: (id: string) => string | undefined; terminalOf?: (id: string) => string | undefined; openingTerminal?: (id: string) => boolean }) => {
+  const windows = createContextWindows({
+    platform,
+    rowOf: (id) => store.get(id) ?? observed.get(id),
+    transcriptOf: (row) => transcriptOf(store, platform, row),
+    leafOf: (row) => pendingLeaf(store, row),
+    running: (id) => liveOf(id)?.writer === 'sdk',
+  });
   const one = (row: ConversationRow): Conversation => toConversation(row, liveOf(row.id), factsOf(store, platform, row), accountOf(row.id), contextOf(row.id));
   const fromRow = (row: ConversationRow): Conversation => {
     if (!isReleased(store, row)) return one(row);
@@ -197,22 +205,34 @@ export const createConversationList = ({
   };
   const conversationOf = (id: string): Conversation | undefined => {
     const row = store.get(id);
-    if (row) return fromRow(row);
+    if (row) return windows.withWindow(fromRow(row));
     const o = observed.get(id);
-    return o && toObserved(o, observed.liveOf(o.claudeSessionId));
+    return o && windows.withWindow(toObserved(o, observed.liveOf(o.claudeSessionId)));
   };
-  const list = (): Conversation[] => [...store.all().map(fromRow), ...observed.rows().map((r) => toObserved(r, observed.liveOf(r.claudeSessionId)))].sort((a, b) => b.updatedAt - a.updatedAt);
+  const list = (): Conversation[] => [...store.all().map(fromRow), ...observed.rows().map((r) => toObserved(r, observed.liveOf(r.claudeSessionId)))].map(windows.withWindow).sort((a, b) => b.updatedAt - a.updatedAt);
   bus.defineResource(CONVERSATIONS, list);
-  const publish = (ids: string[], removed: string[] = []): void => {
+  const emit = (ids: string[], removed: string[] = []): void => {
     const upsert = ids.flatMap((id) => conversationOf(id) ?? []);
     const remove = [...removed, ...ids.filter((id) => !conversationOf(id))];
     if (upsert.length || remove.length) bus.publish(CONVERSATIONS, { upsert, remove } satisfies ConversationsPatch);
   };
+  /** 使用量は会話ログから遅れて読み、変わった会話だけをもう一度流す。一覧を会話ログの読みで待たせない。 */
+  const refreshWindows = (ids: string[]): void => void windows.refresh(ids).then((changed) => changed.length && emit(changed)).catch(() => undefined);
+  const publish = (ids: string[], removed: string[] = []): void => {
+    emit(ids, removed);
+    refreshWindows(ids);
+  };
+  refreshWindows(store.all().map((r) => r.id));
   return {
     list,
     one,
     conversationOf,
     publish: (id: string): void => publish([id]),
+    withWindow: windows.withWindow,
+    /** 持つセッションのストリームから届いた使用量。会話の並びは動かさない。 */
+    observeWindow: (id: string, value: ContextWindow | undefined): void => {
+      if (windows.observe(id, value)) emit([id]);
+    },
     /** 見るだけの一覧を読み直した差分を流す。端末へ渡した持つ会話も、端末の動きが変われば流す。 */
     publishObserved: (c: ObservedChanges): void => {
       const released = store.all().filter((r) => c.liveChanged.includes(r.claudeSessionId)).map((r) => r.id);

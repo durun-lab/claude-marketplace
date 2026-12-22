@@ -17,6 +17,21 @@ const pathOf = (os: Os) => (os === 'win32' ? win32 : posix);
 /** Claude Code の設定の場所。CLAUDE_CONFIG_DIR が無ければ ~/.claude。 */
 export const claudeConfigDir = (p: PlatformEnv): string => p.env.CLAUDE_CONFIG_DIR || pathOf(p.os).join(p.home, '.claude');
 
+/**
+ * 1M のコンテキストウィンドウを止める設定が効いているか。環境変数と、利用者の settings.json の env を見る。
+ * プロジェクトの設定と、別の端末のシェルにだけある値は分からない。
+ */
+export const is1mContextDisabled = (p: PlatformEnv, read: (path: string) => string = (f) => readFileSync(f, 'utf8')): boolean => {
+  const on = (v: unknown): boolean => ['1', 'true', 'yes', 'on'].includes(String(v ?? '').toLowerCase());
+  if (on(p.env.CLAUDE_CODE_DISABLE_1M_CONTEXT)) return true;
+  try {
+    const settings = JSON.parse(read(pathOf(p.os).join(claudeConfigDir(p), 'settings.json'))) as { env?: Record<string, unknown> };
+    return on(settings.env?.CLAUDE_CODE_DISABLE_1M_CONTEXT);
+  } catch {
+    return false;
+  }
+};
+
 const MAX_DIR_NAME = 200;
 
 // 符号付き 32 bit の積み上げ。長い名前の末尾に付ける識別子になる（Claude Code の実装に合わせた推定。外れても findTranscript が探す）。

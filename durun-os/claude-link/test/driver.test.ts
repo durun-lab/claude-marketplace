@@ -270,7 +270,7 @@ test('conversation_reset は reset として流す', async () => {
   const events: DriverEvent[] = [];
   createDriver({ query, platform, exists }).launch(launchArgs, (e) => events.push(e));
   await settle();
-  assert.deepEqual(events.slice(0, 2), [{ kind: 'reset', trigger: 'clear' }, { kind: 'init', claudeSessionId: 'cs2', model: 'm', version: '2' }]);
+  assert.deepEqual(events.slice(0, 3), [{ kind: 'reset', trigger: 'clear' }, { kind: 'contextWindow' }, { kind: 'init', claudeSessionId: 'cs2', model: 'm', version: '2' }]);
 });
 test('端末の TUI: 持つセッションと同じ環境で、PATH の claude を --resume で起動し、フックと MCP は引数の JSON で渡す', () => {
   const env = { PATH: '/bin', CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 't', HOME: '/h' };
