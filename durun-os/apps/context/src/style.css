@@ -12,6 +12,9 @@
 .context-error { padding: 4px; color: var(--text); }
 .context-task-meta, .context-link-meta { margin-left: 8px; color: var(--text-disabled); }
 .ui-tree .context-task-meta, .context-link-meta { display: inline-block; max-width: var(--context-meta-max); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+/* 長いリンクは行の中で折り返し、担当を横スクロールの先に置かない。 */
+.context-links .ui-list-item { height: auto; min-height: 16px; white-space: normal; }
+.context-links .ui-list-item > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .context-empty { padding: 4px; color: var(--text-disabled); }
 .context-note { display: flex; gap: 4px; padding: 1px 3px; }
 .context-note-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
