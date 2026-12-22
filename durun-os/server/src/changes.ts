@@ -224,12 +224,20 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
     return { ...head, binary: parsed.binary || f.binary === true, hunks: parsed.hunks, ...(parsed.truncated ? { truncated: true } : {}) };
   };
 
-  /** 会話から届いた from と to を範囲に替える。どちらのコミットも範囲に含める。決められなければ理由を投げる。 */
-  const range = async (conversation: string, from: string, to: string): Promise<DiffRange> => {
+  const rootOf = async (conversation: string): Promise<string> => {
     const cwd = deps.cwdOf(conversation);
     const root = cwd === undefined ? undefined : await tryGit(cwd, ['rev-parse', '--show-toplevel']);
     if (!root) throw new Error('作業フォルダが git のリポジトリではありません。');
-    return resolveRange(tryGit, root, from, to);
+    return root;
+  };
+
+  /** 会話から届いた from と to を範囲に替える。どちらのコミットも範囲に含める。決められなければ理由を投げる。 */
+  const range = async (conversation: string, from: string, to: string): Promise<DiffRange> => resolveRange(tryGit, await rootOf(conversation), from, to);
+
+  /** 会話から届いた「比較元...比較先」を、今の分岐点からの範囲に固定する。頼んだ後にブランチが進んでも、見える中身を変えないため。 */
+  const fork = async (conversation: string, from: string, to: string): Promise<DiffRange> => {
+    const r = await resolveCompare(tryGit, await rootOf(conversation), from, to);
+    return `${r.base}..${r.to}`;
   };
 
   /** 会話が無ければ undefined。取得済みのものだけを読み、fetch はしない。 */
@@ -252,7 +260,7 @@ export const createChanges = (deps: { cwdOf: (conversation: string) => string | 
     }
   };
 
-  return { list, file, range, branches };
+  return { list, file, range, fork, branches };
 };
 
 export type Changes = ReturnType<typeof createChanges>;

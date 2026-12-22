@@ -150,6 +150,10 @@ export type Conversation = {
   /** 人間の答えを待っているもの。照合のキーは toolUseId の 1 つだけ。 */
   pending: Pending[];
   can: Can; hooks: HookHealth; updatedAt: number;
+  /** 覚えている身元と違う、届いた身元。付いている間は送信を待たせる。 */
+  unverifiedIdentity?: SeenIdentity;
+  /** 届かなかったことを人間がまだ片付けていない送信。古い順。 */
+  undelivered?: { clientId: string; reason: string }[];
   /** picked は指定したモデル、used は最後のターンが使ったモデル。 */
   model?: { picked?: string; used?: string };
   /** アーカイブかゴミ箱にあるときだけ付く。 */
@@ -175,7 +179,9 @@ export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[]
 /** まだ流していない送信の中身と、人間ができること。できないときは理由を持つ。 */
 export type UnsentDelivery = { text: string; sender: Sender; files?: { name: string; mediaType: string }[]; can: Record<'edit' | 'cancel', true | { no: string }> };
 /** unsent は queued と held の間だけ付く。cancelled は、流す前に人間が取り消したもの。 */
-export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery };
+export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery; failed?: FailedDelivery };
+/** failed は、届かず、まだ片付けていない間だけ付く。files は添えていたものの名前。 */
+export type FailedDelivery = { text: string; sender: Sender; files?: string[] };
 export type HookEvent = { conversation: ConversationId; name: string; at: number; payload: unknown; from: 'callback' | 'stream' | 'http' };
 /** byEvent はフックの種類ごとの、来るはずだった数と来た数。 */
 type HookCount = { expected: number; received: number; failed: number; lastAt?: number; lastError?: string };
@@ -417,6 +423,20 @@ stateDiagram-v2
 - 止まっている持つセッションへの送信は `resume` してから流す。起動に失敗したら理由を残して `failed` にし、本文は消さない。
 - 作業中の会話への送信はそのままストリーミング入力に流す（Claude Code がターンの合間に読む）。止めて再開する道は持たない（不変条件 4）。子プロセスの起動はワーカーか非同期で行い、HTTP の応答は列に入れた時点で返す（不変条件 9）。
 
+### 届かなかった送信
+
+`failed` になった送信は、本文を表に残し、人間が片付けるまで会話の `undelivered` に数える。起こし直しても残る。
+
+| 点 | 決めたこと |
+|---|---|
+| 配り方 | 送信の資源に `failed`（本文、送り手、添付の名前）を付けて配る。直近 50 件の外になっても、片付くまで配る。添付の中身は捨てる |
+| 片付ける | `cancel-delivery` を `failed` の送信に呼ぶ。行は残し、同じ `clientId` の送り直しで届かないようにする |
+| 会話の葉 | 「届かなかった送信」の欄に理由と本文を出す。「送り直す」（人間の本文だけ。送ってから元を消す）、添付があったものは「送信欄に入れる」、「消す」（`apps/session-chat/src/failed.tsx`） |
+| エージェントの送信 | 流した後で失敗したら、送った会話へ発言として返し、返せたら片付ける。返せないか、返す発言も失敗したら、人間に残す（`server/src/undelivered.ts`） |
+| エージェントの送信がその場で失敗 | `tell`・`start` の呼び手へのエラーで伝え、数えない |
+
+知らせと要対応の出し方は design.md の「会話の知らせと印」。
+
 ### 先行事例（採るもの）
 
 | 事例 | 採るもの |
@@ -553,8 +573,9 @@ export type Account = {
 | profile の置き場所を指す変数 | `CLAUDE_SECURESTORAGE_CONFIG_DIR`（案 A）。`CLAUDE_CONFIG_DIR` は会話ログの場所まで分かれ、別のアカウントで同じ id を resume できなくなるので、テストと sandbox の隔離にだけ使う | 要点集 04 |
 | 表の置き場所 | `accounts.db`（会話の表とは別のファイル）。会話ごとのアカウントは `segments` ではなく `conversation_accounts` の列に持つ。`segments` の主キーは session id なので、同じ id のまま移ると行を足せないため | AWS CLI の名前付きプロファイル（既定と名前付きを並べる） |
 | 既定のアカウント | id は `default`、ラベルは「既定」。いつも表にあり、消せない | ブラウザの既定のプロファイル |
-| 身元の照合 | メールは大文字小文字を区別しない。片方しか聞けていない項目は比べない。違えば覚え直さず、会話に理由を出して送信を `held` にする。人間が確かめるのは、同じアカウントへの `switchAccount` を `confirm: true` で呼ぶこと。覚えている身元でログインし直しても解ける | 要点集 02 |
-| 身元違いの印 | 会話の表の `mismatched_identity` に残し、サーバーを起こし直しても送信を止めたままにする。解けるまで、引き継ぎ、分岐、分岐での rewind、`context start` を断る（写した先は違いを知らないまま送るため）。確かめる画面はまだ無い | — |
+| 身元の照合 | メールは大文字小文字を区別しない。片方しか聞けていない項目は比べない。違えば覚え直さず、会話に理由を出して送信を `held` にする。人間が確かめるのは、同じアカウントへの `switchAccount` を `confirm: true` で呼ぶこと。画面で見た身元を `identity` に渡し、今届いている身元と違えば断る。覚えている身元でログインし直しても解ける | 要点集 02 |
+| 身元違いの印 | 会話の表の `mismatched_identity` に残し、サーバーを起こし直しても送信を止めたままにする。解けるまで、引き継ぎ、分岐、分岐での rewind、`context start` を断る（写した先は違いを知らないまま送るため） | — |
+| 身元を確かめる画面 | 会話の葉の、待たせている送信の上の「アカウントの確認」。覚えている身元と届いた身元を並べ、「このまま続ける」（送り先の身元、待たせている件数、同じアカウントのほかの会話にも覚え直しが及ぶことを確認の窓に出し、既定のボタンは「やめる」）か、別のアカウントへ「替える」（区分をまたぐときだけ確認の窓）。要対応では「答え待ち」に出し、行は会話へ飛ぶだけ。MCP の命令からは呼べない（`apps/session-chat/src/identity.tsx`） | — |
 | 上限 | `rate_limit_event` の `rejected` だけを上限とし、`resetsAt`（秒）を ms に揃えて覚える。戻る時刻を過ぎたら止めない。止めた送信は、切り替えか次の知らせで流す | Claude Code の表示（5 時間・7 日の区分を `kind` に残す） |
 | 区分 | 区分の無いアカウントも 1 つの区分として扱い、区分の無いものとあるものの間の移動も確かめる | |
 | 別のアカウントで続ける | `switchAccount` は値（`SwitchAccountResult`）で返す。ターンの途中は断り、区分をまたぐときは `confirm: 'crossGroup'` を返す。止まり終えを 10 秒待ち、履歴に `account` の区切りを入れ、次の送信で同じ id を新しいアカウントで resume する。起動に失敗しても既定で代わりに起動せず、送信を `failed` にする | 要点集 04 |
@@ -566,7 +587,7 @@ export type Account = {
 ### セッションとアカウントの結び付き
 
 - `segments` にアカウントの id を持つ。会話の見出しと一覧に、ラベルと区分を出す。見るだけのセッションは「既定」と出し、身元は「分からない」と出す。
-- resume は最後に使ったアカウントで、fork は元の会話と同じアカウントで起動する。どちらも人間が指定すれば変えられる。
+- resume は最後に使ったアカウントで、fork と分岐での rewind は元の会話と同じアカウントで起動する。変えるのは `switchAccount`。
 - 使用量はストリームの `rate_limit_event`（`status`、`utilization`、`resetsAt`、`rateLimitType`）と、フックの `StopFailure` の `rate_limit` から出す。分からないものは「分からない」と出す。
 - 上限に達した会話への送信は、理由を付けて `held` にする。「別のアカウントで続ける」は人間の操作でだけ動かす。手順は次のとおり。
   1. ターンの終わりを待つか、割り込む。
