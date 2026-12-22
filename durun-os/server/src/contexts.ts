@@ -84,12 +84,12 @@ export const createContexts = (opts: Options) => {
    * 会話をコンテキストに加える。into を省くと、会話 1 つだけのコンテキストを作って名前を name にする。
    * すでに属していれば何もしない（会話は必ず 1 つのコンテキストに属する）。
    */
-  const attach = (conversation: ConversationId, o: { name: string; startedBy: Sender; into?: ContextId }): ContextId => {
+  const attach = (conversation: ConversationId, o: { name: string; startedBy: Sender; into?: ContextId; role?: string }): ContextId => {
     const known = store.memberOf(conversation);
     if (known) return known.context;
     const at = now();
     if (o.into && store.get(o.into)) {
-      const m: MemberRow = { context: o.into, conversation, startedBy: o.startedBy, joinedAt: at };
+      const m: MemberRow = { context: o.into, conversation, ...(o.role ? { role: o.role } : {}), startedBy: o.startedBy, joinedAt: at };
       store.join(m, at);
       publish(o.into, { members: { upsert: [strip(m)], remove: [] } });
       return o.into;

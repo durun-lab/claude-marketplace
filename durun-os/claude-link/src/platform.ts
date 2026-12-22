@@ -153,6 +153,12 @@ export const killProcessTree = async (p: PlatformEnv, pid: number, deps: KillDep
   (deps.kill ?? process.kill)(-pid, 'SIGKILL');
 };
 
+/** 同じ作業フォルダかを比べるキー。Windows は大文字と小文字の違いと区切りの書き方を同じとみなす。 */
+export const dirKey = (p: PlatformEnv, dir: string): string => {
+  const full = pathOf(p.os).resolve(dir);
+  return p.os === 'win32' ? full.toLowerCase() : full;
+};
+
 /**
  * 自動テストと sandbox が、人間の Claude Code の置き場所を読まないための守り。
  * CLAUDE_CONFIG_DIR と CLAUDE_SECURESTORAGE_CONFIG_DIR の両方が指定され、どちらもホームの .claude（とその下）を指していなければ undefined、そうでなければ理由を返す。

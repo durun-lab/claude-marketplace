@@ -29,7 +29,7 @@ type Reply = { status: number; body?: unknown };
 /** 利用者の情報のキーは「アプリの id.名前」。 */
 const LABEL_KEY = /^[^.\s]+\.\S+$/;
 
-const isDir = (path: string): boolean => {
+export const isDir = (path: string): boolean => {
   try {
     return statSync(path).isDirectory();
   } catch {
@@ -284,6 +284,10 @@ export const createConversations = (opts: Options) => {
     /** コンテキストの権威。MCP の命令 context が使う。 */
     contexts,
     titleOf: (conversation: string): string | undefined => store.get(conversation)?.title,
+    /** 会話の今の値。見るだけの会話も返す。 */
+    conversationOf: list.conversationOf,
+    /** 会話を足して送る口。MCP の命令 context の start と tell が使う。 */
+    control: { start: control.start, send: control.send, deliveryOf: control.deliveryOf, launchOf: control.launchOf },
     /** 会話の履歴の 1 ページ。MCP の命令 context が使う。 */
     historyPage: history.page,
     /** MCP の URL に入った会話の id から呼び手を決める。表に無い会話なら undefined。 */

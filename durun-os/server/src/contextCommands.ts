@@ -1,9 +1,10 @@
 // 範囲 context の命令。アプリ「コンテキスト」と同じ名前の範囲で、答えるのはサーバー。葉が起きていなくても呼べる。
 // 読む命令はほかのコンテキストにも効き、書く命令は呼び手の会話のコンテキストにだけ効く（docs/context.md の「共有するもの」）。
 import type { Intent } from '@durun-os/sdk';
-import type { HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
+import type { Conversation, HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { type Caller, type Command, text, type ToolResult } from './commands.ts';
 import type { Contexts } from './contexts.ts';
+import { summarize } from './contextSummary.ts';
 import { parseTasks } from './contextTasks.ts';
 import type { HostReply } from './protocol.ts';
 
@@ -20,11 +21,15 @@ type Deps = {
   open: (intent: Intent, by: string) => Promise<HostReply>;
   /** 会話の題名。show で会話を並べるのと、history に使う。 */
   titleOf: (conversation: string) => string | undefined;
+  /** 会話の今の値。show で状態と作業フォルダを出す。 */
+  conversationOf: (conversation: string) => Conversation | undefined;
+  /** 作業フォルダを比べるキー。 */
+  dirKey: (dir: string) => string;
   /** 会話の履歴の 1 ページ。読む経路だけを通り、claude を起動しない。 */
   history: (conversation: string, opts: PageOptions) => Promise<HistoryPage | undefined>;
 };
 
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
+export const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
 
 /** 呼び手の会話が属するコンテキスト。 */
 const ownContext = (contexts: Contexts, caller: Caller): string | undefined => (caller.conversation ? contexts.contextOf(caller.conversation) : undefined);
@@ -42,7 +47,7 @@ const messagesOf = (items: Item[]) =>
     if (i.kind !== 'user' && i.kind !== 'assistant' && i.kind !== 'compact') return [];
     const body = i.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n').trim();
     if (!body) return [];
-    // 会話ログから読んだ発言は送り手が残らず human になるので、human 以外と分かるときだけ from を出す。
+    // 多くの発言は human なので、それ以外のときだけ from を出す。
     const from = i.sender && i.sender.kind !== 'human' ? { from: i.sender } : {};
     return [{ who: i.kind, ...from, at: new Date(i.at).toISOString(), text: body }];
   });
@@ -68,23 +73,13 @@ const history =
   };
 
 const show =
-  ({ contexts, titleOf }: Deps) =>
+  ({ contexts, ...look }: Deps) =>
   async (caller: Caller, args: Record<string, unknown>): Promise<ToolResult> => {
     const id = str(args.context) ?? ownContext(contexts, caller);
     if (!id) return text(`context を渡してください。${NOT_OWNED}`, true);
     const c = contexts.read(id);
     if (!c) return text(`コンテキスト ${id} はありません。`, true);
-    const summary = {
-      id: c.id,
-      name: c.name,
-      goal: c.goal,
-      state: c.state,
-      conversations: c.members.map((m) => ({ id: m.conversation, title: titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(m.conversation === caller.conversation ? { you: true } : {}) })),
-      docs: c.refs.map((r) => ({ id: r.id, title: r.title })),
-      progress: c.progress,
-      tasks: c.tasks,
-    };
-    return text(JSON.stringify(summary, null, 2));
+    return text(JSON.stringify(summarize(c, look, caller.conversation), null, 2));
   };
 
 const open =
@@ -103,7 +98,7 @@ const open =
   };
 
 /** 書く命令の口。呼び手の会話のコンテキストに書き、権威が断る理由はそのまま返す。 */
-const write =
+export const write =
   (contexts: Contexts, run: (own: { context: string; conversation: string }, args: Record<string, unknown>) => unknown) =>
   async (caller: Caller, args: Record<string, unknown>): Promise<ToolResult> => {
     const context = ownContext(contexts, caller);
@@ -135,7 +130,7 @@ export const contextCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'show',
-    summary: 'コンテキストの要約（名前、目的、会話、資料の題名、タスク）を JSON で返す。ほかのコンテキストも読める',
+    summary: 'コンテキストの要約（名前、目的、会話、同じ作業フォルダで動く会話、資料の題名、タスク）を JSON で返す。ほかのコンテキストも読める',
     args: { context: 'コンテキストの id。省くと自分の会話のコンテキスト' },
     run: show(deps),
   },
