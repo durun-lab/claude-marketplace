@@ -2,6 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { Sender } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
@@ -17,7 +18,7 @@ export type RewindRow = { conversation: string; claudeSessionId: string; at: str
 export type WriterRow = { conversation: string; kind: 'sdk' | 'terminal'; pid?: number; startedAt: number; terminal?: string };
 
 export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed';
-export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: { kind: string; id?: string }; state: DeliveryState; reason?: string; createdAt: number };
+export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: Sender; state: DeliveryState; reason?: string; createdAt: number };
 /** 終わった状態。これ以外は起こし直しの突き合わせの対象。 */
 export const SETTLED: readonly DeliveryState[] = ['recorded', 'failed'];
 
@@ -170,6 +171,9 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       const r = db.prepare('SELECT * FROM deliveries WHERE client_id = ?').get(clientId) as Raw | undefined;
       return r && deliveryOf(r);
     },
+    /** 会話ログには送り手が残らないので、送信の表から発言の uuid で引く。 */
+    senders: (conversation: string, uuids: string[]): Map<string, DeliveryRow['sender']> =>
+      new Map((db.prepare('SELECT uuid, sender FROM deliveries WHERE conversation = ? AND uuid IN (SELECT value FROM json_each(?))').all(conversation, JSON.stringify(uuids)) as Raw[]).map((r) => [String(r.uuid), JSON.parse(String(r.sender)) as DeliveryRow['sender']])),
     setDelivery: (clientId: string, state: DeliveryState, reason?: string): void => {
       db.prepare('UPDATE deliveries SET state = ?, reason = ? WHERE client_id = ?').run(state, reason ?? null, clientId);
     },

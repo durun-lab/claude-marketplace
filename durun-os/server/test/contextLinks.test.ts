@@ -34,7 +34,7 @@ const setup = () => {
   const a = s.contexts.attach('c1', { name: '仕事 A', startedBy: { kind: 'human' } });
   s.contexts.attach('c3', { name: '-', startedBy: { kind: 'human' }, into: a });
   const b = s.contexts.attach('c2', { name: '仕事 B', startedBy: { kind: 'human' } });
-  const registry = createRegistry(contextCommands({ contexts: s.contexts, open: async () => ({ text: 'ok' }), titleOf: () => undefined, history: async () => undefined }));
+  const registry = createRegistry(contextCommands({ contexts: s.contexts, open: async () => ({ text: 'ok' }), titleOf: () => undefined, conversationOf: () => undefined, dirKey: (d) => d, history: async () => undefined }));
   const run = async (caller: Caller, command: string, args: Record<string, unknown> = {}) => {
     const r = await registry.run(caller, command, args);
     return { error: r.isError === true, text: r.content.map((c) => (c.type === 'text' ? c.text : '')).join('') };

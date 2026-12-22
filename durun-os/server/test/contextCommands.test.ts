@@ -20,7 +20,7 @@ const setup = (reply: HostReply = { text: 'ok' }) => {
   const titles: Record<string, string> = { c1: '一つ目', c2: '二つ目' };
   const pages: Record<string, HistoryPage> = {};
   const read: { id: string; opts: PageOptions }[] = [];
-  const registry = createRegistry(contextCommands({ contexts, open: async (intent, by) => (opened.push({ intent, by }), reply), titleOf: (id) => titles[id], history: async (id, opts) => (read.push({ id, opts }), pages[id]) }));
+  const registry = createRegistry(contextCommands({ contexts, open: async (intent, by) => (opened.push({ intent, by }), reply), titleOf: (id) => titles[id], conversationOf: () => undefined, dirKey: (d) => d, history: async (id, opts) => (read.push({ id, opts }), pages[id]) }));
   const a = contexts.attach('c1', { name: '仕事 A', startedBy: { kind: 'human' } });
   const b = contexts.attach('c2', { name: '仕事 B', startedBy: { kind: 'human' } });
   const run = async (caller: Caller, command: string, args: Record<string, unknown> = {}) => {

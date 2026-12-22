@@ -61,7 +61,7 @@ test('context history は会話ログを読み、続きをたどれて、claude 
   mkdirSync(project, { recursive: true });
   const line = (type: 'user' | 'assistant', uuid: string, parentUuid: string | null, text: string) => JSON.stringify({ type, uuid, parentUuid, timestamp: '2026-01-01T00:00:00.000Z', message: { role: type, content: [{ type: 'text', text }] } });
   writeFileSync(join(project, `${c.claudeSessionId}.jsonl`), `${line('user', 'u1', null, '頼む')}\n${line('assistant', 'a1', 'u1', 'できた')}\n`);
-  const commands = contextCommands({ contexts: s.service.contexts, open: async () => ({}), titleOf: s.service.titleOf, history: s.service.historyPage });
+  const commands = contextCommands({ contexts: s.service.contexts, open: async () => ({}), titleOf: s.service.titleOf, conversationOf: s.service.conversationOf, dirKey: (d) => d, history: s.service.historyPage });
   const history = commands.find((x) => x.verb === 'history');
   const read = async (args: Record<string, unknown>) => {
     const r = await history?.run({ sessionId: 'x' }, { conversation: c.id, ...args });
