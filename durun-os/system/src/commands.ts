@@ -319,7 +319,21 @@ export const dispatchDeviceInput = async <C>(table: readonly Binding[], ev: Inpu
 /** 割り当て表の midi の入力 1 つと、いま機器へ映す状態。 */
 export type LedWant = { msg: 'cc' | 'note'; number: number; channel?: number; device?: string; state?: CommandState };
 
-/** midi の入力ごとに、その入力で呼ばれるコマンド（when と上書きを解決した後）の状態を引く。状態を持たないコマンドは消灯。 */
+/** 入力で呼ばれるコマンド（when と上書きを解決した後）と、その状態。値を受ける引数は、いまの値が決まっていないので args から除いて渡す。 */
+const stateFor = <C>(table: readonly Binding[], ev: InputEvent, keys: ContextKeys, ctx: C): { hit: Resolved; state?: CommandState } | undefined => {
+  const hit = resolveBinding(table, ev, keys, findCommand);
+  if (!hit) return undefined;
+  const args = Object.fromEntries(Object.entries(hit.args).filter(([k]) => k !== hit.valueArg));
+  try {
+    const state = (findCommand(hit.command) as Command<C> | undefined)?.state?.(args, ctx);
+    return state ? { hit, state } : { hit };
+  } catch {
+    // 状態の評価が落ちても、ほかの点灯は映す。
+    return { hit };
+  }
+};
+
+/** midi の入力ごとに、機器へ映す状態を引く。状態を持たないコマンドは消灯。 */
 export const ledWants = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C): LedWant[] => {
   const seen = new Set<string>();
   const out: LedWant[] = [];
@@ -329,19 +343,26 @@ export const ledWants = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C
     const id = `${i.device ?? ''}|${i.msg}|${i.number}|${i.channel ?? ''}`;
     if (seen.has(id)) continue;
     seen.add(id);
-    const ev: InputEvent = { kind: 'midi', msg: i.msg, number: i.number, channel: i.channel ?? 1, value: 127, ...(i.device === undefined ? {} : { device: i.device }) };
-    const hit = resolveBinding(table, ev, keys, findCommand);
-    const c = hit && (findCommand(hit.command) as Command<C> | undefined);
-    let state: CommandState | undefined;
-    try {
-      state = hit && c?.state?.(hit.args, ctx);
-    } catch {
-      // 状態の評価が落ちても、ほかの LED は映す。
-      state = undefined;
-    }
-    out.push({ msg: i.msg, number: i.number, ...(i.channel === undefined ? {} : { channel: i.channel }), ...(i.device === undefined ? {} : { device: i.device }), state });
+    const ev: InputEvent = { kind: 'midi', msg: i.msg, number: i.number, channel: i.channel ?? 1, value: INPUT_RANGE.midi[1], ...(i.device === undefined ? {} : { device: i.device }) };
+    const { kind: _kind, ...target } = i;
+    out.push({ ...target, state: stateFor(table, ev, keys, ctx)?.state });
   }
   return out;
+};
+
+/** OSC のアドレス 1 つへ送り返す値。範囲は入力と同じ 0〜1。 */
+export type OscState = { address: string; value: number };
+
+/** 割り当て表の OSC のアドレスごとに、送り返す値を引く。値を受ける割り当ては、いまの値が分からなければ送らない（フェーダーを勝手に動かさないため）。 */
+export const oscStates = <C>(table: readonly Binding[], keys: ContextKeys, ctx: C): OscState[] => {
+  const addresses = new Set(table.flatMap((b) => (b.input.kind === 'osc' ? [b.input.address] : [])));
+  return [...addresses].flatMap((address): OscState[] => {
+    const found = stateFor(table, { kind: 'osc', address, value: INPUT_RANGE.osc[1] }, keys, ctx);
+    const { hit, state } = found ?? {};
+    if (!hit?.valueArg) return [{ address, value: state?.value ?? (state?.on ? 1 : 0) }];
+    const range = findCommand(hit.command)?.args.find((a) => a.name === hit.valueArg)?.range;
+    return state?.value === undefined ? [] : [{ address, value: range ? scaleToRange(state.value, range, INPUT_RANGE.osc) : state.value }];
+  });
 };
 
 // ─── 割り当て表 ─────────────────────────────────────────────────────────

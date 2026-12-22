@@ -5,7 +5,13 @@ import type { CommandArg } from './index.ts';
 export type MouseButton = 'back' | 'forward';
 
 /** 機器やボタンへ返すコマンドの状態（Stream Deck の setState に倣う）。color は名前（red・green・blue・yellow・orange・white）か #rrggbb。 */
-export type CommandState = { on: boolean; color?: string; effect?: 'blink' | 'pulse' };
+export type CommandState = {
+  on: boolean;
+  color?: string;
+  effect?: 'blink' | 'pulse';
+  /** OSC で送り返す値。入力の値を受ける割り当てでは、その引数の range の中のいまの値。ほかの割り当てでは 0〜1 で、省くと on なら 1。 */
+  value?: number;
+};
 
 /** 割り当て表の左辺。key はキーボード、global は OS 全体のショートカット（同じ書き方でホストが受ける）。 */
 export type InputSpec =

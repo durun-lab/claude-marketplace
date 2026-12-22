@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Binding, dispatchDeviceInput, invokeCommand, ledWants, registerAppCommands } from '../src/commands.ts';
+import { type Binding, dispatchDeviceInput, invokeCommand, ledWants, oscStates, registerAppCommands } from '../src/commands.ts';
 import { createMidi, type MidiAccessLike, type MidiInputLike, type MidiOutputLike, parseMidiMessage } from '../src/midi.ts';
 import { MIDI_PROFILES } from '../src/midiProfiles.ts';
 import { defaultDoc } from '../src/layout.ts';
@@ -142,4 +142,20 @@ test('confirm の無いコマンドは確認を出さない', async () => {
   const table: Binding[] = [{ input: { kind: 'osc', address: '/go' }, command: 'plain.go' }];
   const r = await dispatchDeviceInput(table, { kind: 'osc', address: '/go', value: 1 }, {}, {}, { kind: 'device' }, async () => assert.fail('確認を出さない'));
   assert.deepEqual(r, { ok: true });
+});
+
+test('OSC へ返す値: ボタンは 0 か 1、値を受ける割り当てはいまの値を 0〜1 に写す。値が分からなければ送らない', () => {
+  const ctx: SystemCtx = { doc: () => defaultDoc(), dispatch: () => undefined, markSwitch: () => undefined, frontLeaves: () => [] };
+  registerAppCommands('mixer', [{ id: 'mute', title: 'ミュート', args: [] }, { id: 'level', title: '音量', args: [{ name: 'db', type: 'number', range: [-60, 0] }] }, { id: 'pan', title: '左右', args: [{ name: 'x', type: 'number', range: [0, 1] }] }], () => true, (id) => (id === 'mute' ? { on: true } : id === 'level' ? { on: true, value: -15 } : { on: true }));
+  const osc = (address: string, command: string, extra: Partial<Binding> = {}): Binding => ({ input: { kind: 'osc', address }, command, ...extra });
+  const table = [
+    ...DEFAULT_DEVICE_BINDINGS,
+    osc('/d1', 'desktop.goto', { args: { n: 1 } }),
+    osc('/d2', 'desktop.goto', { args: { n: 2 } }),
+    osc('/mute', 'mixer.mute'),
+    osc('/level', 'mixer.level', { valueArg: 'db' }),
+    osc('/pan', 'mixer.pan', { valueArg: 'x' }),
+    osc('/off', 'mixer.mute', { when: 'inputFocus' }),
+  ];
+  assert.deepEqual(Object.fromEntries(oscStates(table, {}, ctx).map((s) => [s.address, s.value])), { '/durun/desktop/next': 0, '/durun/desktop/previous': 0, '/durun/desktop': 0, '/d1': 1, '/d2': 0, '/mute': 1, '/level': 0.75, '/off': 0 });
 });

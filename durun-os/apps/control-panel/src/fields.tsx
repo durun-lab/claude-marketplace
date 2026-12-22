@@ -25,6 +25,21 @@ const NumberField = ({ schema, value, set }: FieldProps & { schema: { type: 'num
   </div>
 );
 
+/** 文字の項目。打っている途中の値で動かないよう、Enter を押すか欄を離れたときに書く。 */
+const StringField = ({ value, set }: FieldProps) => {
+  const [draft, setDraft] = useState<string | undefined>();
+  const saved = String(value ?? '');
+  const commit = (): void => {
+    if (draft !== undefined && draft !== saved) set(draft);
+    setDraft(undefined);
+  };
+  return (
+    <div class="control-panel-grow" onFocusOut={commit}>
+      <TextInput value={draft ?? saved} onInput={setDraft} onEnter={commit} />
+    </div>
+  );
+};
+
 /** 画像の項目。見本と、選ぶボタン、外すボタンを並べる。 */
 const ImageField = ({ schema, settings }: { schema: SettingSchema; settings: SettingsHost }) => {
   const input = useRef<HTMLInputElement>(null);
@@ -89,7 +104,7 @@ export const Field = ({ schema, settings, onActive }: Props) => {
       {schema.type === 'enum' && <EnumField schema={schema} value={value} set={set} />}
       {schema.type === 'number' && <NumberField schema={schema} value={value} set={set} />}
       {schema.type === 'image' && <ImageField schema={schema} settings={settings} />}
-      {schema.type === 'string' && <TextInput value={String(value ?? '')} onInput={set} />}
+      {schema.type === 'string' && <StringField schema={schema} value={value} set={set} />}
     </div>
   );
 };

@@ -93,6 +93,7 @@ const api: ShellApi = {
     got: (input) => ipcRenderer.send('learn:got', input),
     onWaiting: (fn) => on('learn:waiting', fn),
     onInput: (fn) => on('learn:input', fn),
+    oscStates: (states) => ipcRenderer.send('osc:states', states),
   },
   win: {
     drag: (id, x, y, ox, oy, plain) => ipcRenderer.send('win:drag', id, x, y, ox, oy, plain),

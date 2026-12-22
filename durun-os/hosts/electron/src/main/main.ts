@@ -222,7 +222,10 @@ const contexts = createContextWindows({
 });
 
 /** OSC の受信口はサーバーが持つので、ポートの設定をサーバーへ知らせる。MIDI は画面が設定を直接読む。 */
-const applyDeviceSettings = (): void => link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
+const applyDeviceSettings = (): void => {
+  link.setOsc(Number(settings.get('devices.oscPort')) || 0, settings.get('devices.oscScope') === 'lan' ? 'lan' : 'local');
+  link.setOscStates({ to: String(settings.get('devices.oscReply') ?? '') });
+};
 
 const registerIpc = (): void => {
   ipcMain.handle('dev:info', () => devLink.info());
@@ -257,6 +260,7 @@ const registerIpc = (): void => {
     return ok;
   });
   createLearnLink(() => win?.webContents);
+  ipcMain.on('osc:states', (_e, states: { address: string; value: number }[]) => link.setOscStates({ states }));
   ipcMain.on('bindings:set', (_e, rows: unknown) => (bindings.set(rows), broadcast('bindings', bindings.list())));
   ipcMain.on('dispatch', (_e, a: LayoutAction) => apply(a));
   ipcMain.handle('attention', () => attention.marks());
