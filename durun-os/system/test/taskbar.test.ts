@@ -67,6 +67,7 @@ test('コンテキストの名前は、全量と差分に追従する', () => {
       watch: (_resource, w) => {
         w.snapshot([summary('k', '請求'), summary('j', '旅行')], 1);
         w.delta({ upsert: [summary('k', '請求の直し')], remove: ['j'] }, 2);
+        return () => undefined;
       },
     },
     (names) => (got = names),

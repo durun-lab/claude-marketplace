@@ -1,6 +1,7 @@
 // 知らせと印の画面側の写し。決めるのはメインで、ここは届いた値をシェルとアプリに読ませるだけ。
 import type { AttentionHost } from '@durun-os/sdk';
 import { type AttentionView, emptyAttention } from './attention.ts';
+import { subscription } from './subscription.ts';
 
 let view: AttentionView = emptyAttention();
 const listeners = new Set<() => void>();
@@ -24,8 +25,9 @@ export const onAttention = (fn: () => void): (() => void) => {
 
 export const attentionHost = (register: (dispose: () => void) => void): AttentionHost => ({
   watch: (fn) => {
-    register(onAttention(() => fn(view.list)));
+    const stop = subscription(register, onAttention(() => fn(view.list)));
     fn(view.list);
+    return stop;
   },
   reveal: (id) => window.shell.attention.reveal(id),
 });

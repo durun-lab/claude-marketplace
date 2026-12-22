@@ -1,8 +1,23 @@
 // 指摘の形と、会話へ送る 1 通の文面。画面から切り離してテストする。
-import type { DiffBase, DiffLine, DiffTarget, FileStatus, ReviewRequest, ReviewsPatch } from '@durun-os/sdk';
+import type { Conversation, DiffBase, DiffLine, DiffTarget, FileStatus, ReviewRequest, ReviewsPatch } from '@durun-os/sdk';
 
 /** 差分の 1 行への指摘。side は行番号がどちらの側のものか（消した行は比べた相手の行番号）。text は書いたときの行の中身。 */
 export type ReviewComment = { id: string; path: string; side: 'old' | 'new'; line: number; text: string; body: string };
+
+/** 書いている途中の指摘。id があれば、付けた指摘を直している。 */
+export type Writing = Omit<ReviewComment, 'id'> & { id?: string };
+/** add は新しく付ける指摘、fix は付けた指摘の直し。それぞれ 1 つまで開ける。 */
+export type Writings = { add?: Writing; fix?: Writing };
+
+/** 行を押したとき。同じ行に書きかけがあれば、そのまま続ける。 */
+export const startAdd = (w: Writings, at: Omit<Writing, 'id' | 'body'>): Writings =>
+  w.add && anchorKey(w.add.path, w.add.side, w.add.line) === anchorKey(at.path, at.side, at.line) ? w : { ...w, add: { ...at, body: '' } };
+
+/** 選び欄に並べる会話。片付けた会話（アーカイブとゴミ箱）と、次の会話へ引き継いだ会話は、もう仕事をしないので外す。 */
+export const pickable = (list: Conversation[]): Conversation[] => {
+  const handedOver = new Set(list.flatMap((c) => (c.origin?.kind === 'handover' ? [c.origin.conversation] : [])));
+  return list.filter((c) => !c.place && !handedOver.has(c.id));
+};
 
 export const BASE_LABELS: Record<DiffBase, string> = { head: '作業ツリーと HEAD', branch: 'main との分岐点から' };
 /** 会話が決めたコミットの範囲を選ぶ項目の名前。 */
@@ -15,12 +30,12 @@ export const applyRequests = (list: ReviewRequest[], p: ReviewsPatch): ReviewReq
 };
 
 /** 送る前の指摘と見ている範囲。葉を休ませても失わないように覚え、target が替われば捨てる。request は、範囲を合わせ終えた頼み。 */
-export type ReviewState = { target: string; base: DiffTarget; path?: string; comments: ReviewComment[]; summary: string; request?: string };
+export type ReviewState = { target: string; base: DiffTarget; path?: string; comments: ReviewComment[]; summary: string; request?: string; writings?: Writings };
 
 /** まだ合わせていない頼みの範囲に切り替える。書きかけの指摘があれば、行が動かないよう今の範囲のままにする。 */
 export const followRequest = (s: ReviewState, r: ReviewRequest | undefined): ReviewState => {
   if (!r || s.request === r.id) return s;
-  return s.comments.length ? { ...s, request: r.id } : { ...s, base: r.base, path: undefined, request: r.id };
+  return s.comments.length || s.writings?.add?.body.trim() ? { ...s, request: r.id } : { ...s, base: r.base, path: undefined, request: r.id };
 };
 
 const STATUS_MARKS: Record<FileStatus, string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', untracked: 'U' };

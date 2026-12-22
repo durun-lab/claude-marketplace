@@ -6,23 +6,37 @@ import { deviceNameFor } from './midiProfiles.ts';
 
 type Listener = (input: InputSpec | undefined) => void;
 let waiting: Listener | undefined;
+let cancelLimit: (() => void) | undefined;
+
+/** 待つ上限。取り込みを押したまま忘れても、後のキーを奪い続けないように切り上げる。 */
+export const LEARN_LIMIT_MS = 30_000;
+
+type Later = (fn: () => void) => () => void;
+const later: Later = (fn) => {
+  const timer = setTimeout(fn, LEARN_LIMIT_MS);
+  return () => clearTimeout(timer);
+};
 
 const finish = (input: InputSpec | undefined): void => {
   const fn = waiting;
   if (!fn) return;
   waiting = undefined;
+  cancelLimit?.();
+  cancelLimit = undefined;
   window.shell.devices.learn(false);
   fn(input);
 };
 
-/** 次の入力を待つ。先に待っていたほうは、入力なしで終わる。戻り値でやめる。やめたときも入力なしで呼ぶ。 */
-export const startLearn = (fn: Listener): (() => void) => {
+/** 次の入力を待つ。先に待っていたほうは、入力なしで終わる。戻り値でやめる。やめたときと、上限まで待っても来なかったときも、入力なしで呼ぶ。wait は上限の待ちで、テストが差し替える。 */
+export const startLearn = (fn: Listener, wait: Later = later): (() => void) => {
   finish(undefined);
   waiting = fn;
   window.shell.devices.learn(true);
-  return () => {
+  const stop = (): void => {
     if (waiting === fn) finish(undefined);
   };
+  cancelLimit = wait(stop);
+  return stop;
 };
 
 const MODIFIER_KEYS = ['control', 'alt', 'shift', 'meta', 'altgraph', 'process', 'dead', 'unidentified'];

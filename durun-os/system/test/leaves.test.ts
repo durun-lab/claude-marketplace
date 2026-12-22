@@ -60,6 +60,7 @@ g.requestAnimationFrame = (fn: () => void) => setTimeout(fn, 0);
 g.window = {
   shell: {
     saveState: (leafId: string, _v: number, value: unknown) => void (saved[leafId] = value),
+    devices: { learn: () => undefined },
     reportLeaves: (c: LeafCounts) => void reports.push(c),
     bus: { awake: (apps: string[]) => void awakeReports.push(apps), read: async () => undefined, emit: async () => undefined, onMessage: () => undefined },
     pane: {
@@ -430,4 +431,31 @@ test('AppModule の無いビルドは捨てて、動いている版を残す', a
   await settle();
   assert.deepEqual(log, []);
   assert.equal(sys.isLeafAwake('h'), true);
+});
+
+test('アプリを替えた葉は、前のアプリの保存値を書かず、次のアプリへも渡さない。遅れた書き込みも捨てる', () => {
+  const b = boot();
+  const s = slot();
+  b.states.sw = { version: 1, value: { n: 3 } };
+  delete saved.sw;
+  show(s, 'sw', 'counter', b);
+  const old = lastCtx;
+  show(s, 'sw', 'term', b);
+  assert.deepEqual(log.slice(-2), ['dispose counter', 'mount term state=undefined']);
+  (old?.host as unknown as { storage: { save: (v: Counter) => void } }).storage.save({ n: 9 });
+  assert.equal(saved.sw, undefined);
+  assert.equal(b.states.sw, undefined);
+});
+
+test('割り当ての取り込みは、葉が見えなくなったらやめ、ほかの葉へ打ったキーを奪わない', async () => {
+  const { offerKey } = await import('../src/learn.ts');
+  sys.registerApp(counterApp('learner', { capabilities: ['bindings'] }) as unknown as AppModule);
+  const s = slot();
+  show(s, 'l', 'learner', boot());
+  const got: unknown[] = [];
+  (lastCtx?.host as unknown as { bindings: { learn: (fn: (i: unknown) => void) => void } }).bindings.learn((i) => got.push(i));
+  sys.hideLeaf(s, 'l');
+  await settle();
+  assert.deepEqual(got, [undefined]);
+  assert.equal(offerKey('ctrl+k'), false);
 });

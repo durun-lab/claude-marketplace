@@ -1,5 +1,6 @@
 // 「入力 → コマンドと引数」の割り当ての契約。キー・マウス・MIDI・OSC を同じ形で持つ（VS Code の keybindings に倣う）。
 import type { CommandArg } from './index.ts';
+import type { Unwatch } from './sessions.ts';
 
 /** マウスの進む・戻るボタン（ボタン 4・5）。VS Code と同じく、キーと同じ割り当て表で扱う。 */
 export type MouseButton = 'back' | 'forward';
@@ -55,7 +56,7 @@ export type BindingsHost = {
   remove: (id: string) => void;
   /** 外した割り当てを元に戻す。 */
   restore: (id: string) => void;
-  /** 次に届いたキー・マウス・MIDI・OSC の入力を 1 つ取り込む。待つ間、その入力は割り当てを動かさない。Esc と戻り値の関数でやめると、入力なしで呼ぶ。 */
+  /** 次に届いたキー・マウス・MIDI・OSC の入力を 1 つ取り込む。待つ間、その入力は割り当てを動かさない。Esc か戻り値の関数でやめたとき、葉が見えなくなったとき、待つ上限を過ぎたときは、入力なしで呼ぶ。 */
   learn: (fn: (input: InputSpec | undefined) => void) => () => void;
-  onChange: (fn: () => void) => void;
+  onChange: (fn: () => void) => Unwatch;
 };

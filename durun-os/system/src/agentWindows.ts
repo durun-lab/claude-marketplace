@@ -6,7 +6,11 @@ import type { LayoutDoc } from './types.ts';
 /** 窓を動かす会話と、その会話のコンテキスト。 */
 export type Actor = { conversation: string; context: string };
 
-const BROWSER_APP = 'browser';
+/** 開き直しても戻らない人間の書きかけを持ちうるアプリと、その中身。自分が開いた葉なら閉じてよい。 */
+const HELD_INPUTS: Readonly<Record<string, { title: string; what: string }>> = {
+  browser: { title: 'ブラウザ', what: 'ページへの入力' },
+  review: { title: '「差分」', what: '書きかけの指摘' },
+};
 /** 人間が文字を打つ葉。書きかけの発言や端末の行は保存値に入らない。 */
 const TYPED_APPS: readonly string[] = [CONVERSATION_APP, PTY_APP];
 
@@ -20,6 +24,6 @@ export const closeProblem = (doc: LayoutDoc, id: string, who: Actor): string | u
   if (TYPED_APPS.includes(n.app)) return '会話と端末の葉は、人間の書きかけの入力が失われるため、エージェントからは閉じられません。';
   if (n.by === who.conversation) return undefined;
   if (n.intent.context !== who.context) return '閉じられるのは、自分が開いた葉と、自分のコンテキストの葉だけです。';
-  // ページの入力欄に書いた文字は、開き直しても戻らない。
-  return n.app === BROWSER_APP ? '自分が開いていないブラウザの葉は、ページへの入力が失われるため、エージェントからは閉じられません。' : undefined;
+  const held = HELD_INPUTS[n.app];
+  return held && `自分が開いていない${held.title}の葉は、${held.what}が失われるため、エージェントからは閉じられません。`;
 };

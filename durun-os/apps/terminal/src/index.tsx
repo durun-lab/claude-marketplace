@@ -25,12 +25,10 @@ const View = ({ pty, id }: { pty: PtyHost; id: string }) => {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    // 解除はシステムが dispose でまとめてするので、別の端末へ移った後の受け取りはここで捨てる。
-    let live = true;
-    pty.attach(id, {
-      data: (d) => live && term.write(d),
-      exit: (code) => live && term.write(exitLine(code)),
-      reset: () => live && term.reset(),
+    const detach = pty.attach(id, {
+      data: (d) => term.write(d),
+      exit: (code) => term.write(exitLine(code)),
+      reset: () => term.reset(),
     });
     const input = term.onData((d) => pty.write(id, d));
     const resized = term.onResize(({ cols, rows }) => pty.resize(id, cols, rows));
@@ -44,7 +42,7 @@ const View = ({ pty, id }: { pty: PtyHost; id: string }) => {
     pty.resize(id, term.cols, term.rows);
     term.focus();
     return () => {
-      live = false;
+      detach();
       ro.disconnect();
       input.dispose();
       resized.dispose();

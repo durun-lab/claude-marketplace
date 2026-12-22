@@ -5,7 +5,7 @@ import type { FilesHost } from './files.ts';
 import type { BindingsHost, CommandState } from './bindings.ts';
 import type { ContextId, ContextsControl, ContextsHost } from './contexts.ts';
 import type { ReviewsHost } from './reviews.ts';
-import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost } from './sessions.ts';
+import type { PtyHost, ResourceWatcher, SessionsControl, SessionsHost, Unwatch } from './sessions.ts';
 
 /**
  * 開く要求。葉はこれと小さな保存値から開き直す（iOS の scene と同じ）。type は開くアプリの id。
@@ -98,8 +98,8 @@ export type SettingsHost = {
   setImageUrl: (key: string, url: string) => Promise<boolean>;
   /** image 型の項目の値を、画面から読める URL にする。空なら undefined。 */
   imageUrl: (key: string) => string | undefined;
-  /** どれかの値が変わったら呼ぶ。解除は dispose のときにシステムがする。 */
-  onChange: (fn: () => void) => void;
+  /** どれかの値が変わったら呼ぶ。 */
+  onChange: (fn: () => void) => Unwatch;
 };
 
 // ─── 認証の仲介 ─────────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ export type AuthManage = {
   removeSecret: (provider: string) => Promise<void>;
   revoke: (grant: AuthGrant) => Promise<void>;
   /** 登録か許可が変わったら呼ぶ。 */
-  onChange: (fn: () => void) => void;
+  onChange: (fn: () => void) => Unwatch;
 };
 
 /** コマンドの引数。number の range は、つまみやフェーダーの値を写す先の範囲（最小, 最大）。 */
@@ -204,8 +204,8 @@ export type EventsFor<M extends AppManifest> = {
 export type ResourcesApi = {
   /** 全量を読み直す。 */
   read: <V = unknown>(resource: string) => Promise<ResourceSnapshot<V> | undefined>;
-  /** 全量を 1 回受け、以後は差分を受ける。解除は dispose のときにシステムがまとめてする。 */
-  watch: <V = unknown, P = unknown>(resource: string, watcher: ResourceWatcher<V, P>) => void;
+  /** 全量を 1 回受け、以後は差分を受ける。 */
+  watch: <V = unknown, P = unknown>(resource: string, watcher: ResourceWatcher<V, P>) => Unwatch;
 };
 
 /** 宣言した capability だけが値を持つ。宣言していないものは undefined（Fuchsia と同じ）。 */

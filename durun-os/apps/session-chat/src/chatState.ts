@@ -9,11 +9,12 @@ export type ChatState = { cwd: string; live?: string; drafts?: Record<string, Sa
 
 export const STATE_VERSION = 4;
 
-/** 版 1 は保存値を持たず、版 2 は cwd だけ、版 3 は cwd と live を持つ。 */
+/** 版 1 は保存値を持たず、版 2 は cwd だけ、版 3 は cwd と live を持つ。形が違えば捨てて、初期状態で開く。 */
 export const migrateState = (old: unknown, from: number): ChatState | undefined => {
   if (from !== 2 && from !== 3) return undefined;
-  const { cwd, live } = old as { cwd: string; live?: string };
-  return { cwd, ...(live ? { live } : {}) };
+  const { cwd, live } = (old ?? {}) as { cwd?: unknown; live?: unknown };
+  if (typeof cwd !== 'string') return undefined;
+  return { cwd, ...(typeof live === 'string' && live ? { live } : {}) };
 };
 
 const isEmpty = (d: SavedDraft): boolean => !d.text.trim() && !d.files?.length;

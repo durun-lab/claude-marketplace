@@ -1,5 +1,6 @@
 // 入力の部品。中身は素の HTML の要素なので、キーボードと読み上げは OS の振る舞いのまま使える。
 import type { ComponentChildren } from 'preact';
+import { onFieldKey } from './composing.ts';
 
 type ButtonProps = {
   children: ComponentChildren;
@@ -60,7 +61,7 @@ export const TextInput = ({ value, onInput, onEnter, placeholder, disabled, read
     readOnly={readOnly}
     style={width === undefined ? undefined : { width }}
     onInput={(e) => onInput?.(e.currentTarget.value)}
-    onKeyDown={(e) => e.key === 'Enter' && onEnter?.(e.currentTarget.value)}
+    onKeyDown={(e) => onFieldKey(e, () => onEnter?.(e.currentTarget.value))}
   />
 );
 
