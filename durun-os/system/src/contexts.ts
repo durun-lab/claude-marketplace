@@ -1,8 +1,8 @@
 // アプリに渡す ctx.host.contexts。読む口は資源の購読と HTTP で、どちらもホストの link を通す。
-import type { ContextId, ContextsControl, ContextsHost, ContextsPatch, ContextSummary, ResourceWatcher } from '@durun-os/sdk';
+import type { ContextId, ContextsControl, ContextsHost, ContextsPatch, ContextSummary, ResourceWatcher, Unwatch } from '@durun-os/sdk';
 import type { ContextsLink } from './types.ts';
 
-type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => void };
+type Resources = { watch: (resource: string, w: ResourceWatcher<unknown, unknown>) => Unwatch };
 
 export const contextsHost = (link: ContextsLink, resources: Resources): ContextsHost => ({
   list: link.list,

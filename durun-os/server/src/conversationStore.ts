@@ -2,9 +2,11 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Attachment, Command, ConversationPlace, Sender, StartOptions } from '@durun-os/sdk/sessions';
+import type { AccountIdentity, Attachment, Command, ConversationPlace, Sender, StartOptions } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
+/** 覚えているものと違った、アカウントの身元。 */
+export type SeenIdentity = Omit<AccountIdentity, 'seenAt'>;
 /** 会話を起こすときに人間か呼び手が指定した値。指定の無い項目は Claude Code の既定に任せる。 */
 export type LaunchChoice = Pick<StartOptions, 'model' | 'permissionMode'>;
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };
@@ -39,7 +41,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY, claude_session_id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, labels TEXT NOT NULL DEFAULT '{}',
-  model TEXT, permission_mode TEXT
+  model TEXT, permission_mode TEXT, mismatched_identity TEXT
 );
 CREATE TABLE IF NOT EXISTS segments (
   conversation TEXT NOT NULL, claude_session_id TEXT NOT NULL, transcript_path TEXT,
@@ -55,6 +57,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   client_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, conversation TEXT NOT NULL, text TEXT NOT NULL, sender TEXT NOT NULL,
   state TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS deliveries_by_conversation ON deliveries (conversation, state);
 CREATE TABLE IF NOT EXISTS delivery_attachments (client_id TEXT PRIMARY KEY, files TEXT NOT NULL, attachments TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slash_commands (conversation TEXT PRIMARY KEY, dir TEXT NOT NULL, commands TEXT NOT NULL, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS places (id TEXT PRIMARY KEY, archived_at INTEGER, trashed_at INTEGER, discarded_at INTEGER);
@@ -68,6 +71,7 @@ type Raw = Record<string, string | number | null>;
 const ADDED_COLUMNS = [
   ['conversations', 'model', 'TEXT'],
   ['conversations', 'permission_mode', 'TEXT'],
+  ['conversations', 'mismatched_identity', 'TEXT'],
 ] as const;
 const addColumns = (db: DatabaseSync): void => {
   for (const [table, column, type] of ADDED_COLUMNS) {
@@ -130,6 +134,8 @@ export const createConversationStore = (target: string | DatabaseSync) => {
   const db = typeof target === 'string' ? openDatabase(target) : target;
   db.exec(SCHEMA);
   addColumns(db);
+  // 添付と送信の行は別々に書くので、途中で落ちると、これから流す送信のどれにも属さない添付が残る。
+  db.prepare('DELETE FROM delivery_attachments WHERE client_id NOT IN (SELECT client_id FROM deliveries WHERE state NOT IN (SELECT value FROM json_each(?)))').run(JSON.stringify(SETTLED));
   return {
     all: (): ConversationRow[] => (db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all() as Raw[]).map(rowOf),
     get: (id: string): ConversationRow | undefined => {
@@ -152,6 +158,15 @@ export const createConversationStore = (target: string | DatabaseSync) => {
     /** 指定をまるごと置き換える。省いた項目は指定なしに戻る。 */
     setLaunch: (id: string, c: LaunchChoice): void => {
       db.prepare('UPDATE conversations SET model = ?, permission_mode = ? WHERE id = ?').run(c.model ?? null, c.permissionMode ?? null, id);
+    },
+    /** 覚えているものと違った身元。サーバーを起こし直しても、人間が確かめるまで送信を止めておけるよう表に置く。 */
+    mismatch: (id: string): SeenIdentity | undefined => {
+      const r = db.prepare('SELECT mismatched_identity AS seen FROM conversations WHERE id = ?').get(id) as Raw | undefined;
+      return r?.seen ? (JSON.parse(String(r.seen)) as SeenIdentity) : undefined;
+    },
+    /** seen を省くと、確かめ済みにする。 */
+    setMismatch: (id: string, seen?: SeenIdentity): void => {
+      db.prepare('UPDATE conversations SET mismatched_identity = ? WHERE id = ?').run(seen ? JSON.stringify(seen) : null, id);
     },
     addSegment: (s: SegmentRow): void => {
       db.prepare('INSERT OR IGNORE INTO segments VALUES (?, ?, ?, ?, ?, ?)').run(s.conversation, s.claudeSessionId, s.transcriptPath ?? null, s.startedBy, s.startedAt, s.endedBy ?? null);
@@ -245,16 +260,18 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       const r = db.prepare('SELECT attachments FROM delivery_attachments WHERE client_id = ?').get(clientId) as Raw | undefined;
       return r ? (JSON.parse(String(r.attachments)) as Attachment[]) : [];
     },
-    /** 会話ログに載ったか取り消した送信の添付は、もう流さないので捨てる。 */
-    dropAttachments: (clientId: string): void => void db.prepare('DELETE FROM delivery_attachments WHERE client_id = ?').run(clientId),
     delivery: (clientId: string): DeliveryRow | undefined => {
       const r = db.prepare(`${DELIVERIES} WHERE d.client_id = ?`).get(clientId) as Raw | undefined;
       return r && deliveryOf(r);
     },
+    /** 流したが、届いた知らせがまだ無い送信があるか。一覧を作るたびに会話ごとに読む。 */
+    hasWriting: (conversation: string): boolean => db.prepare("SELECT 1 FROM deliveries WHERE conversation = ? AND state = 'writing' LIMIT 1").get(conversation) !== undefined,
     /** 会話ログには送り手が残らないので、送信の表から発言の uuid で引く。 */
     senders: (conversation: string, uuids: string[]): Map<string, DeliveryRow['sender']> =>
       new Map((db.prepare('SELECT uuid, sender FROM deliveries WHERE conversation = ? AND uuid IN (SELECT value FROM json_each(?))').all(conversation, JSON.stringify(uuids)) as Raw[]).map((r) => [String(r.uuid), JSON.parse(String(r.sender)) as DeliveryRow['sender']])),
+    /** 終わった送信は二度と流さず、添付を読む口も無いので、大きい添付の中身をここで捨てる。 */
     setDelivery: (clientId: string, state: DeliveryState, reason?: string): void => {
+      if (SETTLED.includes(state)) db.prepare('DELETE FROM delivery_attachments WHERE client_id = ?').run(clientId);
       db.prepare('UPDATE deliveries SET state = ?, reason = ? WHERE client_id = ?').run(state, reason ?? null, clientId);
     },
     setDeliveryText: (clientId: string, text: string): void => {

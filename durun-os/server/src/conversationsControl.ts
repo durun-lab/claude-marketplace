@@ -1,7 +1,7 @@
 // 会話の書く経路。持つセッションを始め、発言を送る。claude を起動するのはここから driver を呼ぶときだけ。
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { type Driver, type DriverEvent, type IdentityFact, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { type Driver, type DriverEvent, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
 import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
@@ -17,7 +17,7 @@ import { NotFound, Refused } from './refusals.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, opens, toDelivery } from './deliveryQueue.ts';
-import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, handedOver, HANDING_OVER, type HandoverState, type History, isBusy, isReleased, type Live, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
+import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, handedOver, HANDING_OVER, type HandoverState, type History, isBusy, isReleased, type Live, MISMATCHED, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
 /** 止まり終えを待つ上限。端末で /exit した直後の引き取りも、この間に止まり終えれば通す。 */
@@ -25,6 +25,9 @@ const EXIT_WAIT_MS = 5_000;
 
 /** OS の端末へ渡してから、端末の claude の記録が現れるまで待つ上限。過ぎたら端末は開かなかったとみなす。 */
 const TERMINAL_START_MS = 3_600_000;
+const MOVING = 'ほかの操作（引き取り、端末への受け渡し、アカウントの切り替え、発言の時点へ戻す操作、一覧から外す操作）の途中です';
+const CLOSING = 'プロセスが止まり終えるのを待っています';
+const STOPPED_BY_HUMAN = '止めました';
 /** 読めないセッション記録を読み直すまでの間。Claude Code が書き直し終えるのを待つ。 */
 const RECORD_REREAD_MS = 200;
 /** 止まったのを見てから探し直すまでの間。同じ会話を開き直すプロセスが起動し終えるのを待つ。 */
@@ -70,8 +73,8 @@ export type HandoverFlow = {
 /** 会話を既にあるコンテキストに加えて始めるときの値。sender は始めた送り手。 */
 export type JoinOptions = { context: string; sender: Sender; title: string; role?: string };
 
-/** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。 */
-type Running = Live & { proc: OwnedProcess; resumedAt?: string };
+/** resumedAt は、その場の rewind の戻った先から起動したときの行の uuid。closing は止めるよう頼み、止まり終えるのを待っている間。 */
+type Running = Live & { proc: OwnedProcess; resumedAt?: string; closing?: true };
 
 type Deps = {
   store: ConversationStore;
@@ -126,7 +129,7 @@ export const createConversationsControl = (deps: Deps) => {
   const newId = deps.newId ?? randomUUID;
   const titleOf = deps.titleOf ?? defaultTitle;
   const running = new Map<string, Running>();
-  const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now });
+  const queue = createDeliveryQueue({ store: deps.store, bus: deps.bus, platform: deps.platform, now, onDelivered: (id) => list?.publish(id) });
   const writers = createWriters(deps.store);
   /** durun-os の端末へ移す直前の会話ログの項目。端末を終えたとき、その後のターンだけを数える。 */
   const turnMarks = new Map<string, TurnMark>();
@@ -147,23 +150,24 @@ export const createConversationsControl = (deps: Deps) => {
     exitWaiters.delete(id);
   };
 
-  /** 覚えている身元と違う身元が届いた会話。人間が確かめるまで送信を止める。 */
-  const mismatched = new Map<string, Omit<IdentityFact, 'kind'>>();
-
   /** 確認待ちのある会話か。確認待ちに自由文を流すと、答えとして使われてしまう。 */
   const isAwaitingAnswer = (id: string): boolean => (running.get(id)?.pending?.length ?? 0) > 0;
   const blockedBy =
     deps.holdReason ??
     ((id: string) => {
       if (isAwaitingAnswer(id)) return '確認への答えを待っています';
-      if (mismatched.has(id)) return 'アカウントの身元が覚えているものと違います';
+      if (deps.store.mismatch(id)) return MISMATCHED;
       return deps.accounts.holdReason(deps.accounts.accountOf(id));
     });
 
   /** 組み立ての後に結ぶ。結ぶまでは引き継ぎの途中の会話は無い。 */
   let flow: HandoverFlow = { pending: () => false, turnEnded: () => undefined };
+  /** 引き取り、端末で続ける、アカウントの切り替え、一覧から外す操作の最中の会話。同じ会話への 2 つ目の手続きは断る。値は、届いた送信を列で待たせるなら holds、断るなら refuses。 */
+  const handing = new Map<string, 'holds' | 'refuses'>();
   // 止める会話へ流すと次の会話に渡らないので、引き継ぎの途中の発言は列で待たせ、次の会話の列へ移す。
-  const holdReason = (id: string): string | undefined => placedReason(deps.store, id) ?? (flow.pending(id) ? `${HANDING_OVER}。次の会話に届きます` : blockedBy(id));
+  // 手続きの途中と止まり終える前に流すと、閉じかけのプロセスへ渡して失うか、手放した会話ログの書き手が 2 つになる。
+  const holdReason = (id: string): string | undefined =>
+    placedReason(deps.store, id) ?? (flow.pending(id) ? `${HANDING_OVER}。次の会話に届きます` : handing.has(id) ? MOVING : running.get(id)?.closing ? CLOSING : blockedBy(id));
 
   const handoverOf = (id: string): HandoverState | undefined => {
     const next = deps.contexts.latestOf(id);
@@ -217,10 +221,14 @@ export const createConversationsControl = (deps: Deps) => {
     if (e.kind === 'item') return deps.history.apply(id, e.item);
     if (e.kind === 'reset') return void resets.set(id, e.trigger ?? 'reset');
     if (e.kind === 'init') {
+      const cleared = deps.store.get(id)?.claudeSessionId !== e.claudeSessionId;
       followSession(id, e.claudeSessionId);
       if (e.model) usedModels.set(id, e.model);
-      // 流し込む入力では、init は最初の発言を受け取った後に届く。ターンの途中なので、起動中のときだけ入力待ちにする。
-      return changed(id, running.get(id)?.state === 'starting' ? { state: 'idle' } : {});
+      const state = running.get(id)?.state;
+      if (state === 'starting') return changed(id, { state: 'idle' });
+      // init はターンの始まりごとに届く。前の result で待機に戻した後に始まるターン（作業中に送った発言や裏の作業の知らせ）は、これで知る。
+      // clear の後に新しい id を知らせる init だけは、ターンの始まりとは限らない。
+      return changed(id, state === 'idle' && (!cleared || deps.store.hasWriting(id)) ? { state: 'working' } : {});
     }
     if (e.kind === 'ask') {
       const r = running.get(id);
@@ -255,6 +263,7 @@ export const createConversationsControl = (deps: Deps) => {
       if (compacted.delete(id)) return void deps.history.reload(id).catch(() => undefined).then(finish);
       return finish();
     }
+    const asked = running.get(id)?.closing === true;
     running.delete(id);
     // exit はプロセスが止まり終えた知らせなので、ここで書き手を none に戻す。
     writers.release(id, 'sdk');
@@ -265,7 +274,9 @@ export const createConversationsControl = (deps: Deps) => {
     // 流している途中だった発言は、引き継ぎの手続きが次の会話へ移すので、ここで failed にしない。
     if (handing) return flow.turnEnded(id);
     // サーバーを止めるときの exit は送信の失敗ではない。次の起動の突き合わせが拾う。
-    if (!closing) void settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
+    const settled = settleAfterExit(id, e.error ?? 'claude が起動しないまま終了しました');
+    // 頼んで止めた会話は、止まり終えるのを待たせていた送信で起こし直す。落ちた会話は、次の送信まで起こさない。
+    if (asked) void settled.then(() => !closing && flush(id));
   };
 
   /** 身元と上限は会話ではなくアカウントに覚える。上限が戻ったら、止めていた送信を流す。 */
@@ -277,15 +288,24 @@ export const createConversationsControl = (deps: Deps) => {
       return changed(id);
     }
     const { kind: _kind, ...fact } = e;
-    if (deps.accounts.observeIdentity(account, fact) !== 'mismatch') return;
-    mismatched.set(id, fact);
-    changed(id, { reason: 'アカウントの身元が覚えているものと違います' });
+    const known = deps.store.mismatch(id);
+    if (deps.accounts.observeIdentity(account, fact) !== 'mismatch') {
+      // 覚えている身元でログインし直したのなら、人間が確かめることは残っていない。違っていた項目を聞けていなければ、まだ止めておく。
+      if (!known || !(['email', 'organization'] as const).every((k) => known[k] === undefined || fact[k] !== undefined)) return;
+      deps.store.setMismatch(id);
+      changed(id, { reason: undefined });
+      return flush(id);
+    }
+    deps.store.setMismatch(id, fact);
+    changed(id, { reason: MISMATCHED });
   };
 
   /** 会話ログに載ったものは recorded にしてから、まだ流している最中だったものを failed にする。 */
   const settleAfterExit = async (id: string, reason: string): Promise<void> => {
+    // 照らす間に起こし直したプロセスへ流した分を巻き込まないよう、相手は今の時点で決める。
+    const lost = queue.writing(id);
     await queue.verify(id).catch(() => undefined);
-    if (!closing) queue.failWriting(id, reason);
+    if (!closing) queue.failWriting(id, lost, reason);
   };
 
   const refreshTitle = async (id: string): Promise<void> => {
@@ -321,7 +341,7 @@ export const createConversationsControl = (deps: Deps) => {
     let proc: OwnedProcess | undefined;
     // 止めたプロセスの事実は捨てる。止めた直後に起こし直した新しいプロセスの状態を、古い exit で消さないため。
     const on = (e: DriverEvent): void => {
-      if (proc && running.get(id)?.proc !== proc) return;
+      if (proc && running.get(id)?.proc !== proc) return e.kind === 'exit' ? dropped.get(proc)?.() : undefined;
       onEvent(id, e);
     };
     try {
@@ -336,11 +356,33 @@ export const createConversationsControl = (deps: Deps) => {
     return proc;
   };
 
+  /** 表から外したプロセスが止まり終えたら呼ぶ後始末。 */
+  const dropped = new Map<OwnedProcess, () => void>();
+
+  /** 人間が止めた送信を後から流さないよう、止めた時点で流している途中だったものを failed にする。止まる前に会話ログへ書かれることがあるので、止まり終えてから照らす。 */
+  const settleStopped = (id: string, proc: OwnedProcess): void => {
+    const lost = queue.writing(id);
+    if (!lost.length) return;
+    const settle = (): void => {
+      clearTimeout(timer);
+      dropped.delete(proc);
+      if (closing) return;
+      void queue
+        .verify(id)
+        .catch(() => undefined)
+        .then(() => !closing && queue.failWriting(id, lost, STOPPED_BY_HUMAN));
+    };
+    const timer = setTimeout(settle, EXIT_WAIT_MS);
+    timer.unref();
+    dropped.set(proc, settle);
+  };
+
   /** プロセスを止める。表から先に外すので、止まり終えるのを待たずに次の起動ができる。 */
   const stopProcess = (id: string): boolean => {
     const r = running.get(id);
     if (!r) return false;
     running.delete(id);
+    settleStopped(id, r.proc);
     r.proc.close();
     // 止めたプロセスの exit は捨てるので、書き手はここで外す。次に起こすのも durun-os の SDK なので枝は分かれない。
     writers.release(id, 'sdk');
@@ -383,6 +425,8 @@ export const createConversationsControl = (deps: Deps) => {
     const placed = placedReason(deps.store, id);
     if (placed) throw new Refused(placed);
     if (isReleased(deps.store, conv)) throw new Refused('端末で続けている会話です。引き取ると送れます');
+    // 手放した後の会話の列に残すと、引き取るまで届かない。
+    if (handing.get(id) === 'refuses') throw new Refused(MOVING);
     const next = handoverOf(id);
     if (next && 'next' in next) throw new Refused(handedOver(next.next));
     const { row, fresh } = queue.enqueue(id, msg.clientId, newId(), msg.text, sender, msg.attachments);
@@ -468,6 +512,7 @@ export const createConversationsControl = (deps: Deps) => {
   };
 
   const resume = (id: string): void => {
+    if (handing.has(id)) throw new Refused(MOVING);
     requireCan(id, 'resume');
     ensureRunning(id);
     changed(id);
@@ -527,23 +572,31 @@ export const createConversationsControl = (deps: Deps) => {
    */
   const switchAccount = async (id: string, account: string, opts: { confirm?: boolean } = {}): Promise<SwitchAccountResult> => {
     if (!deps.store.get(id)) throw new NotFound(id);
+    if (handing.has(id)) return { ok: false, reason: MOVING };
+    // 切り替えた後も同じ会話で続くので、途中に届いた送信は断らずに待たせる。
+    const result = await once(id, () => replaceAccount(id, account, opts), 'holds');
+    if (result.ok) flush(id);
+    return result;
+  };
+
+  const replaceAccount = async (id: string, account: string, opts: { confirm?: boolean }): Promise<SwitchAccountResult> => {
     const refusal = parkedRefusal(id);
     if (refusal) return { ok: false, reason: refusal };
     const to = deps.accounts.get(account);
     if (!to) return { ok: false, reason: 'そのアカウントはありません' };
     const currentId = deps.accounts.accountOf(id);
-    const seen = mismatched.get(id);
+    const seen = deps.store.mismatch(id);
     if (account === currentId) {
       if (!seen) return { ok: true };
-      if (!opts.confirm) return { ok: false, reason: 'アカウントの身元が覚えているものと違います', confirm: 'identity' };
+      if (!opts.confirm) return { ok: false, reason: MISMATCHED, confirm: 'identity' };
       deps.accounts.acceptIdentity(account, seen);
-      mismatched.delete(id);
+      deps.store.setMismatch(id);
       changed(id, { reason: undefined });
-      flush(id);
       return { ok: true };
     }
     const r = running.get(id);
     if (r && (r.state === 'working' || r.state === 'waiting')) return { ok: false, reason: 'ターンの終わりを待つか、中断してください' };
+    if (deps.store.hasWriting(id)) return { ok: false, reason: '送った発言がまだ届いていません。届くのを待つか、会話を止めてください' };
     const from = deps.accounts.get(currentId);
     if (from && crossesGroup(from, to) && !opts.confirm) return { ok: false, reason: `区分が変わります（${from.group ?? '区分なし'} → ${to.group ?? '区分なし'}）`, confirm: 'crossGroup' };
     const env = deps.accounts.launchEnv(account);
@@ -551,24 +604,22 @@ export const createConversationsControl = (deps: Deps) => {
     // 動いたままのプロセスは前の組織の設定を持ち続けるので、必ず止めてから移す。
     if (r && !(await stopOwned(id))) return { ok: false, reason: 'プロセスが止まり終えませんでした' };
     deps.accounts.assign(id, account, 'switch');
-    mismatched.delete(id);
+    deps.store.setMismatch(id);
     lastExit.delete(id);
     deps.history.apply(id, { id: newId(), kind: 'account', at: now(), parts: [{ type: 'text', text: `アカウントを ${to.label} に替えました` }] });
     changed(id);
-    flush(id);
     return { ok: true };
   };
 
   const handover = deps.handover ?? defaultHandover(deps.platform);
-  /** 引き取り、端末で続ける、一覧から外す操作の最中の会話。同じ会話への 2 つ目の手続きは断る。 */
-  const handing = new Set<string>();
-  const once = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
-    if (handing.has(id)) throw new Refused('ほかの操作（引き取り、端末への受け渡し、一覧から外す操作）の途中です');
-    handing.add(id);
+  const once = async <T>(id: string, run: () => Promise<T>, sends: 'holds' | 'refuses' = 'refuses'): Promise<T> => {
+    if (handing.has(id)) throw new Refused(MOVING);
+    handing.set(id, sends);
     try {
       return await run();
     } finally {
       handing.delete(id);
+      if (!closing && queue.unsent(id).some((d) => d.reason === MOVING)) flush(id);
     }
   };
 
@@ -655,6 +706,7 @@ export const createConversationsControl = (deps: Deps) => {
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), EXIT_WAIT_MS);
       exitWaiters.set(id, [...(exitWaiters.get(id) ?? []), () => (clearTimeout(timer), resolve(true))]);
+      r.closing = true;
       r.proc.close();
     });
   };
@@ -764,7 +816,7 @@ export const createConversationsControl = (deps: Deps) => {
       const refusal = parkedRefusal(id);
       if (refusal) throw new Refused(refusal);
       if (isBusy(running.get(id)?.state)) throw new Refused('作業中です。ターンが終わると端末で続けられます');
-      if (queue.unsent(id).length) throw new Refused('送っていない発言があります');
+      if (queue.unsent(id).length || deps.store.hasWriting(id)) throw new Refused('届いていない発言があります。届くのを待つか、取り消すか、会話を止めてください');
       if (!(await stopOwned(id)) || !(await terminalGone(row.claudeSessionId, id))) throw new Refused('プロセスが止まり終えませんでした');
       if (to === 'terminal') {
         const mark = markOf((await deps.history.page(id).catch(() => undefined))?.items ?? []);
@@ -773,6 +825,9 @@ export const createConversationsControl = (deps: Deps) => {
         changed(id);
         return info;
       }
+      // 待つ間に起動した書き手がいれば開かない。ここから端末を開くまで await を挟まない。
+      const holder = writers.of(id);
+      if (holder !== 'none') throw new Refused(new WriterBusy(holder).message);
       if (launcher === 'caller') {
         // 前面にいる呼び手（ホスト）が起動すると、端末の窓が前に出る。サーバーは裏のプロセスなので、ここで起動すると裏に開く。
         const launch = handover.terminalCommand({ cwd: row.cwd, claudeSessionId: row.claudeSessionId });
@@ -828,6 +883,8 @@ export const createConversationsControl = (deps: Deps) => {
     start,
     /** 会話を起動するときの値。足した会話へ同じ値を渡すのに使う。 */
     launchOf: (id: string): Pick<StartOptions, 'model' | 'permissionMode' | 'account'> => ({ ...deps.store.launch(id), account: deps.accounts.accountOf(id) }),
+    /** アカウントの身元が覚えているものと違い、人間がまだ確かめていない会話か。 */
+    isMismatched: (id: string): boolean => deps.store.mismatch(id) !== undefined,
     /** 送信の今の状態。send は列に入れた時点の値を返すので、待たせたか失敗したかはこちらで読む。 */
     deliveryOf: (clientId: string): Delivery | undefined => {
       const row = deps.store.delivery(clientId);

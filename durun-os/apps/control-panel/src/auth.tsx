@@ -12,7 +12,7 @@ const useSnapshot = (auth: AuthManage): AuthSnapshot => {
   useEffect(() => {
     const load = (): void => void auth.list().then(setSnap, () => undefined);
     load();
-    auth.onChange(load);
+    return auth.onChange(load);
   }, []);
   return snap;
 };

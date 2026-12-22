@@ -184,6 +184,30 @@ test('要対応の葉は今のデスクトップの右下に開き、狭いデ�
   assert.deepEqual(rectIn(500, 300), ['r1', { x: 16, y: 16, width: 640, height: 360 }]);
 });
 
+/** 会話 c1 を、見えている「差分」の葉 b だけが指している（会話の葉 a はタブの奥）。 */
+const docWithReview = (): LayoutDoc => {
+  const d = doc();
+  d.nodes.b = { id: 'b', kind: 'leaf', app: 'review', intent: { action: 'view', type: 'review', target: 'c1' } };
+  return d;
+};
+
+test('同じ会話の「差分」の葉を見ていても、返答の終わりを知らせ、要対応に載せ、印は会話の葉に付ける', () => {
+  const { att, notices, last } = setup();
+  att.view(docWithReview(), (l) => l === 'b');
+  att.update([conv('c1', 'working')]);
+  att.update([conv('c1', 'idle')]);
+  assert.deepEqual(notices.map((n) => [n.conversation, n.kind]), [['c1', 'done']]);
+  assert.deepEqual(kinds(last()?.list), [['c1', 'done']]);
+  assert.deepEqual(last()?.marks, { a: { alert: true } });
+});
+
+test('知らせから飛ぶ先は会話の葉で、「差分」の葉しか無ければ無いものとして開かせる', () => {
+  const d = docWithReview();
+  assert.equal(targetLeaf(d, 'c1'), 'a');
+  d.nodes.a = leaf('a');
+  assert.equal(targetLeaf(d, 'c1'), undefined);
+});
+
 const asked = (conversation: string, id = `r-${conversation}`): ReviewRequest => ({ id, conversation, context: 'k', summary: '検索を直した。\n並び順を見てほしい', base: 'branch', at: 7 });
 
 test('ターンの途中でレビューを頼まれたら知らせ、続くターンの終わりは重ねて知らせない。次のターンの終わりは知らせる', () => {
@@ -238,4 +262,21 @@ test('レビューからは差分の葉へ、ほかの知らせからは会話�
   d.nodes.b = { ...leaf('b', 'c1'), app: 'review' };
   assert.equal(reviewLeaf(d, 'c1'), 'b');
   assert.equal(targetLeaf(d, 'c1'), 'a');
+});
+
+test('レビューの頼みと、続くターンの終わりは、「差分」の葉を見れば見たことになる。次のターンの終わりは会話を見るまで残る', () => {
+  const { att, notices, last } = setup();
+  const d = docWithReview();
+  att.view(d, () => false);
+  att.reviews([]);
+  att.update([conv('c1', 'working')]);
+  att.reviews([asked('c1')]);
+  att.update([conv('c1', 'idle')]);
+  assert.deepEqual(last()?.marks, { a: { alert: true }, b: { alert: true } });
+  att.view(d, (l) => l === 'b');
+  assert.deepEqual(last()?.marks, {});
+  att.update([conv('c1', 'working')]);
+  att.update([conv('c1', 'idle')]);
+  assert.deepEqual(notices.map((n) => n.kind), ['review', 'done']);
+  assert.deepEqual(last()?.marks, { a: { alert: true } });
 });

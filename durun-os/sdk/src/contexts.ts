@@ -1,7 +1,7 @@
 // コンテキスト（1 つの仕事に属する会話・資料・タスクを束ねる単位）の契約。設計は docs/context.md。
 // サーバーもこの型を読む（型だけ）。
 import type { Intent } from './index.ts';
-import type { ConversationId, ResourceWatcher, Sender } from './sessions.ts';
+import type { ConversationId, ResourceWatcher, Sender, Unwatch } from './sessions.ts';
 
 export type ContextId = string;
 export type ContextRefId = string;
@@ -105,9 +105,9 @@ export type ContextsControl = {
 /** capability contexts。読むだけ。ほかのコンテキストも読める。 */
 export type ContextsHost = {
   list: () => Promise<ContextSummary[]>;
-  watch: (w: ResourceWatcher<ContextSummary[], ContextsPatch>) => void;
+  watch: (w: ResourceWatcher<ContextSummary[], ContextsPatch>) => Unwatch;
   read: (id: ContextId) => Promise<Context>;
-  watchOne: (id: ContextId, w: ResourceWatcher<Context, ContextPatch>) => void;
+  watchOne: (id: ContextId, w: ResourceWatcher<Context, ContextPatch>) => Unwatch;
   /** 資料の本文を読む。無ければ reject する。 */
   doc: (id: ContextId, ref: ContextRefId) => Promise<ContextDoc>;
 };

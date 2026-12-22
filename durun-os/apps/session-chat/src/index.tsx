@@ -102,7 +102,7 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
   return (
     <>
       <Head c={c} accounts={accounts} title={<Title key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} />} />
-      <Ops c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} />
+      <Ops key={c.id} c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} c={c} waiting={new Set(heldOf(deliveries).map((d) => d.item))} rewound={rewound} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />

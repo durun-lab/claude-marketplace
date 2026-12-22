@@ -1,6 +1,7 @@
 // 設定の画面側の写し。メインから届いた値を持ち、シェルとアプリに読ませる。書くときはメインへ頼む。
 import type { AppManifest, SettingCategory, SettingSchema, SettingsHost, SettingValue } from '@durun-os/sdk';
 import { categoriesOf, collectSchemas, emptySettings, imageUrlOf, type SettingsDoc, valueOf } from './settings.ts';
+import { subscription } from './subscription.ts';
 
 let schemas = new Map<string, SettingSchema>();
 let categories: SettingCategory[] = [];
@@ -45,5 +46,5 @@ export const settingsHost = (register: (dispose: () => void) => void): SettingsH
   setImage: async (key, file) => void (await window.shell.settings.setImage(key, file.type, await file.arrayBuffer())),
   setImageUrl: (key, url) => window.shell.settings.setImageUrl(key, url),
   imageUrl,
-  onChange: (fn) => register(onSettings(fn)),
+  onChange: (fn) => subscription(register, onSettings(fn)),
 });

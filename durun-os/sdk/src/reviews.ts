@@ -1,7 +1,7 @@
 // 会話が人間に頼んだ、差分のレビューの契約。サーバーもこの型を読む（型だけ）。
 import type { DiffTarget } from './changes.ts';
 import type { ContextId, ListPatch } from './contexts.ts';
-import type { ConversationId, Delivery, ResourceWatcher, SendMessage } from './sessions.ts';
+import type { ConversationId, Delivery, ResourceWatcher, SendMessage, Unwatch } from './sessions.ts';
 
 export type ReviewId = string;
 
@@ -23,7 +23,7 @@ export type ReviewsPatch = ListPatch<ReviewRequest, ReviewId>;
 
 /** capability reviews。 */
 export type ReviewsHost = {
-  watch: (w: ResourceWatcher<ReviewRequest[], ReviewsPatch>) => void;
+  watch: (w: ResourceWatcher<ReviewRequest[], ReviewsPatch>) => Unwatch;
   /** 答えを会話への発言として届け、頼みを消す。届けられなければ頼みを残し、理由を message に入れて reject する。 */
   answer: (id: ReviewId, msg: SendMessage) => Promise<Delivery>;
 };

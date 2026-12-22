@@ -2,6 +2,9 @@
 // サーバーと claude-link もこの型を読む（型だけ）。設計は docs/session-sdk.md。
 import type { ContextId } from './contexts.ts';
 
+/** 購読をやめる関数。画面を作り直すたびに購読するときは、後始末で呼ぶ。呼ばなければ、葉を閉じるときにシステムが外す。 */
+export type Unwatch = () => void;
+
 /** 差分の受け手。差分は版が 1 つずつ続くときだけ届き、飛んだら全量が snapshot で届く。 */
 export type ResourceWatcher<V, P> = {
   snapshot: (value: V, rev: number) => void;
@@ -157,11 +160,11 @@ export type Command = { name: string; description: string; argumentHint?: string
 /** capability sessions。読むだけで、claude を起動しない。 */
 export type SessionsHost = {
   list: () => Promise<Conversation[]>;
-  watch: (w: ResourceWatcher<Conversation[], ConversationsPatch>) => void;
+  watch: (w: ResourceWatcher<Conversation[], ConversationsPatch>) => Unwatch;
   history: {
     /** before を省くと末尾の 1 ページ。leaf を渡すと別の枝を読む。 */
     page: (id: ConversationId, opts?: PageOptions) => Promise<HistoryPage>;
-    watch: (id: ConversationId, w: ResourceWatcher<HistoryPage, HistoryPatch>) => void;
+    watch: (id: ConversationId, w: ResourceWatcher<HistoryPage, HistoryPatch>) => Unwatch;
     branches: (id: ConversationId, at: ItemId) => Promise<{ leaf: ItemId; preview: string; at: number }[]>;
   };
   /** 起きたフックを受ける。受けるだけで、Claude Code の動きは変えない。 */
@@ -169,7 +172,7 @@ export type SessionsHost = {
   /** キー「session-chat.title」は人間が付けた題名で、会話の title に出る。消すと Claude Code の題名に戻る。 */
   label: (id: ConversationId, key: string, value: string | undefined) => Promise<void>;
   /** アカウントの表。身元と上限は起動のついでに覚えた値で、読むために起動しない。 */
-  accounts: { list: () => Promise<Account[]>; watch: (w: ResourceWatcher<Account[], AccountsPatch>) => void };
+  accounts: { list: () => Promise<Account[]>; watch: (w: ResourceWatcher<Account[], AccountsPatch>) => Unwatch };
 };
 
 /** durun-os の端末。プロセスはサーバーが持ち、葉を閉じても生きている。 */
@@ -186,8 +189,8 @@ export type PtyHost = {
   list: () => Promise<PtyInfo[]>;
   /** conversation を渡すと、その会話を端末で続ける。省くとシェルを開く。 */
   open: (opts: { conversation?: ConversationId; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
-  /** 覚えている出力の末尾を先に流し、続きを渡す。解除は dispose のときにシステムがする。 */
-  attach: (id: string, on: PtyListener) => void;
+  /** 覚えている出力の末尾を先に流し、続きを渡す。 */
+  attach: (id: string, on: PtyListener) => Unwatch;
   write: (id: string, data: string) => void;
   resize: (id: string, cols: number, rows: number) => void;
   /** 動いていれば止め、止まっていれば一覧から外す。 */
@@ -199,7 +202,7 @@ export type SessionsControl = {
   start: (opts: StartOptions) => Promise<Conversation>;
   /** ユーザーの発言として送る。添付があれば text は空でもよい。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
   send: (id: ConversationId, msg: SendMessage) => Promise<Delivery>;
-  onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
+  onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => Unwatch;
   /** まだ流していない送信の本文を直す・取り消す。もう流していれば、理由を message に入れて reject する。 */
   editDelivery: (id: ConversationId, clientId: string, text: string) => Promise<Delivery>;
   cancelDelivery: (id: ConversationId, clientId: string) => Promise<Delivery>;

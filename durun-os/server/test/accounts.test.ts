@@ -9,6 +9,7 @@ import type { Account, Conversation, Delivery, HistoryPage, SwitchAccountResult 
 import { createAccounts, crossesGroup, limitHoldReason, limitOf, sameIdentity } from '../src/accounts.ts';
 import { createBus } from '../src/bus.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
+import { echoing, tick } from './watch.ts';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'acc-'));
 
@@ -83,16 +84,17 @@ test('区分: 区分の無いアカウントも 1 つの区分として扱う', 
   assert.equal(crossesGroup(acc(), acc()), false);
 });
 
-/** 起動ごとに emit を持つ偽の driver。close で exit を返す。 */
-const setup = () => {
+/** 起動ごとに emit を持つ偽の driver。close で exit を返す。manualExit なら、テストが exit を流すまで止まり終えない。 */
+const setup = ({ manualExit = false } = {}) => {
   const dir = tmp();
   const launches: { opts: LaunchOptions; sent: OutgoingMessage[]; emit: (e: DriverEvent) => void; closed: boolean }[] = [];
   const driver: Driver = {
     fork: async () => 'forked',
     launch: (opts, on) => {
       const l = { opts, sent: [] as OutgoingMessage[], emit: on, closed: false };
+      l.emit = echoing(on, l.sent);
       launches.push(l);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), on({ kind: 'exit' })) };
+      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => false, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), manualExit || on({ kind: 'exit' })) };
     },
   };
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: join(dir, 'claude') }, home: dir };
@@ -183,5 +185,46 @@ test('起動に使えないアカウントなら送信を failed にし、既定
   assert.equal(s.delivery(c.id, 'k1')?.state, 'failed');
   assert.equal(s.launches.length, 0);
   assert.equal((await s.call('POST', '/api/host/accounts/default/remove')).status, 409);
+  s.service.close();
+});
+
+/** 待機中の会話と、替える先のアカウント。止まり終えるのはテストが決める。 */
+const switching = async () => {
+  const s = setup({ manualExit: true });
+  const p = (await s.call('POST', '/api/host/accounts', { label: '個人', kind: 'profile' })).body as Account;
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  await s.service.prepareResource(`deliveries/${c.id}`);
+  await s.call('POST', `/api/host/conversations/${c.id}/resume`);
+  s.launches[0].emit({ kind: 'init', claudeSessionId: c.claudeSessionId });
+  return { ...s, c, p };
+};
+
+test('アカウントの切り替えの途中に届いた送信は待たせ、止まり終えてから新しいアカウントで流す。2 つ目の切り替えは断る', async () => {
+  const s = await switching();
+  const done = s.switchTo(s.c.id, s.p.id);
+  await s.send(s.c.id, 'k1');
+  assert.equal(s.delivery(s.c.id, 'k1')?.state, 'held');
+  assert.match(((await s.switchTo(s.c.id, 'default')) as { reason: string }).reason, /途中です/);
+  s.launches[0].emit({ kind: 'exit' });
+  assert.deepEqual(await done, { ok: true });
+  assert.equal(s.launches[0].sent.length, 0);
+  assert.deepEqual([s.launches.length, s.launches[1].opts.account?.kind, s.launches[1].sent.length], [2, 'profile', 1]);
+  s.service.close();
+});
+
+test('止まり終えるのを待ちきれなかった会話への送信は、閉じかけのプロセスへ流さず、止まり終えてから起こして流す', async (t) => {
+  const s = await switching();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const done = s.switchTo(s.c.id, s.p.id);
+  // 止めるよう頼むところまで進めてから、待ちの上限を過ぎさせる。
+  await tick();
+  t.mock.timers.tick(5_000);
+  assert.deepEqual(await done, { ok: false, reason: 'プロセスが止まり終えませんでした' });
+  await s.send(s.c.id, 'k1');
+  assert.equal(s.delivery(s.c.id, 'k1')?.state, 'held');
+  s.launches[0].emit({ kind: 'exit' });
+  await tick();
+  assert.equal(s.launches[0].sent.length, 0);
+  assert.equal(s.launches[1].sent.length, 1);
   s.service.close();
 });

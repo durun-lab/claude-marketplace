@@ -2,7 +2,8 @@
 html, body, #root { height: 100%; }
 body { overflow: hidden; }
 
-.desktop { display: grid; grid-template-rows: minmax(0, 1fr) var(--bar-h); height: 100%; }
+/* 列を画面の幅で頭打ちにし、タスクバーの中身の幅で作業領域が広がらないようにする。幅はトレイの出し分けの基準にもする。 */
+.desktop { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--bar-h); height: 100%; container: desktop / inline-size; }
 /* 外へ出した窓。タスクバーを持たず、枠が窓いっぱいに広がる。 */
 .desktop.outer { grid-template-rows: minmax(0, 1fr); }
 .desktop.outer .area > .free { background: var(--face); }
@@ -105,21 +106,32 @@ svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; tex
 .pager .ui-task { flex: 0 0 auto; min-width: 22px; height: 22px; padding: 0 7px; }
 .ws.drop-on { filter: sepia(1) saturate(4) hue-rotate(5deg); }
 .ws-edit { width: 110px; height: 22px; align-self: center; }
-.tasks { flex: 1; display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; }
-.tray-btn { width: 20px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: 2px; background: transparent; color: inherit; font-size: 13px; line-height: 1; }
+/* 窓のボタンは同じ幅で並べ、最小の幅を下回る分は次の段に回して、帯の高さの中を上下の矢印で送る（XP のタスクバー）。--tasks はボタンの数。 */
+.tasks { --task-w: clamp(56px, calc((100% + 3px) / var(--tasks, 1) - 3.5px), 160px); flex: 1; display: grid; grid-template-columns: repeat(auto-fill, var(--task-w)); grid-auto-rows: 100%; align-content: start; column-gap: 3px; min-width: 0; height: 100%; overflow: hidden auto; scroll-snap-type: y mandatory; }
+.tasks .ui-task { align-self: center; scroll-snap-align: center; }
+/* 帯の高さには矢印 2 つしか入らないので、ボタンの高さを半分ずつ使い、つまみは出さない。 */
+.tasks::-webkit-scrollbar-button { height: calc(var(--task-h) / 2); }
+.taskbar .tasks::-webkit-scrollbar-thumb { display: none; }
+.tray-btn { flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: 2px; background: transparent; color: inherit; font-size: 13px; line-height: 1; }
 .tray-btn:hover:not(:disabled) { border-color: currentColor; }
 .tray-btn:disabled { opacity: 0.45; }
 .tray-btn.on { background: rgba(0, 0, 0, 0.2); }
 .tray-attention { width: auto; padding: 0 4px; font: inherit; white-space: nowrap; }
 .tray-attention.has-needs { font-weight: 700; }
 .tray-btn.usage-btn { width: auto; padding: 0 5px; font-size: inherit; }
+.server::before { content: "●"; }
+/* 通知領域は、幅が足りないときに優先度の低いものから隠す。時計と「作業中・要対応」は残す。しきい値はデスクトップの幅で、ここだけに置く。 */
+@container desktop (max-width: 1100px) { .tray .tray-metric { display: none; } }
+@container desktop (max-width: 800px) { .tray .server { display: none; } }
+@container desktop (max-width: 760px) { .tray .tray-history { display: none; } }
+@container desktop (max-width: 560px) { .tray .usage-btn { display: none; } }
 .usage-panel { position: fixed; right: 4px; bottom: calc(var(--bar-h) + 2px); z-index: 1600; max-height: 70vh; overflow: auto; padding: 8px; background: var(--face); color: var(--text); border: 1px solid var(--text); white-space: nowrap; font-size: 11px; }
 .usage-panel table { border-collapse: collapse; }
 .usage-panel th, .usage-panel td { padding: 2px 6px; text-align: left; font-weight: normal; }
 .usage-meter { width: 120px; }
 .usage-panel .usage-num { text-align: right; }
-.server.connected::before { content: "● "; color: #2c2; }
-.server.unsupported::before, .server.no-token::before, .server.offline::before { content: "● "; color: #e90; }
+.server.connected::before { color: #2c2; }
+.server.unsupported::before, .server.no-token::before, .server.offline::before { color: #e90; }
 
 /* ─── 会話の印: アイコンの右下に重ねる。答え待ちは OS のタスクバーに重ねるアイコンと同じ黄色の丸に「!」 ─── */
 .att-icon { position: relative; display: inline-flex; margin-right: 3px; }

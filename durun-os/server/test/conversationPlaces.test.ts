@@ -12,6 +12,7 @@ import { createRegistry } from '../src/commands.ts';
 import { contextCommands } from '../src/contextCommands.ts';
 import { contextConversationCommands } from '../src/contextConversations.ts';
 import { createConversations } from '../src/conversationsHttp.ts';
+import { echoing } from './watch.ts';
 
 type Launch = { opts: LaunchOptions; sent: OutgoingMessage[]; closed: boolean; emit: (e: DriverEvent) => void };
 
@@ -24,6 +25,7 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'places-'))) => {
   const driver: Driver = {
     launch: (opts, on) => {
       const l: Launch = { opts, sent: [], closed: false, emit: on };
+      l.emit = echoing(on, l.sent);
       launches.push(l);
       return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, setModel: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close: () => ((l.closed = true), on({ kind: 'exit' })) };
     },
@@ -49,9 +51,9 @@ const setup = (dir = mkdtempSync(join(tmpdir(), 'places-'))) => {
   const get = async (id: string): Promise<Conversation | undefined> => (await list()).find((c) => c.id === id);
   const start = async (prompt?: string): Promise<Conversation> => (await call('POST', '/api/host/conversations', { cwd: dir, ...(prompt ? { prompt } : {}) })).body as Conversation;
   const logPath = (sid: string): string => join(claude, 'projects', projectDirName(dir), `${sid}.jsonl`);
-  const log = (sid: string): void => {
+  const log = (sid: string, uuid = `${sid}-u`): void => {
     mkdirSync(join(claude, 'projects', projectDirName(dir)), { recursive: true });
-    writeFileSync(logPath(sid), `${JSON.stringify({ type: 'user', uuid: `${sid}-u`, parentUuid: null, timestamp: '2026-12-06T00:00:01Z', message: { role: 'user', content: 'やあ' } })}\n`);
+    writeFileSync(logPath(sid), `${JSON.stringify({ type: 'user', uuid, parentUuid: null, timestamp: '2026-12-06T00:00:01Z', message: { role: 'user', content: 'やあ' } })}\n`);
   };
   const run = async (from: string, command: string, args: Record<string, unknown> = {}) => {
     const r = await registry.run({ sessionId: 's', conversation: from }, `context ${command}`, args);
@@ -70,6 +72,7 @@ const refused = async (r: Promise<{ status: number; body?: unknown }>, reason: R
 test('アーカイブすると動いているプロセスを止め、送信と起動を断る。起こし直しても残り、戻すと送れる', async () => {
   const s = setup();
   const c = await s.start('設計');
+  s.log(c.claudeSessionId, s.launches[0].sent[0]?.uuid);
   s.launches[0].emit({ kind: 'result', ok: true });
   await ok(s.post(c.id, 'archive'));
   assert.equal(s.launches[0].closed, true);

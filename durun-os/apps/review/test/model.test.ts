@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ReviewRequest } from '@durun-os/sdk';
-import { anchorOf, applyRequests, approveMessage, followRequest, type ReviewComment, reviewMessage, type ReviewState, sendable } from '../src/model.ts';
+import type { Conversation, ReviewRequest } from '@durun-os/sdk';
+import { anchorOf, applyRequests, approveMessage, followRequest, pickable, type ReviewComment, reviewMessage, type ReviewState, sendable, startAdd } from '../src/model.ts';
 
 const c = (path: string, line: number, body: string, side: 'old' | 'new' = 'new', text = 'const x = 1;'): ReviewComment => ({ id: `${path}${line}${side}`, path, side, line, text, body });
 
@@ -34,6 +34,21 @@ test('消した行は比べた相手の行番号、ほかは作業ツリーの�
   assert.deepEqual(anchorOf({ kind: 'context', text: '', old: 3, new: 6 }), { side: 'new', line: 6 });
 });
 
+test('書きかけの指摘は、同じ行をもう一度押しても消えず、直している途中の指摘とも別に持つ', () => {
+  const at = { path: 'a', side: 'new' as const, line: 3, text: 'x' };
+  const fix = { ...c('b', 1, '直し'), id: 'k' };
+  const w = { add: { ...at, body: '書きかけ' }, fix };
+  assert.equal(startAdd(w, at), w);
+  assert.deepEqual(startAdd(w, { ...at, line: 4 }), { add: { ...at, line: 4, body: '' }, fix });
+});
+
+test('選び欄には、アーカイブ・ゴミ箱・引き継ぎ済みの会話を出さない。分岐の元の会話は出す', () => {
+  const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, ...extra }) as Conversation;
+  const from = (conversation: string, kind: 'handover' | 'fork') => ({ origin: { conversation, at: '', kind } }) as Partial<Conversation>;
+  const list = [conv('a'), conv('b', { place: 'archive' }), conv('c', { place: 'trash' }), conv('old'), conv('new', from('old', 'handover')), conv('f', from('a', 'fork'))];
+  assert.deepEqual(pickable(list).map((x) => x.id), ['a', 'new', 'f']);
+});
+
 const RANGE = `${'a'.repeat(40)}..${'b'.repeat(40)}` as const;
 const request = (id: string, extra: Partial<ReviewRequest> = {}): ReviewRequest => ({ id, conversation: 'c1', context: 'k', summary: 's', base: RANGE, at: 0, ...extra });
 
@@ -48,6 +63,7 @@ test('頼みが届くとその範囲に切り替え、書きかけの指摘が�
   const s: ReviewState = { target: 'c1', base: 'head', path: 'a', comments: [], summary: '' };
   assert.deepEqual(followRequest(s, request('r1')), { ...s, base: RANGE, path: undefined, request: 'r1' });
   assert.equal(followRequest({ ...s, comments: [c('a', 1, 'x')] }, request('r1')).base, 'head');
+  assert.equal(followRequest({ ...s, writings: { add: c('a', 1, '書きかけ') } }, request('r1')).base, 'head');
   const chosen: ReviewState = { ...s, request: 'r1', base: 'branch' };
   assert.equal(followRequest(chosen, request('r1')), chosen);
   assert.equal(followRequest(chosen, undefined), chosen);

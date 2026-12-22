@@ -1,19 +1,16 @@
 // 届けるまで待たせている送信。送信欄の上に並べ、本文を直すか取り消す。
 import { Button, type Conversation, type Delivery, TextArea } from '@durun-os/sdk';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { attachmentLabel } from './attachmentModel.ts';
 import type { Sessions } from './hooks.ts';
 import { applyDelivery, heldOf, type HeldDelivery, holdReasons, lostEdit, senderLabel } from './model.ts';
 
-/** 会話の送信の今の状態。購読は外せないので、会話を替えたら前の会話の分は捨てる。 */
+/** 会話の送信の今の状態。 */
 export const useDeliveries = (sessions: Sessions, id: string): Delivery[] => {
   const [all, setAll] = useState<Delivery[]>([]);
-  const current = useRef(id);
   useEffect(() => {
-    current.current = id;
     setAll([]);
-    sessions.onDelivery(id, (d) => current.current === id && setAll((l) => applyDelivery(l, d)));
-    return () => void (current.current = '');
+    return sessions.onDelivery(id, (d) => setAll((l) => applyDelivery(l, d)));
   }, [id]);
   return all;
 };

@@ -1,4 +1,4 @@
-// 画面が読む資源の購読。購読は外せないので、会話を替えたら前の会話の差分は捨てる。
+// 画面が読む資源の購読。会話を替えたら前の会話の購読を外し、見ていない履歴を追い続けない。
 import type { Account, Conversation, Item, SessionsControl, SessionsHost } from '@durun-os/sdk';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { applyAccounts, applyHistory, applyList, prependOlder } from './model.ts';
@@ -32,14 +32,13 @@ export const useHistory = (sessions: Sessions, id: string): History => {
     setItems([]);
     setHasMore(false);
     setError('');
-    if (!id) return;
-    sessions.history.watch(id, {
+    if (!id) return undefined;
+    return sessions.history.watch(id, {
       snapshot: (v) => {
-        if (current.current !== id) return;
         setItems(v.items);
         setHasMore(v.hasMore);
       },
-      delta: (p) => current.current === id && setItems((l) => applyHistory(l, p)),
+      delta: (p) => setItems((l) => applyHistory(l, p)),
     });
   }, [id]);
   const before = items[0]?.seq;

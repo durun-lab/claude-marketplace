@@ -63,6 +63,25 @@ export const createConversationOps = (deps: Deps) => {
     if (!result.ok) throw new Refused(result.error ? `ファイルを戻せませんでした: ${result.error}` : 'ファイルを戻せませんでした');
   };
 
+  const rewindTo = async (id: string, opts: RewindOptions): Promise<Conversation> => {
+    control.requireCan(id, 'rewind');
+    if (opts.as === 'fork') control.requireCan(id, 'fork');
+    const row = rowOf(id);
+    const to = await locate(row, opts.to);
+    if (!to) throw new Refused(NOT_HERE);
+    if (to.kind !== 'user') throw new Refused('戻れるのは発言の時点だけです');
+    const refusal = opts.files ? await filesRefusal(row, to) : undefined;
+    if (refusal) throw new Refused(refusal);
+    if (!to.before) throw new Refused('最初の発言より前には戻せません');
+    if (opts.files) await rewindFiles(row, to);
+    if (opts.as === 'fork') return branch(row, 'rewind', to.item, to.before);
+    control.stopProcess(id);
+    store.setRewind({ conversation: id, claudeSessionId: row.claudeSessionId, at: to.before });
+    await deps.history.reload(id);
+    control.publish(id);
+    return control.conversation(id);
+  };
+
   return {
     compact: (id: string, instructions?: string): void => {
       control.requireCan(id, 'compact');
@@ -84,24 +103,9 @@ export const createConversationOps = (deps: Deps) => {
     /**
      * to は戻る先の発言。Claude Code の /rewind と同じく、その発言の直前までを残し、ファイルはその発言を送った時点に戻す。
      * その場なら、次の起動で resumeSessionAt に直前の行を渡す。続きが書かれるまでは、その行を葉として履歴を読む。
+     * ファイルを戻すのに claude を起こすことがあるので、端末への受け渡しなどとは 1 つずつ走らせる。
      */
-    rewind: async (id: string, opts: RewindOptions): Promise<Conversation> => {
-      control.requireCan(id, 'rewind');
-      const row = rowOf(id);
-      const to = await locate(row, opts.to);
-      if (!to) throw new Refused(NOT_HERE);
-      if (to.kind !== 'user') throw new Refused('戻れるのは発言の時点だけです');
-      const refusal = opts.files ? await filesRefusal(row, to) : undefined;
-      if (refusal) throw new Refused(refusal);
-      if (!to.before) throw new Refused('最初の発言より前には戻せません');
-      if (opts.files) await rewindFiles(row, to);
-      if (opts.as === 'fork') return branch(row, 'rewind', to.item, to.before);
-      control.stopProcess(id);
-      store.setRewind({ conversation: id, claudeSessionId: row.claudeSessionId, at: to.before });
-      await deps.history.reload(id);
-      control.publish(id);
-      return control.conversation(id);
-    },
+    rewind: (id: string, opts: RewindOptions): Promise<Conversation> => control.exclusive(id, () => rewindTo(id, opts)),
     /** value を省くと消す。キーは「アプリの id.名前」。 */
     label: (id: string, key: string, value: string | undefined): void => {
       const labels = { ...rowOf(id).labels };

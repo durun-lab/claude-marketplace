@@ -40,3 +40,16 @@ test('機器の入力を割り当ての左辺にする。離す動きは取り�
   assert.deepEqual(learnedInput({ kind: 'osc', address: '/fader', value: 0.5 }), { kind: 'osc', address: '/fader' });
   assert.equal(learnedInput({ kind: 'osc', address: '/fader', value: 0 }), undefined);
 });
+
+test('上限まで待っても入力が来なければ、入力なしで終わり、次のキーを奪わない。取り込めたら上限の待ちをやめる', () => {
+  const got: string[] = [];
+  let due: (() => void) | undefined;
+  const wait = (fn: () => void) => ((due = fn), () => void (due = undefined));
+  startLearn((i) => got.push(`a:${i?.kind}`), wait);
+  due?.();
+  assert.equal(offerKey('ctrl+k'), false);
+  startLearn((i) => got.push(`b:${i?.kind}`), wait);
+  assert.equal(offerKey('ctrl+k'), true);
+  assert.equal(due, undefined);
+  assert.deepEqual(got, ['a:undefined', 'b:key']);
+});
