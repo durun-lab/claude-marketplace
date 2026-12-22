@@ -1,6 +1,7 @@
 // コンテキストの要約。命令 show の答えと、足した会話の最初の発言が、同じ材料をここで組み立てる。
 import type { Context, ContextTaskState } from '@durun-os/sdk/contexts';
 import type { Conversation, ConversationState } from '@durun-os/sdk/sessions';
+import { notesSummary } from './contextNotes.ts';
 
 /** 会話の題名・状態・作業フォルダを引く口。読むだけで claude を起動しない。 */
 export type Look = {
@@ -13,7 +14,13 @@ export type Look = {
 type MemberSummary = { id: string; title?: string; role?: string; state?: ConversationState; cwd?: string; you?: true };
 /** 同じ作業フォルダで動く 2 つ以上の会話。 */
 export type SharedCwd = { cwd: string; conversations: string[] };
-export type Summary = Pick<Context, 'id' | 'name' | 'goal' | 'state' | 'progress' | 'tasks'> & { conversations: MemberSummary[]; sharedCwd?: SharedCwd[]; docs: { id: string; title: string }[] };
+type LinkSummary = { id: string; title: string; url: string; owner?: string };
+export type Summary = Pick<Context, 'id' | 'name' | 'goal' | 'state' | 'progress' | 'tasks'> & {
+  conversations: MemberSummary[];
+  sharedCwd?: SharedCwd[];
+  docs: { id: string; title: string }[];
+  links: LinkSummary[];
+} & ReturnType<typeof notesSummary>;
 
 const NOT_RUNNING: readonly (ConversationState | undefined)[] = ['stopped', 'failed', undefined];
 
@@ -37,7 +44,9 @@ export const summarize = (c: Context, look: Look, you?: string): Summary => {
     return { id: m.conversation, title: look.titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(now ? { state: now.state, cwd: now.cwd } : {}), ...(m.conversation === you ? { you: true } : {}) };
   });
   const sharedCwd = sharedCwdOf(conversations, look.dirKey);
-  return { id: c.id, name: c.name, goal: c.goal, state: c.state, conversations, ...(sharedCwd.length ? { sharedCwd } : {}), docs: c.refs.map((r) => ({ id: r.id, title: r.title })), progress: c.progress, tasks: c.tasks };
+  const docs = c.refs.filter((r) => r.kind === 'doc').map((r) => ({ id: r.id, title: r.title }));
+  const links = c.refs.filter((r) => r.kind === 'link').map((r): LinkSummary => ({ id: r.id, title: r.title, url: String(r.intent.target), ...(r.owner ? { owner: r.owner } : {}) }));
+  return { id: c.id, name: c.name, goal: c.goal, state: c.state, conversations, ...(sharedCwd.length ? { sharedCwd } : {}), docs, links, progress: c.progress, tasks: c.tasks, ...notesSummary(c.notes) };
 };
 
 /** id の会話と同じ作業フォルダで動く、ほかの会話の id。 */
@@ -70,5 +79,8 @@ export const summaryText = (s: Summary): string => {
     ...(sharing.length ? [`同じ作業フォルダで動いている会話: ${sharing.map((id) => nameOf(titles.get(id), id)).join('、')}。同じファイルを同時に書くと上書きになるので、書くファイルを分けてください。`] : []),
     ...section(`終わっていないタスク（完了 ${s.progress.completed}/${s.progress.total}）`, open.map((t) => `${oneLine(t.title)}（task: ${t.id}）、${TASK_STATE[t.state]}${t.assignee ? `、担当 ${nameOf(titles.get(t.assignee), t.assignee)}` : ''}`)),
     ...section('資料', s.docs.map((d) => oneLine(d.title))),
+    ...section('外の参照', s.links.map((l) => `${oneLine(l.title)} ${l.url}${l.owner ? `、担当 ${nameOf(titles.get(l.owner), l.owner)}` : ''}`)),
+    ...section('決めたこと', s.decisions.map((n) => oneLine(n.text))),
+    ...section('メモ', s.notes.map((n) => oneLine(n.text))),
   ].join('\n');
 };

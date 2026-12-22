@@ -1,6 +1,7 @@
 // MCP（Streamable HTTP）の入口。ツールは durun-os 1 つで、命令は commands.ts の決まりで呼び分ける。応答はどれも 1 回の JSON で返す。
 import type { ServerResponse } from 'node:http';
 import { type Caller, type Command, createRegistry, DURUN_OS_TOOL, text } from './commands.ts';
+import { NOTE_INSTRUCTIONS } from './contextNotes.ts';
 
 const FALLBACK_PROTOCOL = '2025-06-18';
 const INVALID_REQUEST = -32600;
@@ -39,7 +40,7 @@ export const createMcp = (source: () => Command[]) => {
     switch (msg.method) {
       case 'initialize': {
         const protocolVersion = typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : FALLBACK_PROTOCOL;
-        return send(res, { id: msg.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'durun-os', version: '0.0.0' }, instructions: INSTRUCTIONS } });
+        return send(res, { id: msg.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'durun-os', version: '0.0.0' }, instructions: caller?.conversation ? `${INSTRUCTIONS}${NOTE_INSTRUCTIONS}` : INSTRUCTIONS } });
       }
       case 'ping':
         return send(res, { id: msg.id, result: {} });

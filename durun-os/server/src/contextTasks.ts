@@ -24,7 +24,7 @@ export const parseTasks = (value: unknown): TaskInput[] => {
   });
 };
 
-type Plan = { inputs: TaskInput[]; context: string; current: TaskRow[]; refs: string[]; members: string[]; actor: string | undefined; newId: () => string };
+type Plan = { inputs: TaskInput[]; context: string; current: TaskRow[]; refs: string[]; members: string[]; actor: string | undefined; newId: () => string; /** 参照の担当がほかの会話なら、その会話。 */ heldBy: (ref: string) => string | undefined };
 
 /** 親か待ち先をたどって自分に戻る並びは、木に描けず、いつまでも始められないので断る。 */
 const loops = (rows: Map<string, TaskRow>, from: string, next: (t: TaskRow) => string[]): boolean => {
@@ -51,7 +51,7 @@ const merge = (base: TaskRow, input: TaskInput): TaskRow => {
 };
 
 /** 書く行を作る。指す先の確かめは、同じ呼び出しで変える分を当てた後の列に対してする。 */
-export const planTasks = ({ inputs, context, current, refs, members, actor, newId }: Plan): TaskRow[] => {
+export const planTasks = ({ inputs, context, current, refs, members, actor, newId, heldBy }: Plan): TaskRow[] => {
   const rows = new Map(current.map((t) => [t.id, t]));
   const changed = new Set<string>();
   for (const input of inputs) {
@@ -61,6 +61,9 @@ export const planTasks = ({ inputs, context, current, refs, members, actor, newI
     if (actor && known?.assignee && known.assignee !== actor && row.assignee !== known.assignee) throw new Error(`タスク「${known.title}」は会話 ${known.assignee} が担当しています。担当は変えられません`);
     if (row.assignee && row.assignee !== known?.assignee && !members.includes(row.assignee)) throw new Error(`会話 ${row.assignee} はこのコンテキストにいません`);
     if (row.ref && row.ref !== known?.ref && !refs.includes(row.ref)) throw new Error(`このコンテキストに資料 ${row.ref} はありません`);
+    const starts = row.state === 'in_progress' && (known?.state !== 'in_progress' || known.ref !== row.ref);
+    const holder = starts && row.ref ? heldBy(row.ref) : undefined;
+    if (holder) throw new Error(`タスク「${row.title}」の外の参照は会話 ${holder} が担当しています。進行中にはせず、担当の会話へ context tell で伝えてください`);
     rows.set(row.id, row);
     changed.add(row.id);
   }

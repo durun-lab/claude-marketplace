@@ -3,9 +3,10 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Context, ContextDoc, ContextId, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
+import type { Context, ContextDoc, ContextId, ContextNote, ContextNoteKind, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
 import type { ConversationId, Sender } from '@durun-os/sdk/sessions';
 import { type Bus, OS_SOURCE } from './bus.ts';
+import { createContextLinks, ownedElsewhere } from './contextLinks.ts';
 import type { ContextRow, ContextStore, MemberRow, RefRow, TaskRow } from './contextStore.ts';
 import { planTasks, type TaskInput } from './contextTasks.ts';
 
@@ -52,7 +53,7 @@ export const createContexts = (opts: Options) => {
   const read = (id: ContextId): Context | undefined => {
     const row = store.get(id);
     if (!row) return undefined;
-    return { ...summaryOf(row), goal: row.goal, members: store.members(id).map(strip), refs: store.refs(id).map(strip), tasks: store.tasks(id).map(strip) };
+    return { ...summaryOf(row), goal: row.goal, members: store.members(id).map(strip), refs: store.refs(id).map(strip), tasks: store.tasks(id).map(strip), notes: store.notes(id).map(strip) };
   };
   const list = (): ContextSummary[] => store.all().map(summaryOf);
 
@@ -131,7 +132,9 @@ export const createContexts = (opts: Options) => {
   /** タスクを足す・変える。1 つでも断る理由があれば、どれも書かない。actor は書く会話で、人間の操作では省く。 */
   const setTasks = (context: ContextId, inputs: TaskInput[], actor?: ConversationId): ContextTask[] => {
     if (!store.get(context)) throw new Error(`コンテキスト ${context} はありません`);
-    const rows = planTasks({ inputs, context, current: store.tasks(context), refs: store.refs(context).map((r) => r.id), members: store.members(context).map((m) => m.conversation), actor, newId });
+    const refs = store.refs(context);
+    const members = store.members(context);
+    const rows = planTasks({ inputs, context, current: store.tasks(context), refs: refs.map((r) => r.id), members: members.map((m) => m.conversation), actor, newId, heldBy: ownedElsewhere(refs, members, actor) });
     return writeTasks(context, rows);
   };
 
@@ -144,7 +147,18 @@ export const createContexts = (opts: Options) => {
     return writeTasks(context, [{ ...row, assignee: conversation }])[0] as ContextTask;
   };
 
+  /** メモか決めたことを書き足す。 */
+  const addNote = (context: ContextId, n: { kind: ContextNoteKind; text: string; by: Sender }): ContextNote => {
+    if (!store.get(context)) throw new Error(`コンテキスト ${context} はありません`);
+    const note: ContextNote = { id: newId(), kind: n.kind, text: n.text, by: n.by, at: now() };
+    store.addNote({ context, ...note });
+    publish(context, { notes: { append: [note] } });
+    return note;
+  };
+
   return {
+    ...createContextLinks({ store, publish, now, newId }),
+    addNote,
     setTasks,
     claimTask,
     list,

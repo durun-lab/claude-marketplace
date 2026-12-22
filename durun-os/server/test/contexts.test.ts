@@ -54,6 +54,7 @@ test('会話を始めると、会話 1 つだけのコンテキストができ�
   assert.deepEqual(one.members.map((m) => [m.conversation, m.startedBy.kind]), [[c.id, 'human']]);
   assert.deepEqual(one.refs, []);
   assert.deepEqual(one.tasks, []);
+  assert.deepEqual(one.notes, []);
   assert.deepEqual(summary?.progress, { completed: 0, total: 0 });
   s.service.close();
 });
@@ -107,6 +108,25 @@ test('タスクは差分を流し、起こし直しても項目と並びが残�
     { id: b?.id, title: '子', state: 'pending', parent: a?.id, blockedBy: [a?.id], assignee: c.id },
   ]);
   assert.deepEqual(((await second.call('GET', '/api/host/contexts')).body as ContextSummary[])[0]?.progress, { completed: 1, total: 2 });
+  second.service.close();
+});
+
+test('メモと決めたことは追記の差分を流し、起こし直しても書いた順で残る', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-'));
+  const first = open(dir);
+  const c = await first.start();
+  const id = c.context as string;
+  const a = first.service.contexts.addNote(id, { kind: 'note', text: '気づき\n2 行目', by: { kind: 'agent', id: c.id } });
+  const b = first.service.contexts.addNote(id, { kind: 'decision', text: '決めた', by: { kind: 'human' } });
+  assert.deepEqual(deltas<ContextPatch>(first.got, `context/${id}`).at(-1)?.notes, { append: [b] });
+  assert.ok(first.got.some((m) => m.kind === 'event' && m.name === 'context.changed' && m.resource === `context/${id}`));
+  assert.throws(() => first.service.contexts.addNote('nope', { kind: 'note', text: 't', by: { kind: 'human' } }), /ありません/);
+  first.service.close();
+
+  const second = open(dir);
+  const read = (await second.call('GET', `/api/host/contexts/${id}`)).body as Context;
+  assert.deepEqual(read.notes, [a, b]);
+  assert.deepEqual((second.bus.snapshot(`context/${id}`)?.value as Context).notes, [a, b]);
   second.service.close();
 });
 

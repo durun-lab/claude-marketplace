@@ -51,4 +51,6 @@ await os('context open', { title: '確かめの資料', body: '# 確かめの資
 const [first] = JSON.parse(await os('context set-tasks', { tasks: [{ title: '確かめのタスク' }] }));
 await os('context set-tasks', { tasks: [{ title: '子のタスク', parent: first.id, state: 'completed' }] });
 await os('context claim-task', { task: first.id });
+await os('context note', { text: '確かめのメモ' });
+await os('context note', { text: '確かめの決めたこと', kind: 'decision' });
 await os('context show');
