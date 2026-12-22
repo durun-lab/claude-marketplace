@@ -2,8 +2,9 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
+import { HandedOver, useFollowHandover } from './handover.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
-import { ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
+import { nextOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
 import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
 import './style.css';
@@ -14,10 +15,10 @@ const SETTINGS: readonly SettingSchema[] = [
   { key: 'session-chat.permissionMode', type: 'enum', title: '権限', help: '新しい会話の既定の権限モード。', default: 'default', options: PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, description: m.description })) },
 ];
 
-const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon: '💬', capabilities: ['sessions', 'sessions.control', 'storage', 'settings', 'open'], stateVersion: 2, defaultSize: [720, 600], settings: SETTINGS });
+const manifest = defineApp({ id: 'session-chat', title: 'セッション', icon: '💬', capabilities: ['sessions', 'sessions.control', 'storage', 'settings', 'open', 'contexts', 'contexts.control'], stateVersion: 3, defaultSize: [720, 600], settings: SETTINGS });
 
-/** 新しい会話の作業フォルダを、次に開いたときも出す。 */
-type ChatState = { cwd: string };
+/** cwd は新しい会話の作業フォルダ。live は、引き継ぐ前からこの葉が出していた会話。 */
+type ChatState = { cwd: string; live?: string };
 type Ctx = AppContext<typeof manifest, ChatState>;
 
 /** 末尾に付いている間は新しい項目に追従し、上へ読み進めている間は動かさない。 */
@@ -30,7 +31,7 @@ const ConversationList = ({ list, selected, onSelect }: { list: Conversation[]; 
       <div key={c.id} class="ui-list-item session-chat-row" role="option" aria-selected={c.id === selected} onPointerDown={() => onSelect(c)}>
         <span class="session-chat-rowtitle">{c.title}</span>
         <span class="session-chat-rowmeta">
-          {stateLabel(c)} · {ownerLabel(c)}
+          {nextOf(list, c.id) ? '引き継ぎ済み' : stateLabel(c)} · {ownerLabel(c)}
         </span>
       </div>
     ))}
@@ -77,17 +78,19 @@ const Log = ({ ctx, id }: { ctx: Ctx; id: string }) => {
   );
 };
 
-const Pane = ({ ctx, c }: { ctx: Ctx; c: Conversation }) => {
+type PaneProps = { ctx: Ctx; c: Conversation; next: Conversation | undefined; choose: (c: Conversation) => void; draft: { current: string } };
+
+const Pane = ({ ctx, c, next, choose, draft }: PaneProps) => {
   const [error, setError] = useState('');
   const accounts = useAccounts(ctx.host.sessions);
   return (
     <>
       <Head c={c} accounts={accounts} />
-      <Ops c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} />
+      <Ops c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} id={c.id} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
-      <Composer c={c} sessions={ctx.host.sessions} />
+      {next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer c={c} sessions={ctx.host.sessions} draft={draft} />}
     </>
   );
 };
@@ -106,16 +109,28 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
     intent.current = next;
     ctx.setIntent(next);
   };
-  const choose = (c: Conversation): void => {
+  const draft = useRef('');
+  const saved = useRef<ChatState>(ctx.state ?? { cwd: '' });
+  const save = (patch: Partial<ChatState>): void => {
+    saved.current = { ...saved.current, ...patch };
+    ctx.host.storage.save(saved.current);
+  };
+  const show = (c: Conversation): void => {
     setSelected(c.id);
     point(c);
   };
+  const choose = (c: Conversation): void => {
+    // 書きかけは、書いていた会話に宛てたものなので、人間が選び替えた会話には持ち込まない。
+    draft.current = '';
+    show(c);
+  };
   const start = (opts: StartOptions): void => {
     if (!cwd.trim()) return;
-    ctx.host.storage.save({ cwd });
+    save({ cwd });
     ctx.host.sessions.start(opts).then(choose, (e: Error) => setStartError(e.message));
   };
   const conversation = list.find((c) => c.id === selected);
+  useFollowHandover({ list, shown: selected, live: saved.current.live, keep: (live) => save({ live }), show });
   // 開き直した葉の Intent にコンテキストが無ければ、一覧が届いたときに書き足す。
   useEffect(() => {
     if (conversation) point(conversation);
@@ -126,7 +141,7 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
         <NewConversation cwd={cwd} setCwd={setCwd} onStart={start} error={startError} settings={ctx.host.settings} accounts={accounts} />
         <ConversationList list={list} selected={selected} onSelect={choose} />
       </div>
-      <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
+      <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} next={nextOf(list, conversation.id)} choose={choose} draft={draft} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
     </div>
   );
 };
@@ -143,6 +158,6 @@ export const sessionChatApp: AppModule<typeof manifest, ChatState> = {
     );
     return { suspend: () => undefined, dispose: () => render(null, el) };
   },
-  // 版 1 は保存値を持たなかった。
-  migrate: () => undefined,
+  // 版 1 は保存値を持たず、版 2 は cwd だけを持つ。
+  migrate: (old, from) => (from === 2 ? { cwd: (old as { cwd: string }).cwd } : undefined),
 };

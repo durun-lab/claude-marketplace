@@ -116,7 +116,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
         <Closed ctx={ctx} id={context.id} fail={setError} done={() => setSelected(own)} />
       ) : context ? (
         <>
-          <Conversations sessions={ctx.host.sessions} members={context.members} />
+          <Conversations ctx={ctx} members={context.members} fail={setError} />
           <Tasks context={context} titles={titles} />
           <Docs ctx={ctx} context={context} />
           <Links context={context} titles={titles} open={ctx.host.open} />

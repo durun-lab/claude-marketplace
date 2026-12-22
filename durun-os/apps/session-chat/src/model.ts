@@ -94,6 +94,21 @@ export const startOptions = (f: StartForm): StartOptions => ({
   ...(f.account && f.account !== 'default' ? { account: f.account } : {}),
 });
 
+/** 引き継いだ次の会話。次の会話の origin が前の会話を指す。引き継いでいなければ undefined。 */
+export const nextOf = (list: Conversation[], id: string): Conversation | undefined => list.find((c) => c.origin?.kind === 'handover' && c.origin.conversation === id);
+
+/**
+ * 葉に出している会話が引き継がれたときの替わり先。live は、引き継ぐ前からこの葉が出していた会話。
+ * 引き継いだ後に人間が開いた会話は live にならないので、替えずに履歴を読ませる。
+ */
+export const followHandover = (list: Conversation[], shown: string, live: string | undefined): { live: string | undefined; show?: Conversation } => {
+  if (!list.some((c) => c.id === shown)) return { live };
+  let last: Conversation | undefined;
+  for (let next = nextOf(list, shown); next; next = nextOf(list, next.id)) last = next;
+  if (!last) return { live: shown };
+  return live === shown ? { live: last.id, show: last } : { live };
+};
+
 /** できない操作の理由。できるなら undefined。 */
 export const whyNot = (c: Conversation, op: Op): string | undefined => {
   const v = c.can[op];

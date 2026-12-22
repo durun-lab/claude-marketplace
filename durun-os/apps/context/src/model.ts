@@ -21,6 +21,7 @@ export const applyContext = (c: Context, p: ContextPatch): Context => ({
   refs: applyRows(c.refs, p.refs, (r) => r.id),
   tasks: applyRows(c.tasks, p.tasks, (t) => t.id),
   notes: p.notes ? [...c.notes, ...p.notes.append] : c.notes,
+  handovers: p.handovers ? [...c.handovers, ...p.handovers.append] : c.handovers,
 });
 
 /** 選ぶ欄の並び。閉じたコンテキストは後ろにまとめ、名前に印を添える。 */

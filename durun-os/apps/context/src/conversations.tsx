@@ -1,9 +1,12 @@
-// 会話の欄。コンテキストに属する会話の題名、状態、残量を並べる。残量は表示だけに使う。
+// 会話の欄。コンテキストに属する会話の題名、状態、残量を並べ、引き継ぎ済みの会話は下に分ける。残量は表示だけに使う。
 import { useEffect, useState } from 'preact/hooks';
-import { type ContextMember, type Conversation, GroupBox, type SessionsHost } from '@durun-os/sdk';
+import { type ContextMember, type Conversation, GroupBox } from '@durun-os/sdk';
 import { applyConversations, rowsOf } from './conversationsModel.ts';
+import { HandedOver, HandoverButton } from './handover.tsx';
+import type { Ctx } from './index.tsx';
 
-export const Conversations = ({ sessions, members }: { sessions: SessionsHost; members: ContextMember[] }) => {
+export const Conversations = ({ ctx, members, fail }: { ctx: Ctx; members: ContextMember[]; fail: (message: string) => void }) => {
+  const { sessions } = ctx.host;
   const [list, setList] = useState<Conversation[]>([]);
   useEffect(() => sessions.watch({ snapshot: setList, delta: (p) => setList((l) => applyConversations(l, p)) }), []);
   const rows = rowsOf(members, list);
@@ -18,6 +21,7 @@ export const Conversations = ({ sessions, members }: { sessions: SessionsHost; m
                   <th scope="col">題名</th>
                   <th scope="col">状態</th>
                   <th scope="col">残量</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -26,9 +30,13 @@ export const Conversations = ({ sessions, members }: { sessions: SessionsHost; m
                     <td title={r.title}>{r.title}</td>
                     <td>{r.state}</td>
                     <td title={r.remaining?.detail}>{r.remaining?.percent}</td>
+                    <td>
+                      <HandoverButton ctx={ctx} row={r} fail={fail} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
+              <HandedOver ctx={ctx} members={members} list={list} />
             </table>
           </div>
         ) : (

@@ -3,6 +3,7 @@ import { type Account, Button, type Conversation, Select, type SettingsHost, typ
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { QuestionForm } from './ask.tsx';
+import { HANDOVER_HELP } from './handover.tsx';
 import type { Sessions } from './hooks.ts';
 import { accountLabel, hookDetail, hookLabel, MODEL_ALIASES, MODEL_OTHER, modelChoice, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
@@ -34,10 +35,10 @@ export const Head = ({ c, accounts }: { c: Conversation; accounts: Account[] }) 
   );
 };
 
-export const Ops = ({ c, sessions, fail, review }: { c: Conversation; sessions: Sessions; fail: Fail; review: () => void }) => {
-  const op = (id: string, label: string, name: Parameters<typeof whyNot>[1], run: () => Promise<unknown>): ToolItem => {
+export const Ops = ({ c, sessions, fail, review, handover }: { c: Conversation; sessions: Sessions; fail: Fail; review: () => void; handover: () => Promise<unknown> }) => {
+  const op = (id: string, label: string, name: Parameters<typeof whyNot>[1], run: () => Promise<unknown>, help = label): ToolItem => {
     const no = whyNot(c, name);
-    return { id, label, title: no ?? label, disabled: no !== undefined, onClick: () => guarded(fail, run) };
+    return { id, label, title: no ?? help, disabled: no !== undefined, onClick: () => guarded(fail, run) };
   };
   return (
     <Toolbar
@@ -51,6 +52,7 @@ export const Ops = ({ c, sessions, fail, review }: { c: Conversation; sessions: 
         op('compact', '圧縮', 'compact', () => sessions.compact(c.id)),
         op('clear', 'クリア', 'clear', () => sessions.clear(c.id)),
         op('fork', '分岐', 'fork', () => sessions.fork(c.id)),
+        op('handover', '引き継ぐ', 'handover', handover, HANDOVER_HELP),
         'sep',
         op('adopt', '引き取る', 'adopt', () => sessions.adopt(c.id)),
         op('releaseTerminal', 'durun-os の端末で続ける', 'release', () => sessions.release(c.id, { to: 'terminal' })),
@@ -85,9 +87,10 @@ export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: 
   );
 };
 
-/** can.send が偽なら入力欄を出さず、理由だけを出す。 */
-export const Composer = ({ c, sessions }: { c: Conversation; sessions: Sessions }) => {
-  const [text, setText] = useState('');
+/** can.send が偽なら入力欄を出さず、理由だけを出す。draft は書きかけの置き場所で、葉が次の会話に替わっても文を残す。 */
+export const Composer = ({ c, sessions, draft }: { c: Conversation; sessions: Sessions; draft: { current: string } }) => {
+  const [text, setText] = useState(draft.current);
+  useEffect(() => void (draft.current = text), [text]);
   const [error, setError] = useState('');
   const no = whyNot(c, 'send');
   if (no !== undefined) return <div class="session-chat-nosend">{no}</div>;

@@ -44,5 +44,7 @@
 .session-chat-askrow { display: flex; justify-content: flex-end; }
 .session-chat-composer { display: flex; flex-direction: column; gap: 3px; padding: 4px; border-top: 1px solid var(--sep-dark); }
 .session-chat-composer-row { display: flex; align-items: center; gap: 4px; }
+.session-chat-handed { display: flex; align-items: center; gap: 6px; }
+.session-chat-handed > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .session-chat-nosend { padding: 6px; border-top: 1px solid var(--sep-dark); color: var(--text-disabled); }
 .session-chat-error { flex: 1; color: #c00; }
