@@ -3,6 +3,7 @@
 import type { Intent } from '@durun-os/sdk';
 import type { HistoryPage, Item, PageOptions } from '@durun-os/sdk/sessions';
 import { type Caller, type Command, text, type ToolResult } from './commands.ts';
+import { parseLink } from './contextLinks.ts';
 import type { Contexts } from './contexts.ts';
 import { notesSummary, parseNote } from './contextNotes.ts';
 import { parseTasks } from './contextTasks.ts';
@@ -81,7 +82,8 @@ const show =
       goal: c.goal,
       state: c.state,
       conversations: c.members.map((m) => ({ id: m.conversation, title: titleOf(m.conversation), ...(m.role ? { role: m.role } : {}), ...(m.conversation === caller.conversation ? { you: true } : {}) })),
-      docs: c.refs.map((r) => ({ id: r.id, title: r.title })),
+      docs: c.refs.filter((r) => r.kind === 'doc').map((r) => ({ id: r.id, title: r.title })),
+      links: c.refs.filter((r) => r.kind === 'link').map((r) => ({ id: r.id, title: r.title, url: r.intent.target, ...(r.owner ? { owner: r.owner } : {}) })),
       progress: c.progress,
       tasks: c.tasks,
       ...notesSummary(c.notes),
@@ -127,6 +129,11 @@ const claimTask = ({ contexts }: Deps) =>
     return contexts.claimTask(own.context, task, own.conversation);
   });
 
+const link = ({ contexts }: Deps) =>
+  write(contexts, (own, args) => {
+    const { ref, added } = contexts.link(own.context, { ...parseLink(args), conversation: own.conversation });
+    return { id: ref.id, title: ref.title, url: ref.intent.target, ...(ref.owner ? { owner: ref.owner } : {}), added };
+  });
 const note = ({ contexts }: Deps) => write(contexts, (own, args) => contexts.addNote(own.context, { ...parseNote(args), by: { kind: 'agent', id: own.conversation } }));
 
 export const contextCommands = (deps: Deps): Command[] => [
@@ -139,7 +146,7 @@ export const contextCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'show',
-    summary: 'コンテキストの要約（名前、目的、会話、資料の題名、タスク、決めたこと、メモ）を JSON で返す。ほかのコンテキストも読める',
+    summary: 'コンテキストの要約（名前、目的、会話、資料の題名、外の参照の題名と URL と担当、タスク、決めたこと、メモ）を JSON で返す。ほかのコンテキストも読める',
     args: { context: 'コンテキストの id。省くと自分の会話のコンテキスト' },
     run: show(deps),
   },
@@ -163,11 +170,22 @@ export const contextCommands = (deps: Deps): Command[] => [
   },
   {
     scope: CONTEXT_SCOPE,
+    verb: 'link',
+    summary: '外の参照（PR・JIRA・URL）をコンテキストに足し、担当を取る。同じ URL がすでにあれば、担当が空のときだけ取り、ほかの会話が担当なら断る。担当でない会話は、その参照のタスクを進行中にできない（担当が始めた会話はできる）',
+    args: {
+      url: 'http か https の URL',
+      title: '題名。新しく足すときは要る。すでにある URL では変えない',
+      claim: '担当を取るか。省くと取る。false なら参照を足すだけ',
+    },
+    run: link(deps),
+  },
+  {
+    scope: CONTEXT_SCOPE,
     verb: 'set-tasks',
     summary: '自分のコンテキストのタスクを足す・変える。書いたタスクを id つきの JSON で返す',
     args: {
       tasks:
-        'タスクの配列。id が無ければ足し（title が要る）、あれば渡した項目だけを変える。項目は title、state（pending・in_progress・completed）、parent（親のタスクの id）、blockedBy（先に終わるのを待つタスクの id の配列）、ref（資料の id）、assignee（担当の会話の id。ほかの会話の担当は変えられない）。parent・ref・assignee は空文字、blockedBy は空の配列で外す',
+        'タスクの配列。id が無ければ足し（title が要る）、あれば渡した項目だけを変える。項目は title、state（pending・in_progress・completed）、parent（親のタスクの id）、blockedBy（先に終わるのを待つタスクの id の配列）、ref（資料か外の参照の id）、assignee（担当の会話の id。ほかの会話の担当は変えられない）。parent・ref・assignee は空文字、blockedBy は空の配列で外す',
     },
     run: setTasks(deps),
   },

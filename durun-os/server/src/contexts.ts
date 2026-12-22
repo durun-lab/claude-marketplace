@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Context, ContextDoc, ContextId, ContextNote, ContextNoteKind, ContextPatch, ContextRef, ContextsPatch, ContextSummary, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
 import type { ConversationId, Sender } from '@durun-os/sdk/sessions';
 import { type Bus, OS_SOURCE } from './bus.ts';
+import { createContextLinks, ownedElsewhere } from './contextLinks.ts';
 import type { ContextRow, ContextStore, MemberRow, RefRow, TaskRow } from './contextStore.ts';
 import { planTasks, type TaskInput } from './contextTasks.ts';
 
@@ -131,7 +132,9 @@ export const createContexts = (opts: Options) => {
   /** タスクを足す・変える。1 つでも断る理由があれば、どれも書かない。actor は書く会話で、人間の操作では省く。 */
   const setTasks = (context: ContextId, inputs: TaskInput[], actor?: ConversationId): ContextTask[] => {
     if (!store.get(context)) throw new Error(`コンテキスト ${context} はありません`);
-    const rows = planTasks({ inputs, context, current: store.tasks(context), refs: store.refs(context).map((r) => r.id), members: store.members(context).map((m) => m.conversation), actor, newId });
+    const refs = store.refs(context);
+    const members = store.members(context);
+    const rows = planTasks({ inputs, context, current: store.tasks(context), refs: refs.map((r) => r.id), members: members.map((m) => m.conversation), actor, newId, heldBy: ownedElsewhere(refs, members, actor) });
     return writeTasks(context, rows);
   };
 
@@ -154,6 +157,7 @@ export const createContexts = (opts: Options) => {
   };
 
   return {
+    ...createContextLinks({ store, publish, now, newId }),
     addNote,
     setTasks,
     claimTask,

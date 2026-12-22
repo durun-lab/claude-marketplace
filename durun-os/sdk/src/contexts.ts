@@ -1,5 +1,5 @@
 // コンテキスト（1 つの仕事に属する会話・資料・タスクを束ねる単位）の契約。設計は docs/context.md。
-// サーバーもこの型を読む（型だけ）。外の参照・引き継ぎの記録は、それぞれの単位で足す。
+// サーバーもこの型を読む（型だけ）。引き継ぎの記録は、その単位で足す。
 import type { Intent } from './index.ts';
 import type { ConversationId, ResourceWatcher, Sender } from './sessions.ts';
 
@@ -24,8 +24,20 @@ export type ContextMember = { conversation: ConversationId; role?: string; start
 /** 資料の葉の Intent。target は資料の id。資料を出すアプリの id が type になる。 */
 export type DocIntent = Intent & { type: 'doc'; target: ContextRefId; context: ContextId };
 
-/** 資料。持ち主はコンテキストで、足した会話ではない。葉を閉じても残り、intent で開き直す。 */
-export type ContextRef = { id: ContextRefId; kind: 'doc'; intent: DocIntent; title: string; addedBy: Sender; addedAt: number };
+/** 外の参照を開く葉の Intent。target は URL で、アプリ「ブラウザ」が開く。 */
+export type LinkIntent = Intent & { type: 'browser'; target: string; context: ContextId };
+
+/** 資料（doc）と外の参照（link）。持ち主はコンテキストで、足した会話ではない。葉を閉じても残り、intent で開き直す。 */
+export type ContextRef = {
+  id: ContextRefId;
+  kind: 'doc' | 'link';
+  intent: Intent;
+  title: string;
+  /** 外の参照の担当の会話。ほかの会話は、空のときだけ取れる。 */
+  owner?: ConversationId;
+  addedBy: Sender;
+  addedAt: number;
+};
 
 export type ContextTaskState = 'pending' | 'in_progress' | 'completed';
 /** 会話どうしが分け持つ仕事の 1 つ。parent で木になり、blockedBy は先に終わるのを待つタスク。 */
