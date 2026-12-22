@@ -166,3 +166,9 @@ export const cloneSubtree = (doc: LayoutDoc, id: string, newId: NewId): { doc: L
   }
   return { doc: { ...doc, nodes }, id: swap(id) };
 };
+
+/** 会話を開くアプリ。会話の葉が 1 つも無いときに、通知から開く先でもある。 */
+export const CONVERSATION_APP = 'session-chat';
+
+/** その会話を出している葉か。「差分」のように、別のアプリも会話の id を Intent の target に持つので、アプリまで照らす。 */
+export const showsConversation = (n: LayoutNode | undefined, id: string): boolean => n?.kind === 'leaf' && n.app === CONVERSATION_APP && n.intent.target === id;

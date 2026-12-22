@@ -2,7 +2,7 @@
 // 知らせの出どころは会話の持ち主（サーバー）で、葉は休んでいても開いていなくてもよい（端末のベルと Slack の通知と同じ向き）。
 import type { AttentionItem, AttentionKind, AttentionList, Conversation, ConversationId, Intent, ReviewRequest } from '@durun-os/sdk';
 import { activeWorkspace, frontLeaves } from './layout.ts';
-import { outerOf, parentOf, subtreeIds, workspaceOf } from './tree.ts';
+import { CONVERSATION_APP, outerOf, parentOf, showsConversation, subtreeIds, workspaceOf } from './tree.ts';
 import type { FreeProps, LayoutAction, LayoutDoc } from './types.ts';
 
 /** 葉の印。state は今の様子、alert は知らせたのにまだ見ていないこと（Windows の FlashWindowEx の FLASHW_TIMERNOFG と同じく、見るまで残す）。 */
@@ -17,8 +17,7 @@ export type AttentionSummary = { working: number; waiting: number; alert: number
 export type AttentionView = { marks: Marks; list: AttentionList };
 export const emptyAttention = (): AttentionView => ({ marks: {}, list: { needs: [], working: [] } });
 
-/** 会話を開くアプリ。会話の葉が 1 つも無いときに、通知から開く先。 */
-export const CONVERSATION_APP = 'session-chat';
+export { CONVERSATION_APP };
 /** 会話の差分を見せるアプリ。target は会話と同じく会話の id。 */
 export const REVIEW_APP = 'review';
 /** 要対応を並べるアプリ。タスクバーの件数から開く先。 */
@@ -28,9 +27,9 @@ export const conversationIntent = (c: Pick<Conversation, 'id' | 'context'>): Int
 
 export const reviewIntent = (c: Pick<Conversation, 'id' | 'context'>): Intent => ({ ...conversationIntent(c), type: REVIEW_APP });
 
-/** その会話を出している葉。会話の葉と、その会話の差分の葉がある。会話の id は durun-os が振る一意の値なので、Intent の target と照らせば足りる。 */
+/** その会話を出している葉。返答を読み、確認に答えられる会話のアプリの葉だけで、同じ会話を指す「差分」の葉は入らない。 */
 export const leavesShowing = (doc: LayoutDoc, id: ConversationId): string[] =>
-  Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && n.intent.target === id ? [n.id] : []));
+  Object.values(doc.nodes).flatMap((n) => (showsConversation(n, id) ? [n.id] : []));
 
 /** 待っているものの鍵。見るだけの会話は pending を持たないので、状態の waiting を 1 つの鍵にする。 */
 const waitingKeys = (c: Conversation): string[] => (c.pending.length ? c.pending.map((p) => p.id) : c.state === 'waiting' ? ['waiting'] : []);
@@ -100,16 +99,15 @@ const nearest = (doc: LayoutDoc, leaves: string[]): string | undefined => {
   return leaves.find((l) => front.includes(l)) ?? leaves[0];
 };
 
-const isReview = (doc: LayoutDoc, leaf: string): boolean => {
-  const n = doc.nodes[leaf];
-  return n?.kind === 'leaf' && n.app === REVIEW_APP;
-};
+/** 知らせから飛ぶ先の葉。 */
+export const targetLeaf = (doc: LayoutDoc, id: ConversationId): string | undefined => nearest(doc, leavesShowing(doc, id));
 
-/** 知らせから飛ぶ先の葉。差分の葉では答えも発言もできないので選ばない。 */
-export const targetLeaf = (doc: LayoutDoc, id: ConversationId): string | undefined => nearest(doc, leavesShowing(doc, id).filter((l) => !isReview(doc, l)));
+/** その会話の差分を出している葉。 */
+const reviewLeaves = (doc: LayoutDoc, id: ConversationId): string[] =>
+  Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && n.app === REVIEW_APP && n.intent.target === id ? [n.id] : []));
 
 /** 頼まれたレビューから飛ぶ先の、その会話の差分の葉。 */
-export const reviewLeaf = (doc: LayoutDoc, id: ConversationId): string | undefined => nearest(doc, leavesShowing(doc, id).filter((l) => isReview(doc, l)));
+export const reviewLeaf = (doc: LayoutDoc, id: ConversationId): string | undefined => nearest(doc, reviewLeaves(doc, id));
 
 /** タスクバーの件数から飛ぶ先の、要対応の葉。 */
 export const inboxLeaf = (doc: LayoutDoc): string | undefined => nearest(doc, Object.values(doc.nodes).flatMap((n) => (n.kind === 'leaf' && n.app === INBOX_APP ? [n.id] : [])));
@@ -144,7 +142,8 @@ type Options = {
 export const createAttention = (opts: Options) => {
   let convs = new Map<ConversationId, Conversation>();
   let replaced = new Set<ConversationId>();
-  const alerts = new Map<ConversationId, { kind: AttentionKind; at: number }>();
+  /** byReview は、レビューの頼みとして知らせたもの。差分の葉を見れば用が足りる。 */
+  const alerts = new Map<ConversationId, { kind: AttentionKind; at: number; byReview: boolean }>();
   let reviews = new Map<ConversationId, ReviewRequest>();
   let reviewsLoaded = false;
   /** このターンでレビューの頼みを知らせた会話。続くターンの終わりは、同じことを 2 度知らせないために OS の通知を出さない。 */
@@ -155,7 +154,7 @@ export const createAttention = (opts: Options) => {
   let last = '';
 
   const relevant = (c: Conversation): boolean => !c.place && !replaced.has(c.id) && (c.ownership === 'owned' || (!!doc && leavesShowing(doc, c.id).length > 0));
-  const seen = (id: ConversationId): boolean => !!doc && leavesShowing(doc, id).some(looking);
+  const seen = (id: ConversationId, byReview: boolean): boolean => !!doc && [...leavesShowing(doc, id), ...(byReview ? reviewLeaves(doc, id) : [])].some(looking);
 
   const kindOf = (c: Conversation): AttentionKind | undefined => {
     const told = alerts.get(c.id)?.kind;
@@ -165,8 +164,9 @@ export const createAttention = (opts: Options) => {
   };
 
   const tell = (c: Conversation, kind: AttentionKind, at: number, quiet = false): void => {
-    const looked = seen(c.id);
-    if (!looked) alerts.set(c.id, { kind, at });
+    const byReview = kind === 'review' || quiet;
+    const looked = seen(c.id, byReview);
+    if (!looked) alerts.set(c.id, { kind, at, byReview });
     if (!quiet && (mode === 'always' || (mode === 'unseen' && !looked))) opts.notify({ conversation: c.id, kind, ...noticeText(c, kind, reviews.get(c.id)) });
   };
 
@@ -188,6 +188,7 @@ export const createAttention = (opts: Options) => {
       if (state === 'working') running += 1;
       if (kind) needs.push({ ...where, kind, ...noticeText(c, kind, review), at: review?.at ?? told?.at ?? c.updatedAt });
       else if (state) working.push(where);
+      if (told?.byReview) for (const leaf of doc ? reviewLeaves(doc, c.id) : []) marks[leaf] = { alert: true };
       if (!state && !alert) continue;
       for (const leaf of doc ? leavesShowing(doc, c.id) : []) marks[leaf] = { ...(state ? { state } : {}), ...(alert ? { alert } : {}) };
     }
@@ -202,7 +203,7 @@ export const createAttention = (opts: Options) => {
 
   /** 見ている会話の、見ていない印を外す。 */
   const clearSeen = (): void => {
-    for (const id of [...alerts.keys()]) if (seen(id)) alerts.delete(id);
+    for (const [id, a] of [...alerts]) if (seen(id, a.byReview)) alerts.delete(id);
   };
 
   return {

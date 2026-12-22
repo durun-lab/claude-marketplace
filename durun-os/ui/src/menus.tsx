@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 
 export type MenuEntry =
-  | { label: string; onSelect?: () => void; checked?: boolean; radio?: boolean; disabled?: boolean; shortcut?: string; icon?: string; items?: MenuEntry[] }
+  | { label: string; title?: string; onSelect?: () => void; checked?: boolean; radio?: boolean; disabled?: boolean; shortcut?: string; icon?: string; items?: MenuEntry[] }
   | 'sep';
 
 type MenuListProps = {
@@ -26,6 +26,7 @@ export const MenuList = ({ items, openIndex, onPick, onHover }: MenuListProps) =
           key={it.label}
           class={`ui-menu-item${it.checked ? (it.radio ? ' is-radio' : ' is-checked') : ''}${openIndex === i ? ' is-open' : ''}`}
           role="menuitem"
+          title={it.title}
           disabled={it.disabled}
           onPointerEnter={(e) => onHover?.(i, e.currentTarget as HTMLElement)}
           onClick={() => onPick?.(i)}

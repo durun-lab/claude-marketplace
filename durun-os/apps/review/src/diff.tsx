@@ -1,23 +1,24 @@
 // 1 ファイルの差分。GitHub の PR の unified 表示に倣い、行番号を押すとその行の下に指摘の欄を開く。
 import { Button, type DiffLine, type FileDiff, TextArea } from '@durun-os/sdk';
 import { Fragment } from 'preact';
-import { useState } from 'preact/hooks';
-import { anchorKey, anchorOf, type ReviewComment } from './model.ts';
+import { anchorKey, anchorOf, type ReviewComment, startAdd, type Writing, type Writings } from './model.ts';
 
-type Edit = { comments: ReviewComment[]; save: (c: Omit<ReviewComment, 'id'>, id?: string) => void; remove: (id: string) => void };
+type Edit = { comments: ReviewComment[]; save: (c: Omit<ReviewComment, 'id'>, id?: string) => void; remove: (id: string) => void; writings: Writings; write: (w: Writings) => void };
 
 const SIGNS: Record<DiffLine['kind'], string> = { context: ' ', add: '+', del: '-' };
 
-const Editor = ({ initial, onSave, onCancel }: { initial: string; onSave: (body: string) => void; onCancel: () => void }) => {
-  const [body, setBody] = useState(initial);
+/** 書きかけは保存値に置くので、葉を休ませても、ほかのファイルを見て戻っても残る。 */
+const Editor = ({ edit, kind, w }: { edit: Edit; kind: keyof Writings; w: Writing }) => {
+  const close = { ...edit.writings, [kind]: undefined };
+  const { id, ...comment } = w;
   return (
     <div class="review-editor">
-      <TextArea value={body} onInput={setBody} rows={3} />
+      <TextArea value={w.body} onInput={(body) => edit.write({ ...edit.writings, [kind]: { ...w, body } })} rows={3} />
       <div class="review-editor-buttons">
-        <Button compact primary disabled={!body.trim()} onClick={() => onSave(body)}>
-          {initial ? '保存' : '追加'}
+        <Button compact primary disabled={!w.body.trim()} onClick={() => (edit.save(comment, id), edit.write(close))}>
+          {id ? '保存' : '追加'}
         </Button>
-        <Button compact onClick={onCancel}>
+        <Button compact onClick={() => edit.write(close)}>
           取消
         </Button>
       </div>
@@ -25,14 +26,14 @@ const Editor = ({ initial, onSave, onCancel }: { initial: string; onSave: (body:
   );
 };
 
-const CommentBox = ({ c, edit, editing, setEditing }: { c: ReviewComment; edit: Edit; editing: boolean; setEditing: (id: string | undefined) => void }) =>
-  editing ? (
-    <Editor initial={c.body} onSave={(body) => (edit.save({ ...c, body }, c.id), setEditing(undefined))} onCancel={() => setEditing(undefined)} />
+const CommentBox = ({ c, edit }: { c: ReviewComment; edit: Edit }) =>
+  edit.writings.fix?.id === c.id ? (
+    <Editor edit={edit} kind="fix" w={edit.writings.fix} />
   ) : (
     <div class="review-comment">
       <div class="review-comment-body">{c.body}</div>
       <div class="review-editor-buttons">
-        <Button compact onClick={() => setEditing(c.id)}>
+        <Button compact onClick={() => edit.write({ ...edit.writings, fix: c })}>
           直す
         </Button>
         <Button compact onClick={() => edit.remove(c.id)}>
@@ -63,8 +64,8 @@ const Orphans = ({ list, edit }: { list: ReviewComment[]; edit: Edit }) =>
   ) : null;
 
 export const DiffView = ({ diff, edit }: { diff: FileDiff; edit: Edit }) => {
-  const [open, setOpen] = useState<string | undefined>();
-  const [editing, setEditing] = useState<string | undefined>();
+  const { add } = edit.writings;
+  const adding = add && anchorKey(add.path, add.side, add.line);
   const mine = edit.comments.filter((c) => c.path === diff.path);
   const at = new Map<string, ReviewComment[]>();
   for (const c of mine) at.set(anchorKey(c.path, c.side, c.line), [...(at.get(anchorKey(c.path, c.side, c.line)) ?? []), c]);
@@ -76,13 +77,16 @@ export const DiffView = ({ diff, edit }: { diff: FileDiff; edit: Edit }) => {
     const key = a && anchorKey(diff.path, a.side, a.line);
     const here = (key && at.get(key)) || [];
     if (key) shown.add(key);
+    const open = (): void => {
+      if (a) edit.write(startAdd(edit.writings, { path: diff.path, side: a.side, line: a.line, text: l.text }));
+    };
     return (
       <Fragment key={i}>
         <tr class={`review-line review-${l.kind}`}>
-          <td class="review-num" title="指摘を書く" onClick={() => key && setOpen(key)}>
+          <td class="review-num" title="指摘を書く" onClick={open}>
             {l.old ?? ''}
           </td>
-          <td class="review-num" title="指摘を書く" onClick={() => key && setOpen(key)}>
+          <td class="review-num" title="指摘を書く" onClick={open}>
             {l.new ?? ''}
           </td>
           <td class="review-code">
@@ -90,13 +94,13 @@ export const DiffView = ({ diff, edit }: { diff: FileDiff; edit: Edit }) => {
             {l.text}
           </td>
         </tr>
-        {(here.length > 0 || open === key) && a && (
+        {(here.length > 0 || (key && adding === key)) && (
           <tr class="review-thread">
             <td colSpan={3}>
               {here.map((c) => (
-                <CommentBox key={c.id} c={c} edit={edit} editing={editing === c.id} setEditing={setEditing} />
+                <CommentBox key={c.id} c={c} edit={edit} />
               ))}
-              {open === key && <Editor initial="" onSave={(body) => (edit.save({ path: diff.path, side: a.side, line: a.line, text: l.text, body }), setOpen(undefined))} onCancel={() => setOpen(undefined)} />}
+              {add && adding === key && <Editor edit={edit} kind="add" w={add} />}
             </td>
           </tr>
         )}
@@ -114,6 +118,7 @@ export const DiffView = ({ diff, edit }: { diff: FileDiff; edit: Edit }) => {
   return (
     <>
       <Orphans list={mine.filter((c) => !shown.has(anchorKey(c.path, c.side, c.line)))} edit={edit} />
+      {add?.path === diff.path && add.body && adding && !shown.has(adding) && <Editor edit={edit} kind="add" w={add} />}
       <table class="review-table">
         <colgroup>
           <col class="review-col-num" />

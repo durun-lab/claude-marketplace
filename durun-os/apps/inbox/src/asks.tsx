@@ -1,22 +1,45 @@
 // 行の下に出す許可の確認。何を許すのかを読める形で出してから、許すか断るかを選ばせる。後に残る許し方は会話の葉にだけ置く。
 import { Button } from '@durun-os/sdk';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { allowBlock } from './guard.ts';
 import type { Ask } from './permission.ts';
 
-type Props = { ask: Ask; busy: boolean; onAnswer: (allow: boolean) => void };
+type Props = { ask: Ask; busy: boolean; settled: boolean; onAnswer: (allow: boolean) => void };
 
-export const AskLine = ({ ask, busy, onAnswer }: Props) => (
-  <div class="inbox-ask">
-    <details class="inbox-what">
-      <summary title={ask.detail}>
-        <b>{ask.tool}</b> <code>{ask.line}</code>
-      </summary>
-      <pre>{ask.detail}</pre>
-    </details>
-    <Button compact disabled={busy || ask.no !== undefined} title={ask.no} onClick={() => onAnswer(true)}>
-      許す
-    </Button>
-    <Button compact disabled={busy || ask.no !== undefined} title={ask.no} onClick={() => onAnswer(false)}>
-      断る
-    </Button>
-  </div>
-);
+/** 要点が欄に収まらず省略されているか。葉の幅で変わるので、大きさが変わるたびに測る。測るまでは省略とみなす。 */
+const useCut = (line: string) => {
+  const el = useRef<HTMLElement>(null);
+  const [cut, setCut] = useState(true);
+  useLayoutEffect(() => {
+    const target = el.current;
+    if (!target) return undefined;
+    const measure = (): void => setCut(target.scrollWidth > target.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(target);
+    return () => ro.disconnect();
+  }, [line]);
+  return { el, cut };
+};
+
+export const AskLine = ({ ask, busy, settled, onAnswer }: Props) => {
+  const { el, cut } = useCut(ask.line);
+  const [read, setRead] = useState(false);
+  const block = allowBlock({ no: ask.no, hidden: cut && !read, settled });
+  return (
+    <div class="inbox-ask">
+      <details class="inbox-what" onToggle={(e) => e.currentTarget.open && setRead(true)}>
+        <summary ref={el} title={ask.detail}>
+          <b>{ask.tool}</b> <code>{ask.line}</code>
+        </summary>
+        <pre>{ask.detail}</pre>
+      </details>
+      <Button compact disabled={busy || block !== undefined} title={block} onClick={() => onAnswer(true)}>
+        許す
+      </Button>
+      <Button compact disabled={busy || ask.no !== undefined} title={ask.no} onClick={() => onAnswer(false)}>
+        断る
+      </Button>
+    </div>
+  );
+};

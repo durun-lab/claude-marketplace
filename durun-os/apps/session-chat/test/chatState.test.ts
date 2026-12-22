@@ -14,6 +14,9 @@ test('古い版の保存値は、作業フォルダと引き継ぎの追いか�
   assert.deepEqual(migrateState({ cwd: '/w' }, 2), { cwd: '/w' });
   assert.deepEqual(migrateState({ cwd: '/w', live: 'c1' }, 3), { cwd: '/w', live: 'c1' });
   assert.equal(migrateState(undefined, 1), undefined);
+  // ほかのアプリの保存値のように形が違うものは、版の番号が合っても捨てる。
+  assert.equal(migrateState({ items: [], draft: '' }, 2), undefined);
+  assert.equal(migrateState(null, 3), undefined);
 });
 
 test('書きかけは会話ごとに持ち、打ち終わってから 1 回だけ保存する。空にすると消える', () => {

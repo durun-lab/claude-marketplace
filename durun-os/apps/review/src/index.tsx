@@ -6,7 +6,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type ChangedFile, type Conversation, type DiffTarget, defineApp, ListBox, type ReviewRequest, Select, TextInput, Toolbar } from '@durun-os/sdk';
 import { DiffView } from './diff.tsx';
 import { useChangeSet, useConversations, useFileDiff, useSettled } from './hooks.ts';
-import { approveMessage, BASE_LABELS, followRequest, isRange, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, statusMark } from './model.ts';
+import { approveMessage, BASE_LABELS, followRequest, isRange, pickable, RANGE_LABEL, type ReviewComment, reviewMessage, type ReviewState, sendable, statusMark, type Writings } from './model.ts';
 import { ApproveButton, RequestBar, useRequests } from './request.tsx';
 import './style.css';
 
@@ -29,7 +29,7 @@ const fileLabel = (f: ChangedFile, count: number) => (
 
 const Picker = ({ list, choose }: { list: Conversation[]; choose: (id: string) => void }) => (
   <div class="review-pick">
-    <Select value="" options={[{ value: '', label: '（会話を選ぶ）' }, ...list.map((c) => ({ value: c.id, label: c.title }))]} onChange={choose} width="100%" />
+    <Select value="" options={[{ value: '', label: '（会話を選ぶ）' }, ...pickable(list).map((c) => ({ value: c.id, label: c.title }))]} onChange={choose} width="100%" />
   </div>
 );
 
@@ -78,6 +78,8 @@ const Review = ({ ctx, c, s, set, request }: Omit<SendBarProps, 'baseLabel'>) =>
     comments: s.comments,
     save: (x: Omit<ReviewComment, 'id'>, id?: string) => set({ comments: id ? s.comments.map((o) => (o.id === id ? { ...x, id } : o)) : [...s.comments, { ...x, id: crypto.randomUUID() }] }),
     remove: (id: string) => set({ comments: s.comments.filter((o) => o.id !== id) }),
+    writings: s.writings ?? {},
+    write: (writings: Writings) => set({ writings }),
   };
   const base = (b: DiffTarget) => ({ id: b, label: b === 'head' || b === 'branch' ? BASE_LABELS[b] : RANGE_LABEL, on: s.base === b, onClick: () => set({ base: b }) });
   // 答えた後も、見ている範囲が選ばれていることを示す。

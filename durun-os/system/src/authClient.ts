@@ -1,5 +1,6 @@
 // アプリに渡す ctx.host.auth。画面は秘密を持たない。許可の確認と要求の中継は、どちらもホストへ頼む。
 import type { AuthHost, AuthManage } from '@durun-os/sdk';
+import { subscription } from './subscription.ts';
 import type { AuthLink } from './types.ts';
 
 const listeners = new Set<() => void>();
@@ -26,7 +27,7 @@ export const authManage = (link: AuthLink, register: (dispose: () => void) => vo
     revoke: (grant) => link.revoke(grant),
     onChange: (fn) => {
       listeners.add(fn);
-      register(() => void listeners.delete(fn));
+      return subscription(register, () => void listeners.delete(fn));
     },
   };
 };

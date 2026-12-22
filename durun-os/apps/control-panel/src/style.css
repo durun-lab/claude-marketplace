@@ -22,8 +22,11 @@
 .control-panel-scroll { flex: 1; min-width: 0; overflow: auto; }
 .control-panel-table table { width: 100%; table-layout: fixed; border-collapse: collapse; white-space: nowrap; }
 .control-panel-table th { position: sticky; top: 0; padding: 2px 6px; border: 1px solid var(--sep-dark); border-top: 0; background: var(--face); font-weight: normal; text-align: left; }
-.control-panel-table th:nth-child(1), .control-panel-table th:nth-child(2) { width: 36%; }
-.control-panel-table th:nth-child(4) { width: 5em; }
+.control-panel-table th:nth-child(2) { width: 32%; }
+.control-panel-table th:nth-child(3) { width: 8em; }
+.control-panel-table th:nth-child(4) { width: 5.5em; }
 .control-panel-table td { padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+/* コマンドと入力は末尾まで読めないと行を区別できないので、省略せず折り返す。 */
+.control-panel-table td:nth-child(-n + 2) { overflow-wrap: anywhere; white-space: normal; }
 .control-panel-table tr.is-removed { color: var(--text-disabled); }
 .control-panel-table tr.is-selected { background: var(--hilite); color: var(--hilite-text); }

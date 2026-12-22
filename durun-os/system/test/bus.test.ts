@@ -135,3 +135,51 @@ test('解除は register に渡り、dispose のときにまとめて外せる',
   s.client.handle({ kind: 'event', name: 'x', source: 'os', to: ['pr'] });
   assert.deepEqual(got, []);
 });
+
+test('後から見始めた受け手にだけ全量を渡し、先の受け手は読む間も差分を受け続ける', async () => {
+  const s = setup();
+  await tick();
+  s.client.handle(s.delta(0, 1));
+  const late: string[] = [];
+  s.server.rev = 2;
+  s.server.value = 'v2';
+  s.client.watch('r', { snapshot: (v, rev) => late.push(`snap:${v}@${rev}`), delta: (p, rev) => late.push(`delta:${String(p)}@${rev}`) });
+  // 読みが返る前に、版 1→2（後の受け手の全量に含まれる）が届く。
+  s.client.handle(s.delta(1, 2));
+  assert.deepEqual(s.log, ['snap:v0@0', 'delta:p1@1', 'delta:p2@2']);
+  await tick();
+  s.client.handle(s.delta(2, 3));
+  assert.deepEqual(s.log, ['snap:v0@0', 'delta:p1@1', 'delta:p2@2', 'delta:p3@3']);
+  assert.deepEqual(late, ['snap:v2@2', 'delta:p3@3']);
+});
+
+test('後の受け手の全量が先の受け手より新しくても、先の受け手は遅れて届く差分で追いつく', async () => {
+  const s = setup();
+  await tick();
+  s.server.rev = 1;
+  s.server.value = 'v1';
+  const late: string[] = [];
+  s.client.watch('r', { snapshot: (v, rev) => late.push(`snap:${v}@${rev}`), delta: (p) => late.push(String(p)) });
+  await tick();
+  s.client.handle(s.delta(0, 1));
+  assert.deepEqual(s.log, ['snap:v0@0', 'delta:p1@1']);
+  assert.deepEqual(late, ['snap:v1@1']);
+});
+
+test('版が飛んだときと起き直しでは、全員に全量を配り直す', async () => {
+  const s = setup();
+  const other: string[] = [];
+  s.client.watch('r', { snapshot: (v, rev) => other.push(`snap:${v}@${rev}`), delta: () => undefined });
+  await tick();
+  s.server.rev = 4;
+  s.server.value = 'v4';
+  s.client.handle(s.delta(3, 4));
+  await tick();
+  assert.equal(s.log.at(-1), 'snap:v4@4');
+  assert.equal(other.at(-1), 'snap:v4@4');
+  s.client.handle({ kind: 'hello', epoch: 'a' });
+  s.client.handle({ kind: 'hello', epoch: 'b' });
+  await tick();
+  assert.equal(s.log.filter((l) => l === 'snap:v4@4').length, 2);
+  assert.equal(other.filter((l) => l === 'snap:v4@4').length, 2);
+});
