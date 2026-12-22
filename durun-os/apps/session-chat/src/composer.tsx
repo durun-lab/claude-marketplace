@@ -1,6 +1,7 @@
 // 送信欄。書きかけの本文を持ち、送る。
 import { Button, type Conversation, TextArea } from '@durun-os/sdk';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
+import { type ChatStore, joinDraft } from './chatState.ts';
 import { useCompletion } from './completion.tsx';
 import type { Sessions } from './hooks.ts';
 import { whyNot } from './model.ts';
@@ -8,17 +9,20 @@ import { ModelPicker } from './modelPicker.tsx';
 
 const newClientId = (): string => crypto.randomUUID();
 
-type Props = { c: Conversation; sessions: Sessions; draft: { current: string } };
+type Props = { c: Conversation; sessions: Sessions; store: ChatStore };
 
-/** can.send が偽なら入力欄を出さず、理由だけを出す。draft は書きかけの置き場所で、葉が次の会話に替わっても文を残す。 */
+/** can.send が偽なら入力欄を出さず、理由だけを出す。書きかけは会話ごとに store に置き、ほかの会話を見て戻っても残す。 */
 export const Composer = (props: Props) => {
   const no = whyNot(props.c, 'send');
   return no === undefined ? <Field {...props} /> : <div class="session-chat-nosend">{no}</div>;
 };
 
-const Field = ({ c, sessions, draft }: Props) => {
-  const [text, setText] = useState(draft.current);
-  useEffect(() => void (draft.current = text), [text]);
+const Field = ({ c, sessions, store }: Props) => {
+  const [text, show] = useState(store.draftOf(c.id).text);
+  const setText = (next: string): void => {
+    store.setDraft(c.id, { text: next });
+    show(next);
+  };
   const [error, setError] = useState('');
   const box = useRef<HTMLDivElement>(null);
   const completion = useCompletion({ c, sessions, box, setText });
@@ -26,7 +30,12 @@ const Field = ({ c, sessions, draft }: Props) => {
     if (!text.trim()) return;
     completion.close();
     setError('');
-    sessions.send(c.id, { clientId: newClientId(), text }).then(() => setText(''), (e: Error) => setError(e.message));
+    // 送る間に次の文を書けるよう先に空け、断られたら書きかけの前に戻す。
+    setText('');
+    sessions.send(c.id, { clientId: newClientId(), text }).catch((e: Error) => {
+      setText(joinDraft(text, store.draftOf(c.id).text));
+      setError(e.message);
+    });
   };
   const onKeyDown = (e: KeyboardEvent): void => {
     if (completion.onKeyDown(e)) return;

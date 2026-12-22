@@ -180,9 +180,6 @@ export const whyNotRewind = (c: Conversation, point?: { items: Item[]; hasMore: 
   return first ? '最初の発言より前には戻せません' : undefined;
 };
 
-/** 送信欄に本文を戻したときの中身。書きかけがあれば消さず、戻した本文を前に置く（Claude Code の端末が、待たせた発言を入力欄へ戻すときと同じ並び）。 */
-export const joinDraft = (text: string, draft: string): string => (draft.trim() ? `${text}\n${draft}` : text);
-
 /** 1 つの送信の新しい状態を当てる。並びは最初に届いた順のまま。 */
 export const applyDelivery = (all: Delivery[], d: Delivery): Delivery[] => (all.some((x) => x.clientId === d.clientId) ? all.map((x) => (x.clientId === d.clientId ? d : x)) : [...all, d]);
 

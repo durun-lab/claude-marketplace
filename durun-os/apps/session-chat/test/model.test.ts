@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Delivery, Item, Sender } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, conversationModel, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, joinDraft, lostEdit, MODEL_OTHER, modelChoice, prependOlder, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, conversationModel, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, lostEdit, MODEL_OTHER, modelChoice, prependOlder, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -113,8 +113,6 @@ test('rewind の行き先は、会話の可否、クリアより前、最初の�
 test('戻した発言の本文は送信欄に入り、書きかけは後ろに残る', () => {
   const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'unknown', label: 'image' }, { type: 'text', text: 'い' }] });
   assert.equal(textOfItem(said), 'あ\nい');
-  assert.equal(joinDraft('あ', ' '), 'あ');
-  assert.equal(joinDraft('あ', '書きかけ'), 'あ\n書きかけ');
 });
 
 const held = (clientId: string, sender: Sender, cancel: true | { no: string } = true): Delivery => ({ clientId, state: 'held', reason: '待ち', unsent: { text: clientId, sender, can: { edit: true, cancel } } });

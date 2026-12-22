@@ -1,0 +1,76 @@
+// 葉の保存値。作業フォルダと、会話ごとの書きかけを持つ。画面を休ませても、葉を閉じて戻しても残る。
+/** 添付の中身は大きいので保存せず、名前だけを残して、付け直しを促す。 */
+export type SavedDraft = { text: string; files?: string[] };
+
+/** cwd は新しい会話の作業フォルダ。live は、引き継ぐ前からこの葉が出していた会話。drafts は会話の id ごとの書きかけ。 */
+export type ChatState = { cwd: string; live?: string; drafts?: Record<string, SavedDraft> };
+
+export const STATE_VERSION = 4;
+
+/** 版 1 は保存値を持たず、版 2 は cwd だけ、版 3 は cwd と live を持つ。 */
+export const migrateState = (old: unknown, from: number): ChatState | undefined => {
+  if (from !== 2 && from !== 3) return undefined;
+  const { cwd, live } = old as { cwd: string; live?: string };
+  return { cwd, ...(live ? { live } : {}) };
+};
+
+const isEmpty = (d: SavedDraft): boolean => !d.text.trim() && !d.files?.length;
+
+/** 送信欄に本文を戻したときの中身。書きかけがあれば消さず、戻した本文を前に置く（Claude Code の端末が、待たせた発言を入力欄へ戻すときと同じ並び）。 */
+export const joinDraft = (text: string, draft: string): string => (draft.trim() ? `${text}\n${draft}` : text);
+
+/** 打つたびに保存値のファイルを書かないよう、止まってから書く。 */
+export const SAVE_DELAY_MS = 500;
+
+type Later = (fn: () => void) => () => void;
+const later: Later = (fn) => {
+  const timer = setTimeout(fn, SAVE_DELAY_MS);
+  return () => clearTimeout(timer);
+};
+
+/** 保存値の持ち主。wait は待ってから呼ぶ口で、返した関数で取り消す（テストが差し替える）。 */
+export const createChatStore = (initial: ChatState | undefined, save: (s: ChatState) => void, wait: Later = later) => {
+  let state: ChatState = initial ?? { cwd: '' };
+  let cancel: (() => void) | undefined;
+  const stop = (): void => {
+    cancel?.();
+    cancel = undefined;
+  };
+  const write = (): void => {
+    stop();
+    save(state);
+  };
+  const setDraft = (id: string, draft: SavedDraft): void => {
+    const { [id]: _old, ...rest } = state.drafts ?? {};
+    state = { ...state, drafts: isEmpty(draft) ? rest : { ...rest, [id]: draft } };
+    stop();
+    cancel = wait(write);
+  };
+  const draftOf = (id: string): SavedDraft => state.drafts?.[id] ?? { text: '' };
+  return {
+    get: (): ChatState => state,
+    patch: (p: Partial<ChatState>): void => {
+      state = { ...state, ...p };
+      write();
+    },
+    draftOf,
+    setDraft,
+    /** 本文を書きかけの前に足す。 */
+    fill: (id: string, text: string): void => setDraft(id, { ...draftOf(id), text: joinDraft(text, draftOf(id).text) }),
+    /** 引き継いだ次の会話へ、書きかけを移す。 */
+    moveDraft: (from: string, to: string): void => {
+      const d = draftOf(from);
+      if (isEmpty(d)) return;
+      setDraft(from, { text: '' });
+      const next = draftOf(to);
+      setDraft(to, { ...d, text: joinDraft(d.text, next.text) });
+    },
+    /** 葉を止めるときの保存値。待っている書き込みは、止める側が書くのでやめる。 */
+    close: (): ChatState => {
+      stop();
+      return state;
+    },
+  };
+};
+
+export type ChatStore = ReturnType<typeof createChatStore>;
