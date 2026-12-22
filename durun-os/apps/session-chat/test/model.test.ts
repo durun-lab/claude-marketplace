@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Account, Can, Conversation, Item } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyHistory, collectAnswers, emptyChoice, followHandover, hookDetail, inputSummary, MODEL_OTHER, modelChoice, prependOlder, startOptions, togglePick, whyNot } from '../src/model.ts';
+import type { Account, Can, Conversation, Delivery, Item, Sender } from '@durun-os/sdk';
+import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, joinDraft, lostEdit, MODEL_OTHER, modelChoice, prependOlder, reasonOf, senderLabel, startOptions, textOfItem, togglePick, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -80,4 +80,58 @@ test('引き継ぐ前から出していた葉は今の会話まで替わり、�
   assert.deepEqual(followHandover(list, 'a', 'a'), { live: 'c', show: c('c', 'b') });
   assert.deepEqual(followHandover(list, 'a', undefined), { live: undefined });
   assert.deepEqual(followHandover(list, 'a', 'c'), { live: 'c' });
+});
+
+test('rewind の行き先は、会話の可否、クリアより前、最初の発言の順に断る', () => {
+  const user = (seq: number): Item => item(seq, { kind: 'user' });
+  const can = (rewind: Can['rewind']) => ({ can: { rewind } as Can }) as Conversation;
+  const items = [user(0), item(1), user(2), item(3, { kind: 'clear' }), user(4), item(5), user(6)];
+  const why = (at: number, hasMore = false, c = can(true)) => whyNotRewind(c, { items, hasMore, item: items[at] as Item });
+  assert.equal(why(6), undefined);
+  assert.equal(why(4), '最初の発言より前には戻せません', 'クリアの直後は、その会話ログの最初の発言');
+  assert.equal(why(2), 'クリアより前の発言には戻せません');
+  assert.equal(why(6, false, can({ no: '動いています' })), '動いています');
+  assert.equal(whyNotRewind(can({ no: '動いています' })), '動いています');
+  // 前の項目がまだ読まれていなければ、最初の発言とは言い切らない。
+  const one = { items: [user(9)], item: user(9) };
+  assert.equal(whyNotRewind(can(true), { ...one, hasMore: true }), undefined);
+  assert.equal(whyNotRewind(can(true), { ...one, hasMore: false }), '最初の発言より前には戻せません');
+});
+
+test('戻した発言の本文は送信欄に入り、書きかけは後ろに残る', () => {
+  const said = item(0, { kind: 'user', parts: [{ type: 'text', text: 'あ' }, { type: 'unknown', label: 'image' }, { type: 'text', text: 'い' }] });
+  assert.equal(textOfItem(said), 'あ\nい');
+  assert.equal(joinDraft('あ', ' '), 'あ');
+  assert.equal(joinDraft('あ', '書きかけ'), 'あ\n書きかけ');
+});
+
+const held = (clientId: string, sender: Sender, cancel: true | { no: string } = true): Delivery => ({ clientId, state: 'held', reason: '待ち', unsent: { text: clientId, sender, can: { edit: true, cancel } } });
+
+test('待たせている送信は届く順（引き継ぎの最初の発言、人間、ほか）に並べ、流れたものは外す', () => {
+  const agent = held('a', { kind: 'agent', id: 'c1' });
+  let all = [agent, held('h1', { kind: 'human' }), held('h2', { kind: 'human' }), held('first', { kind: 'app' }, { no: '取り消せません' })];
+  assert.deepEqual(heldOf(all).map((d) => d.clientId), ['first', 'h1', 'h2', 'a']);
+  assert.equal(holdReasons(heldOf(all)), '待ち');
+  all = applyDelivery(all, { clientId: 'h1', state: 'writing' });
+  assert.deepEqual(heldOf(all).map((d) => d.clientId), ['first', 'h2', 'a']);
+  assert.deepEqual(applyDelivery(all, { clientId: 'new', state: 'queued' }).map((d) => d.clientId), ['a', 'h1', 'h2', 'first', 'new']);
+});
+
+test('直している送信が先に届いたか取り消されたら、訳を出す', () => {
+  const all: Delivery[] = [held('h', { kind: 'human' }), { clientId: 'sent', state: 'writing' }, { clientId: 'gone', state: 'cancelled' }];
+  assert.equal(lostEdit(all, 'h'), undefined);
+  assert.equal(lostEdit(all, 'sent'), '待ちが済み、直す前の本文を送りました');
+  assert.equal(lostEdit(all, 'gone'), 'この送信は取り消されました');
+});
+
+test('送り手がエージェントなら、一覧にある会話の題名を添える', () => {
+  const list = [{ id: 'c1', title: '設計' }] as Conversation[];
+  assert.equal(senderLabel({ kind: 'agent', id: 'c1' }, list), 'エージェント（設計）');
+  assert.equal(senderLabel({ kind: 'agent', id: 'x' }, list), 'エージェント');
+  assert.equal(senderLabel({ kind: 'human' }, list), 'あなた');
+});
+
+test('断られた理由は、ホストの IPC の前置きを外して出す', () => {
+  assert.equal(reasonOf(new Error("Error invoking remote method 'conversations:op': Error: 戻せません")), '戻せません');
+  assert.equal(reasonOf(new Error('戻せません')), '戻せません');
 });

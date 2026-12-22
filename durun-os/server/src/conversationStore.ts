@@ -17,10 +17,10 @@ export type RewindRow = { conversation: string; claudeSessionId: string; at: str
 /** 会話ログに今書いているプロセス。行が無ければ書き手は none。 */
 export type WriterRow = { conversation: string; kind: 'sdk' | 'terminal'; pid?: number; startedAt: number; terminal?: string };
 
-export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed';
+export type DeliveryState ='queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled';
 export type DeliveryRow = { clientId: string; uuid: string; conversation: string; text: string; sender: Sender; state: DeliveryState; reason?: string; createdAt: number };
 /** 終わった状態。これ以外は起こし直しの突き合わせの対象。 */
-export const SETTLED: readonly DeliveryState[] = ['recorded', 'failed'];
+export const SETTLED: readonly DeliveryState[] = ['recorded', 'failed', 'cancelled'];
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS conversations (
@@ -176,6 +176,9 @@ export const createConversationStore = (target: string | DatabaseSync) => {
       new Map((db.prepare('SELECT uuid, sender FROM deliveries WHERE conversation = ? AND uuid IN (SELECT value FROM json_each(?))').all(conversation, JSON.stringify(uuids)) as Raw[]).map((r) => [String(r.uuid), JSON.parse(String(r.sender)) as DeliveryRow['sender']])),
     setDelivery: (clientId: string, state: DeliveryState, reason?: string): void => {
       db.prepare('UPDATE deliveries SET state = ?, reason = ? WHERE client_id = ?').run(state, reason ?? null, clientId);
+    },
+    setDeliveryText: (clientId: string, text: string): void => {
+      db.prepare('UPDATE deliveries SET text = ? WHERE client_id = ?').run(text, clientId);
     },
     /** まだ流していない送信を、引き継いだ次の会話の列へ移す。流している途中だったものも、流し直せるよう列に戻す。 */
     moveDelivery: (clientId: string, to: string): void => {

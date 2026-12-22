@@ -270,7 +270,8 @@ export const createHistory = ({ store, bus, platform, rowOf = store.get, observe
     if (!row) return false;
     const read = await readConversation(store, platform, row, { limit: CACHE_ITEMS });
     if (caches.has(id)) return true;
-    const cache: Cache = { items: read.items, hasMore: read.hasMore, rev: 0, drafts: new Map() };
+    // 会話ログがまだ無い会話には、読み手が共有の空の配列を返す。手元で書き足すので写す。
+    const cache: Cache = { items: [...read.items], hasMore: read.hasMore, rev: 0, drafts: new Map() };
     caches.set(id, cache);
     bus.defineResource(historyResource(id), (): HistoryPage => ({ items: cache.items, hasMore: cache.hasMore, rev: cache.rev }));
     return true;
@@ -320,6 +321,15 @@ export const createHistory = ({ store, bus, platform, rowOf = store.get, observe
       }
       cache.drafts.delete(body.id);
       put(id, cache, body);
+    },
+    /** まだ流していない発言の本文を替える。text を省くと項目を消す。手元に無ければ会話ログにも無いので、何もしない。 */
+    reviseUnsent: (id: string, item: string, text?: string): void => {
+      const cache = caches.get(id);
+      const prev = cache?.items.find((i) => i.id === item);
+      if (!cache || !prev) return;
+      if (text !== undefined) return put(id, cache, { ...prev, parts: [{ type: 'text', text }] });
+      cache.items.splice(cache.items.indexOf(prev), 1);
+      publish(id, cache, { remove: [item] });
     },
     page: async (id: string, opts: PageOptions = {}): Promise<HistoryPage | undefined> => {
       const row = rowOf(id);

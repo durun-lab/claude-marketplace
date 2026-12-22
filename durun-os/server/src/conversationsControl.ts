@@ -385,6 +385,17 @@ export const createConversationsControl = (deps: Deps) => {
     return { ...toDelivery(row), ...(row.state === 'failed' ? {} : { state: 'queued' as const }) };
   };
 
+  /** 待たせている送信の本文を直す。text を省くと取り消す。行は残し、同じ clientId の送り直しで届かないようにする。 */
+  const changeUnsent = (id: string, clientId: string, text?: string): Delivery => {
+    if (!deps.store.get(id)) throw new NotFound(id);
+    const row = queue.pick(id, clientId, text === undefined ? 'cancel' : 'edit');
+    if ('no' in row) throw new Refused(row.no);
+    if (text === undefined) queue.set(row, 'cancelled');
+    else queue.setText(row, text);
+    deps.history.reviseUnsent(id, row.uuid, text);
+    return toDelivery(row);
+  };
+
   /** 起動のたびに、終わっていない送信を会話ログと照らす。あれば recorded、無ければ列に戻して同じ uuid で流し直す。 */
   const reconcile = async (): Promise<void> => {
     const open = queue.open();
@@ -789,6 +800,8 @@ export const createConversationsControl = (deps: Deps) => {
     },
     switchAccount,
     send,
+    editDelivery: (id: string, clientId: string, text: string): Delivery => changeUnsent(id, clientId, text),
+    cancelDelivery: (id: string, clientId: string): Delivery => changeUnsent(id, clientId),
     answer,
     interrupt,
     command,
