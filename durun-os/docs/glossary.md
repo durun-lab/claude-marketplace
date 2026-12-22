@@ -25,11 +25,13 @@
 |---|---|---|
 | アプリ | `defineApp`、`AppId` | マニフェストと mount でできる、葉に載る部品。依存は `@durun-os/sdk` だけ |
 | Intent | `Intent` | 「何をどう開くか」の要求。葉に持たせて、開き直しや通知から開くのに使う。`title` を入れると、窓の見出しとタスクバーのボタンのアプリ名の代わりに出る |
-| capability | マニフェストの `capabilities` | アプリが宣言した、ホストの機能の窓口（`storage`・`open`・`changes`・`files` など）。宣言したものだけ受け取る。`files` は、この PC のフォルダを読むだけ（一覧・入口・既定のアプリで開く）で、ホストのメインが fs で答える |
+| capability | マニフェストの `capabilities` | アプリが宣言した、ホストの機能の窓口（`storage`・`open`・`changes`・`files`・`reviews` など）。宣言したものだけ受け取る。`files` は、この PC のフォルダとファイルを読むだけ（一覧・入口・中身・既定のアプリで開く）で、ホストのメインが fs で答える |
 | インスタンス | `mountLeaf`（`system/src/apps.ts`） | 窓（葉）1 枚が、アプリの 1 インスタンス。mount・Intent・保存値は葉ごとに持つ。アプリの設定（`settings`）と JS のモジュール直下の変数は全部の窓で共有するので、窓ごとの状態は mount の中に置く。コマンドは手前の起きている葉 1 枚だけに届く（`docs/design.md` の「どの葉か」） |
 | ホスト | `hosts/electron` | 窓・通知・保存・ブラウザペインなど OS に近い機能を持つ層 |
 | システム | `system/` | 登録・起動・木・保存・コマンド・イベントを持つ層。ホストとの約束は `system/src/types.ts` |
 | 資源 | resource、`defineResource` | サーバーが持つ、名前で読める値（例: `conversations`）。画面は一覧と差分で追う |
+| プレビュー | `explorer.showPreview`、`FileContent` | エクスプローラーで選んだファイルの中身を出す、右の欄。文字と画像だけ |
+| お気に入り | `explorer.favorites` | エクスプローラーのメニューから足すフォルダ。30 件まで。全部の窓で共有し、コントロールパネルには出さない（設定の `hidden`） |
 | rev | `rev` | 資源ごとの版の番号。再接続したとき、続きの差分だけを受け取るのに使う |
 | 命令 | `Command`、`durun-os <範囲> <操作>` | MCP の唯一のツール `durun-os` から呼ぶ操作。範囲はアプリの id か `os` |
 | 割り当て | `Binding`、`BindingRow`、capability `bindings` | 「入力 → コマンドと引数」の 1 行。入力はキー・マウス・MIDI・OSC。コントロールパネルの分野の名前も「割り当て」 |
@@ -48,7 +50,11 @@
 | 書き手 | `sdk`・`terminal`・`none` | 会話ログに書くプロセス。会話ごとに 1 つだけにして、2 つが同時に書かないようにする |
 | 送信 | `Delivery`、`Sender` | 発言を会話へ届ける操作と、その列。送り手は `human`・`app`・`agent`・`workflow` |
 | 確認待ち | `Pending` | 権限や質問への答えを待っている状態。答えるまで残す |
-| 要対応 | `AttentionList`、capability `attention`、アプリ `inbox` | 答え待ちと、見ていないエラー・返答のある会話。一覧のアプリの名前も「要対応」 |
+| 要対応 | `AttentionList`、capability `attention`、アプリ `inbox` | 答え待ち、レビューの依頼、見ていないエラー・返答のある会話。一覧のアプリの名前も「要対応」 |
+| レビューの依頼 | `ReviewRequest`、capability `reviews`、`durun-os review request` | 会話が人間に差分を見てほしいと頼み、答えを待っているもの。会話ごとに 1 つ |
+| 指摘、指摘なし | `ReviewComment`、`approveMessage` | レビューの答え。指摘は差分の行に付けて 1 通で送り、指摘なしは指摘を付けずに返す |
+| 会話のトークン | `ConversationTokens`、`CONVERSATION_TOKEN_HEADER` | MCP の呼び手が URL の会話の本人かを確かめる乱数。起動のたびに替え、メモリにだけ持つ |
+| 身元違い | `mismatched_identity`、`mismatch` | アカウントの身元が覚えているものと違い、人間がまだ確かめていない状態。送信を止める |
 | アーカイブ | `archive`、`ConversationPlace` | 会話を一覧から外すだけの操作と、その置き場所 |
 | ゴミ箱 | `trash`、`ConversationPlace` | 破棄を待つ置き場所。戻すと、入れる前の場所に戻る |
 | 破棄 | `discard` | ゴミ箱の会話を durun-os の表から消す、戻せない操作。Claude Code の会話ログは消さない |
@@ -68,6 +74,7 @@
 | 資料 | `ContextRef`（`kind: 'doc'`）、`DocIntent` | コンテキストに属する、Intent で開けるもの。葉を閉じても残る。本文はデータディレクトリのファイルに置き、アプリ「資料」（`doc`）が出す |
 | 外の参照 | `ContextRef`（`kind: 'link'`）、`LinkIntent` | コンテキストに属する PR・JIRA・URL。担当の会話（`owner`）を 1 つ持てる。画面の欄の名前は「リンク」 |
 | 引き継ぎ | `handover`、`Handover` | 会話を止め、同じコンテキストに新しい会話を立てて、同じ仕事を続けさせること。担当も移る。端末などの会話を持つセッションにする「引き取り」（`adopt`）とは別 |
+| 上限 | `ContextLimits`、`conversations.addDepth`・`conversations.maxRunning` | 会話が `context start` で会話を足すときの、深さと、同時に動く数の限り。画面の項目名は「追加の深さ」「同時に動く数」で、分野は「会話」。使用量の上限とは別 |
 | 残量 | `contextWindow`（`size` から `used` を引いた値） | 会話のコンテキストウィンドウの、自動 compact が走る位置（`size`）までの残り。画面の項目名も「残量」にし、「コンテキスト」とは呼ばない |
 
 ## 文書でそろえた言葉

@@ -41,7 +41,7 @@ Claude Code との中継を sdk に集める設計。複数のアカウントの
 | 引き取りの生死の判定 | 疑わしいときは動いているとみなす。居ないと決めるのはシグナル 0 の ESRCH か開始時刻の違い（PID の再利用）だけで、開始時刻の問い合わせの失敗は動いているとする。記録に加えて、その id を `--resume` の引数に持つ claude のプロセス（Windows は `Win32_Process`、Mac は `ps`）も探す。書き途中で読めない記録は 200 ミリ秒後に 1 度読み直し、それでも読めなければ断る。一覧の「端末で動いている」と引き取りは同じ判定（platform の `createLivenessJudge`）を使う。止まったのを見たら 1.5 秒置いて探し直し、同じ会話を開き直したプロセスがあれば待つ（4 回まで）。判定の材料は `GET <id>/liveness` で読める |
 | 端末へ渡した直後 | 端末の claude の記録かプロセスを見るまでは starting と出し、引き取りを断る（窓が開くまでや信頼の確認の間は記録が無い）。1 時間見えなければ、端末は開かなかったとみなす |
 | 引き取りの起動 | 止まり終えを確かめたら、すぐ `resume` で起動して持つ（最初の送信を待たない）。待つ間に人間が端末で再開して、書き手が 2 つになるのを防ぐ |
-| 端末で続けるの断る条件 | ターンの途中（starting、working、waiting）と、送っていない発言があるとき。`to: 'terminal'` は durun-os の端末で続ける（単位 K） |
+| 端末で続けるの断る条件 | ターンの途中（starting、working、waiting）と、送っていない発言か、流してまだ届いていない発言があるとき。`to: 'terminal'` は durun-os の端末で続ける（単位 K） |
 | 端末で続けた会話 | 表の区切りに `ended_by = 'release'` を書き、見るだけとして出す。引き取り直すと消す。端末を開けなければ書き戻して、持つ会話のまま理由を返す |
 | OS の端末 | Windows は `cmd /c start` を通して Windows Terminal（`wt -d <cwd> claude --resume <id>`）、無ければ claude を直に開く。Mac は `osascript` で Terminal.app を開いて `activate` する。親のセッションの環境変数は渡さない。Linux は断る |
 | 端末の窓を前に出す | Windows は前面のプロセスから起動したときだけ窓が前に出る。画面のボタンからは、サーバーが起動の中身（`launcher: 'caller'` で返す `OsTerminalLaunch`）を組み立て、前面にいるホストのメインが `start` で起動する（VS Code の「外部ターミナルで開く」もメインのプロセスから `cmd /c start` で起動する）。起動に失敗したら `release-abort` で持つ会話に戻す。呼び手が起動しないとき（session-check）はサーバーが起動し、窓はタスクバーで点滅する |
@@ -132,6 +132,8 @@ capability は 2 つに分ける。`sessions` は読むだけ、`sessions.contro
 /** durun-os が振る会話の id。Claude Code の session id が変わっても変わらない。 */
 export type ConversationId = string;
 export type ItemId = string;
+/** 購読を外す関数。 */
+export type Unwatch = () => void;
 export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
 type PlaceOp = 'archive' | 'trash' | 'restore' | 'discard';
 type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'setModel' | 'handover' | PlaceOp;
@@ -181,11 +183,11 @@ export type HookHealth = { state: 'ok' | 'degraded' | 'silent' | 'off'; byEvent:
 
 export type SessionsHost = {
   list: () => Promise<Conversation[]>;
-  watch: (w: ResourceWatcher<Conversation[], { upsert: Conversation[]; remove: ConversationId[] }>) => void;
+  watch: (w: ResourceWatcher<Conversation[], { upsert: Conversation[]; remove: ConversationId[] }>) => Unwatch;
   history: {
     /** before を省くと末尾の 1 ページ。leaf を渡すと別の枝を読む。 */
     page: (id: ConversationId, opts?: { before?: number; limit?: number; leaf?: ItemId }) => Promise<HistoryPage>;
-    watch: (id: ConversationId, w: ResourceWatcher<HistoryPage, HistoryPatch>) => void;
+    watch: (id: ConversationId, w: ResourceWatcher<HistoryPage, HistoryPatch>) => Unwatch;
     branches: (id: ConversationId, at: ItemId) => Promise<{ leaf: ItemId; preview: string; at: number }[]>;
   };
   /** 起きたフックを受ける。受けるだけで、Claude Code の動きは変えない。 */
@@ -197,7 +199,7 @@ export type SessionsControl = {
   start: (opts: { cwd: string; prompt?: string; model?: string; permissionMode?: string }) => Promise<Conversation>;
   /** ユーザーの発言として送る。clientId は送り手が振り、同じ clientId の再送は 1 回として扱う。 */
   send: (id: ConversationId, msg: { clientId: string; text: string; attachments?: Attachment[] }) => Promise<Delivery>;
-  onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => void;
+  onDelivery: (id: ConversationId, fn: (d: Delivery) => void) => Unwatch;
   /** まだ流していない送信の本文を直す・取り消す。もう流していれば、理由を message に入れて reject する。 */
   editDelivery: (id: ConversationId, clientId: string, text: string) => Promise<Delivery>;
   cancelDelivery: (id: ConversationId, clientId: string) => Promise<Delivery>;
@@ -241,7 +243,7 @@ export type SessionsControl = {
 | 事例 | 採るもの |
 |---|---|
 | Agent SDK | 操作の語彙（`interrupt`、`setModel`、`forkSession`、`supportedCommands`）をそのまま使う。独自の呼び名を作らない |
-| design.md の `ResourcesApi` | 一覧と履歴の購読を、全量 1 回と差分の `ResourceWatcher` の形に揃える。購読の口は、どれも解除の関数を返す（上の型の `=> void` は `=> Unwatch`）。外さなければ、葉を閉じるときにシステムが外す |
+| design.md の `ResourcesApi` | 一覧と履歴の購読を、全量 1 回と差分の `ResourceWatcher` の形に揃える。資源の購読の口は、どれも解除の関数（`Unwatch`）を返す。外さなければ、葉を閉じるときにシステムが外す |
 | Language Server Protocol | できることを値で配る |
 
 ### 新しく設計するもの
@@ -268,6 +270,8 @@ id を後から追わないために、次の 3 つを組み合わせる。
 1. 起動の前に id を決める。`query()` の `sessionId` に durun-os が作った UUID を渡し、会話の表に書いてから起動する。`sessionId` は `resume` と一緒には渡せないので、再開では表にある id を使う。fork は `forkSession()` の戻り値の id を表に書く。
 2. 子プロセスに会話の id を持たせる。環境変数 `DURUN_OS_CONVERSATION` と、durun-os の MCP サーバーの URL に会話の id を入れる。MCP の呼び手が URL で決まるので、PID から引く仕組みが要らない。
 3. id の変化を 2 つの口で受ける。ストリームの `system` の `init` と、フックの `SessionStart`（`source` が `clear`・`compact`・`fork`・`resume`）。食い違ったらストリームを採る。
+
+MCP の URL の会話の id が本人のものかは、起動のたびに渡すトークンで確かめる（design.md の「呼び手の決め方」）。
 
 見るだけのセッションは Claude Code の id ごとに会話を 1 つ作る。`/clear` で id が変わると、任意のプラグイン（「フック」の節）を入れていない限り、同じ会話だと決める材料が無い。そのときは別の会話として並べ、人間が手でつなげる操作（会話の統合）を用意する。
 
@@ -329,10 +333,11 @@ id を後から追わないために、次の 3 つを組み合わせる。
 | 点 | 決めたこと |
 |---|---|
 | コマンドの補完 | `/` で始めると、`commands()` が返すコマンドとスキルを候補に出す。まだ覚えていなければ空で、そのために起動しない |
-| モデルの切り替え | `setModel`。動いていれば次の応答から、止まっていれば次の起動から使う。空文字で既定に戻す。指定はサーバーのメモリにだけ持つ |
+| モデルの切り替え | `setModel`。動いていれば次の応答から、止まっていれば次の起動から使う。空文字で既定に戻す |
+| モデルと権限の指定 | 会話の表の `model`・`permission_mode` に持ち、サーバーを起こし直した後の起動、引き継ぎ、`context start` の権限の判定にも使う。OS と durun-os の端末で続ける claude には渡さない |
 | 下書き | 会話の id ごとに葉の保存値に持つ。引き継いだら次の会話へ移す |
 | 添付できるもの | 画像（PNG・JPEG・GIF・WebP、7.5MB まで）、PDF、UTF-8 の文字だけのファイル（256KB まで）。合計 20MB まで。貼り付けた画像も添えられる |
-| 添付の置き場所 | 中身は送信の列の表に置き、待ちと起こし直しをまたいで届ける。会話ログに載るか取り消したら消す。下書きの添付は名前だけを保存し、開き直すと添付し直しを求める |
+| 添付の置き場所 | 中身は送信の列の表に置き、待ちと起こし直しをまたいで届ける。会話ログに載るか、取り消すか、失敗したら消す。起動のときには、これから流す送信に属さない添付を消す。下書きの添付は名前だけを保存し、開き直すと添付し直しを求める |
 | 送るキー | Ctrl+Enter。日本語入力の変換中は送らず、候補も確定しない |
 | 送信中の欄 | 先に空け、断られたら本文と添付を戻す |
 
@@ -402,6 +407,7 @@ stateDiagram-v2
   writing --> queued: 再起動後、会話ログに無い
   writing --> recorded: 再起動後、会話ログにある
   queued --> failed: 起動できない・期限切れ
+  writing --> failed: 止めた時点で流している途中で、会話ログに無い
   recorded --> [*]
 ```
 
@@ -434,6 +440,18 @@ stateDiagram-v2
 | 取り消した送信 | 状態 `cancelled` で行を残し、同じ `clientId` の送り直しでも届けない。履歴の項目は消す | — |
 | 画面 | 会話の葉の送信欄の上に、`held` の送信を並べる | durun-dashboard の保留の一覧 |
 - 届け方を 1 通りにする。状態で経路を変えず、止まっていれば起こす、答え待ちなら待たせる、の 2 つだけを列が決める。
+
+### 手続きの途中、ターンの始まり、止めた送信
+
+| 点 | 決めたこと |
+|---|---|
+| 手続きの途中の送信（断る） | 引き取り、端末で続ける、発言の時点へ戻す操作、一覧から外す操作の途中は、`send` を理由つきで断る。手放した後の列に残すと、引き取るまで届かないため |
+| 手続きの途中の送信（待たせる） | アカウントの切り替え、引き継ぎ、プロセスが止まり終える前は、列で `held` にする。引き継ぎの分は次の会話の列へ移す。閉じかけのプロセスへ流して失わないため |
+| 手続きの重なり | 上の手続きとアカウントの切り替えは 1 つの会話に 1 つずつ走らせ、途中の `resume` と 2 つ目の手続きは断る |
+| 外の端末を開く直前 | ほかの書き手が居ないことを確かめてから開く |
+| ターンの始まり | ストリームの `init` で知り、待機中に届いたら「作業中」にする（作業中に送った発言や、裏の作業の知らせで始まるターン）。`/clear` の後の新しい id の `init` は、流している送信があるときだけ |
+| 止めた送信 | 止めた時点で流している途中だった送信は、プロセスが止まり終えてから会話ログと照らし、載っていなければ「止めました」で `failed` にする。引き継ぎやサーバーの起こし直しで後から流れない |
+| 流している途中の送信がある間 | アーカイブ、ゴミ箱、引き継ぎ、端末で続ける、アカウントの切り替えを断る。発言をストリームに返さないスラッシュコマンドがあると断り続けるが、会話を止めれば解ける |
 
 ## フック
 
@@ -535,7 +553,8 @@ export type Account = {
 | profile の置き場所を指す変数 | `CLAUDE_SECURESTORAGE_CONFIG_DIR`（案 A）。`CLAUDE_CONFIG_DIR` は会話ログの場所まで分かれ、別のアカウントで同じ id を resume できなくなるので、テストと sandbox の隔離にだけ使う | 要点集 04 |
 | 表の置き場所 | `accounts.db`（会話の表とは別のファイル）。会話ごとのアカウントは `segments` ではなく `conversation_accounts` の列に持つ。`segments` の主キーは session id なので、同じ id のまま移ると行を足せないため | AWS CLI の名前付きプロファイル（既定と名前付きを並べる） |
 | 既定のアカウント | id は `default`、ラベルは「既定」。いつも表にあり、消せない | ブラウザの既定のプロファイル |
-| 身元の照合 | メールは大文字小文字を区別しない。片方しか聞けていない項目は比べない。違えば覚え直さず、会話に理由を出して送信を `held` にする。人間が確かめるのは、同じアカウントへの `switchAccount` を `confirm: true` で呼ぶこと | 要点集 02 |
+| 身元の照合 | メールは大文字小文字を区別しない。片方しか聞けていない項目は比べない。違えば覚え直さず、会話に理由を出して送信を `held` にする。人間が確かめるのは、同じアカウントへの `switchAccount` を `confirm: true` で呼ぶこと。覚えている身元でログインし直しても解ける | 要点集 02 |
+| 身元違いの印 | 会話の表の `mismatched_identity` に残し、サーバーを起こし直しても送信を止めたままにする。解けるまで、引き継ぎ、分岐、分岐での rewind、`context start` を断る（写した先は違いを知らないまま送るため）。確かめる画面はまだ無い | — |
 | 上限 | `rate_limit_event` の `rejected` だけを上限とし、`resetsAt`（秒）を ms に揃えて覚える。戻る時刻を過ぎたら止めない。止めた送信は、切り替えか次の知らせで流す | Claude Code の表示（5 時間・7 日の区分を `kind` に残す） |
 | 区分 | 区分の無いアカウントも 1 つの区分として扱い、区分の無いものとあるものの間の移動も確かめる | |
 | 別のアカウントで続ける | `switchAccount` は値（`SwitchAccountResult`）で返す。ターンの途中は断り、区分をまたぐときは `confirm: 'crossGroup'` を返す。止まり終えを 10 秒待ち、履歴に `account` の区切りを入れ、次の送信で同じ id を新しいアカウントで resume する。起動に失敗しても既定で代わりに起動せず、送信を `failed` にする | 要点集 04 |
@@ -608,7 +627,7 @@ export type PtyHost = {
   /** conversation を渡すと、その会話を端末で続ける。省くとシェルを開く。 */
   open: (opts: { conversation?: ConversationId; cwd?: string; cols: number; rows: number }) => Promise<PtyInfo>;
   /** 覚えている出力の末尾を先に流し、続きを渡す。解除は dispose のときにシステムがする。 */
-  attach: (id: string, on: { data: (chunk: string) => void; exit: (code: number) => void }) => void;
+  attach: (id: string, on: { data: (chunk: string) => void; exit: (code: number) => void }) => Unwatch;
   write: (id: string, data: string) => void; resize: (id: string, cols: number, rows: number) => void; kill: (id: string) => Promise<void>;
 };
 // Conversation に writer（'sdk' | 'terminal' | 'none'）と terminal（端末の id）を足す。
