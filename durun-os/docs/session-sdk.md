@@ -54,7 +54,7 @@ Claude Code との中継を sdk に集める設計。複数のアカウントの
 |---|---|
 | 一覧、状態 | 会話の表、SDK の `listSessions()` と `getSessionInfo()`（頭と尾だけを読む。313MB の会話ログで 2 ミリ秒）、セッション記録、握っているストリーム |
 | 履歴、検索、枝分かれ | 索引と会話ログ |
-| スラッシュコマンドの一覧 | 前に起動したときの `init` の `slash_commands` と `initializationResult()` の `commands` を、会話とディレクトリごとに覚えたもの |
+| スラッシュコマンドの一覧 | 起動のついでに `supportedCommands()` で聞き、会話と作業フォルダごとに覚えたもの（表 `slash_commands`） |
 | アカウントの身元、使用量 | 前に起動したときの `init` と上限の知らせを、アカウントの表に覚えたもの。見た時刻を添える |
 | フックの健全性 | サーバーが数えた値 |
 
@@ -133,7 +133,8 @@ capability は 2 つに分ける。`sessions` は読むだけ、`sessions.contro
 export type ConversationId = string;
 export type ItemId = string;
 export type ConversationState = 'starting' | 'idle' | 'working' | 'waiting' | 'stopped' | 'failed' | 'unknown';
-type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release';
+type PlaceOp = 'archive' | 'trash' | 'restore' | 'discard';
+type Op = 'send' | 'command' | 'answer' | 'interrupt' | 'compact' | 'clear' | 'fork' | 'rewind' | 'resume' | 'adopt' | 'release' | 'switchAccount' | 'setModel' | 'handover' | PlaceOp;
 /** その会話に今できること。できないときは理由を持つ。 */
 export type Can = Record<Op, true | { no: string }>;
 export type Conversation = {
@@ -147,6 +148,10 @@ export type Conversation = {
   /** 人間の答えを待っているもの。照合のキーは toolUseId の 1 つだけ。 */
   pending: Pending[];
   can: Can; hooks: HookHealth; updatedAt: number;
+  /** picked は指定したモデル、used は最後のターンが使ったモデル。 */
+  model?: { picked?: string; used?: string };
+  /** アーカイブかゴミ箱にあるときだけ付く。 */
+  place?: 'archive' | 'trash';
 };
 export type Pending =
   | { id: string; kind: 'permission'; tool: string; input: unknown }
@@ -166,7 +171,7 @@ export type Item = {
 export type HistoryPage = { items: Item[]; hasMore: boolean; rev: number };
 export type HistoryPatch = { append?: Item[]; update?: Item[]; remove?: ItemId[] };
 /** まだ流していない送信の中身と、人間ができること。できないときは理由を持つ。 */
-export type UnsentDelivery = { text: string; sender: Sender; can: Record<'edit' | 'cancel', true | { no: string }> };
+export type UnsentDelivery = { text: string; sender: Sender; files?: { name: string; mediaType: string }[]; can: Record<'edit' | 'cancel', true | { no: string }> };
 /** unsent は queued と held の間だけ付く。cancelled は、流す前に人間が取り消したもの。 */
 export type Delivery = { clientId: string; state: 'queued' | 'held' | 'writing' | 'accepted' | 'recorded' | 'failed' | 'cancelled'; reason?: string; item?: ItemId; unsent?: UnsentDelivery };
 export type HookEvent = { conversation: ConversationId; name: string; at: number; payload: unknown; from: 'callback' | 'stream' | 'http' };
@@ -207,6 +212,9 @@ export type SessionsControl = {
   rewind: (id: ConversationId, opts: { to: ItemId; files: boolean; as: 'inPlace' | 'fork' }) => Promise<Conversation>;
   resume: (id: ConversationId) => Promise<void>; stop: (id: ConversationId) => Promise<void>;
   /** 見るだけのセッションを引き取る。release は逆向きで、durun-os の端末か OS の端末で続ける。 */
+  /** 会話の置き場所を移す。「会話の置き場所」の節。 */
+  archive: (id: ConversationId) => Promise<void>; trash: (id: ConversationId) => Promise<void>;
+  restore: (id: ConversationId) => Promise<void>; discard: (id: ConversationId, opts: { confirm: true }) => Promise<void>;
   adopt: (id: ConversationId) => Promise<Conversation>;
   release: (id: ConversationId, opts: { to: 'terminal' | 'external' }) => Promise<void>;
   setModel: (id: ConversationId, model: string) => Promise<void>; setPermissionMode: (id: ConversationId, mode: string) => Promise<void>;
@@ -291,6 +299,44 @@ id を後から追わないために、次の 3 つを組み合わせる。
 | ホストの口 | compact・clear・fork・rewind・resume・stop・command・label・edit-delivery・cancel-delivery は 1 つの口（`conversations:op`、`CONVERSATION_OPS`）で中継する。先に入った adopt・release・account は専用の口のまま残す | |
 | 履歴の読み直し | `history.reload` を 1 つにし、手元の 1 ページを会話ログから読み直して remove・append・update で流す。枝の替わり（その場の rewind）と、見るだけの会話の端末の書き足しの両方に使う | |
 | 止めて起こし直すときの書き手 | rewind・resume で止めたプロセス（`stopProcess`）は exit を捨てるので、止めた時点で書き手の表の `sdk` を外す。止まり終えを待つ手続き（端末で続ける・アカウントの切り替え）は `stopOwned` で exit を待つ | |
+
+## 会話の置き場所
+
+会話は一覧・アーカイブ・ゴミ箱のどれか 1 つにある。権威はサーバー（表 `places`、可否と操作は `server/src/conversationPlaces.ts`）で、`claude` を起動せず、Claude Code の会話ログと作業フォルダには書かない。意味は Gmail のアーカイブと Windows のごみ箱に倣う（どちらも記憶に基づく）。
+
+| 操作 | 意味 |
+|---|---|
+| `archive` | 一覧から外すだけ。見るだけの会話にもできる |
+| `trash` | 破棄を待つ場所に置く。自動では消さない。durun-os の表にある会話だけ |
+| `restore` | 入れる前の場所に戻す |
+| `discard` | ゴミ箱の会話を durun-os の表から消す。戻せない |
+
+| 点 | 決めたこと |
+|---|---|
+| 移せない会話 | 作業中、確認待ち、引き継ぎの途中、端末で動いている、届いていない発言がある。`Can` の理由か例外で断る |
+| 動いている待機中の会話 | プロセスを止めてから置く。止まり終えなければ置かない |
+| 置いている会話への操作 | 読むことと移すことだけができる。送信と `context tell` は、自動で戻さず断る。画面は送信欄の代わりに「元に戻す」を出す |
+| コンテキストの担当 | 置いている会話の担当は残すが、ほかの会話が取れる。アプリ「コンテキスト」は置いている会話を出さない |
+| 破棄で消すもの | 会話の行、送信の列、コンテキストの会話の列など。タスクと外の参照の担当は空にする。タスク、資料、メモ、会話ログ、作業フォルダは残す |
+| 残った会話ログ | 破棄した session id を覚え、見るだけの会話として一覧に戻さない。端末で続きが書かれたら一覧に出す（アーカイブした見るだけの会話も同じ） |
+| 破棄の確認 | 画面で人間に確かめる。HTTP は `confirm: true` が無ければ断り、MCP の命令は無い |
+| 題名の変更 | ラベル `session-chat.title` に置く。空にすると Claude Code の題名に戻る |
+
+## 送信欄
+
+型は `sdk/src/sessions.ts`、画面は `apps/session-chat` の `composer.tsx`。補完のキー（上下、Enter か Tab、Esc）と、下書きを会話ごとに持つことは durun-dashboard に倣う。
+
+| 点 | 決めたこと |
+|---|---|
+| コマンドの補完 | `/` で始めると、`commands()` が返すコマンドとスキルを候補に出す。まだ覚えていなければ空で、そのために起動しない |
+| モデルの切り替え | `setModel`。動いていれば次の応答から、止まっていれば次の起動から使う。空文字で既定に戻す。指定はサーバーのメモリにだけ持つ |
+| 下書き | 会話の id ごとに葉の保存値に持つ。引き継いだら次の会話へ移す |
+| 添付できるもの | 画像（PNG・JPEG・GIF・WebP、7.5MB まで）、PDF、UTF-8 の文字だけのファイル（256KB まで）。合計 20MB まで。貼り付けた画像も添えられる |
+| 添付の置き場所 | 中身は送信の列の表に置き、待ちと起こし直しをまたいで届ける。会話ログに載るか取り消したら消す。下書きの添付は名前だけを保存し、開き直すと添付し直しを求める |
+| 送るキー | Ctrl+Enter。日本語入力の変換中は送らず、候補も確定しない |
+| 送信中の欄 | 先に空け、断られたら本文と添付を戻す |
+
+effort の切り替えと `@` のファイル補完は、口も決まりも無い。
 
 ## 履歴の速さ
 
@@ -470,6 +516,17 @@ export type Account = {
 ```
 
 アプリにはトークンも置き場所のパスも渡さない。
+
+#### 使用量
+
+アカウントごとに、5 時間と 7 日の区分の使用量を覚え、タスクバーの通知領域に出す（`server/src/accountUsage.ts`、`system/src/usage.ts`、`shell/src/UsageTray.tsx`）。使用量はアカウントの値で、会話やコンテキストの値ではないため、置き場所は通知領域にする。
+
+| 点 | 決めたこと | 倣ったもの |
+|---|---|---|
+| 値の出どころ | ストリームの `rate_limit_event` だけ。1 回の知らせは 1 区分を運び、`utilization` は省かれることがある。片方の区分や、割合の無い行が出る | — |
+| 単位 | `utilization` は 1 を上限とする小数として扱う。公開の型に単位の記載は無く、本物では未確認 | — |
+| 覚え方 | `accounts.db` の表 `account_usage`。割合の無い知らせは、同じ枠なら前の割合を聞いた時点のまま残し、枠が替われば捨てる。身元が変わったら捨てる | — |
+| 表示 | 使用率、リセットの時刻、聞いた時点。上限に達した知らせは「上限」と出し、割合は推測しない。リセットの時刻を過ぎた値は出さない | Claude Code の statusline、durun-dashboard |
 
 #### 実装で決めたこと（単位 J）
 

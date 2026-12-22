@@ -32,6 +32,9 @@
 | 資源 | resource、`defineResource` | サーバーが持つ、名前で読める値（例: `conversations`）。画面は一覧と差分で追う |
 | rev | `rev` | 資源ごとの版の番号。再接続したとき、続きの差分だけを受け取るのに使う |
 | 命令 | `Command`、`durun-os <範囲> <操作>` | MCP の唯一のツール `durun-os` から呼ぶ操作。範囲はアプリの id か `os` |
+| 割り当て | `Binding`、`BindingRow`、capability `bindings` | 「入力 → コマンドと引数」の 1 行。入力はキー・マウス・MIDI・OSC。コントロールパネルの分野の名前も「割り当て」 |
+| 取り込み | `learn`（`system/src/learn.ts`） | 次に届いた入力を、編集中の割り当ての入力欄に入れる操作（MIDI learn）。git の取り込み（merge）とは別 |
+| コマンドの状態 | `CommandState`、`Mounted.states` | コマンドが機器へ返す点灯と値。MIDI は LED、OSC は「送り返し」で同じアドレスへ返す |
 
 ## セッション
 
@@ -45,6 +48,13 @@
 | 書き手 | `sdk`・`terminal`・`none` | 会話ログに書くプロセス。会話ごとに 1 つだけにして、2 つが同時に書かないようにする |
 | 送信 | `Delivery`、`Sender` | 発言を会話へ届ける操作と、その列。送り手は `human`・`app`・`agent`・`workflow` |
 | 確認待ち | `Pending` | 権限や質問への答えを待っている状態。答えるまで残す |
+| 要対応 | `AttentionList`、capability `attention`、アプリ `inbox` | 答え待ちと、見ていないエラー・返答のある会話。一覧のアプリの名前も「要対応」 |
+| アーカイブ | `archive`、`ConversationPlace` | 会話を一覧から外すだけの操作と、その置き場所 |
+| ゴミ箱 | `trash`、`ConversationPlace` | 破棄を待つ置き場所。戻すと、入れる前の場所に戻る |
+| 破棄 | `discard` | ゴミ箱の会話を durun-os の表から消す、戻せない操作。Claude Code の会話ログは消さない |
+| 下書き | `ChatState.drafts` | 送信欄の、まだ送っていない本文と添付。会話ごとに持つ |
+| 添付 | `Attachment` | 発言に添える画像かファイル |
+| 使用量 | `UsageWindow` | アカウントごとの、5 時間と 7 日の上限に対して使った割合。会話の「残量」とは別 |
 | フック | `HookEvent`、`HookHealth` | Claude Code のイベントの通知。状態の根拠にはせず、来るはずの数と照らして欠けを `HookHealth` に出す |
 | 環境に置くもの | `docs/session-sdk.md` の同名の節 | durun-os が利用者の環境に置いてよい場所の決まり。データディレクトリ、プラグイン 1 つ（`session-link`）、起動の引数の 3 か所に収める |
 
