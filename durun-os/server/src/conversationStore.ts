@@ -58,7 +58,6 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 CREATE INDEX IF NOT EXISTS deliveries_by_conversation ON deliveries (conversation, state);
 CREATE TABLE IF NOT EXISTS delivery_attachments (client_id TEXT PRIMARY KEY, files TEXT NOT NULL, attachments TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS delivery_dismissed (client_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS delivery_lost_files (client_id TEXT PRIMARY KEY, files TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slash_commands (conversation TEXT PRIMARY KEY, dir TEXT NOT NULL, commands TEXT NOT NULL, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS places (id TEXT PRIMARY KEY, archived_at INTEGER, trashed_at INTEGER, discarded_at INTEGER);
@@ -78,6 +77,13 @@ const addColumns = (db: DatabaseSync): void => {
   for (const [table, column, type] of ADDED_COLUMNS) {
     if (!(db.prepare(`PRAGMA table_info(${table})`).all() as Raw[]).some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
+};
+
+/** 片付けた印の表を持たない DB の失敗は、人間に知らせる前のもので片付ける口も無かった。表を作るときに片付けたものとし、要対応に並べない。 */
+const createDismissed = (db: DatabaseSync): void => {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'delivery_dismissed'").get()) return;
+  // 表だけができて落ちると、次の起動で過去の失敗を見分けられない。
+  db.exec("BEGIN; CREATE TABLE delivery_dismissed (client_id TEXT PRIMARY KEY); INSERT INTO delivery_dismissed SELECT client_id FROM deliveries WHERE state = 'failed'; COMMIT;");
 };
 
 const rowOf = (r: Raw): ConversationRow => {
@@ -137,6 +143,7 @@ export const createConversationStore = (target: string | DatabaseSync) => {
   const db = typeof target === 'string' ? openDatabase(target) : target;
   db.exec(SCHEMA);
   addColumns(db);
+  createDismissed(db);
   // 添付と送信の行は別々に書くので、途中で落ちると、これから流す送信のどれにも属さない添付が残る。
   db.prepare('DELETE FROM delivery_attachments WHERE client_id NOT IN (SELECT client_id FROM deliveries WHERE state NOT IN (SELECT value FROM json_each(?)))').run(JSON.stringify(SETTLED));
   return {
@@ -294,6 +301,10 @@ export const createConversationStore = (target: string | DatabaseSync) => {
     /** まだ流していない送信を、引き継いだ次の会話の列へ移す。流している途中だったものも、流し直せるよう列に戻す。 */
     moveDelivery: (clientId: string, to: string): void => {
       db.prepare("UPDATE deliveries SET conversation = ?, state = 'queued', reason = NULL WHERE client_id = ?").run(to, clientId);
+    },
+    /** 送信を、状態と理由を変えずに別の会話へ付け替える。 */
+    reassignDelivery: (clientId: string, to: string): void => {
+      db.prepare('UPDATE deliveries SET conversation = ? WHERE client_id = ?').run(to, clientId);
     },
     /** 古い順。conversation を省くと全会話。settled が偽なら、終わっていないものだけ。 */
     deliveries: (opts: { conversation?: string; settled: boolean }): DeliveryRow[] => {

@@ -350,7 +350,7 @@ export const createConversations = (opts: Options) => {
     /** 会話の今の値。見るだけの会話も返す。 */
     conversationOf: list.conversationOf,
     /** 会話を足して送る口。MCP の命令 context の start と tell が使う。 */
-    control: { start: control.start, send: control.send, deliveryOf: control.deliveryOf, launchOf: control.launchOf, isMismatched: control.isMismatched, hasUnsent: control.hasUnsent },
+    control: { start: control.start, send: control.send, deliveryOf: control.deliveryOf, launchOf: control.launchOf, isMismatched: control.isMismatched, willWake: control.willWake },
     /** 会話が自分の引き継ぎを始める口。MCP の命令 context の handover が使う。 */
     requestHandover: contextHandover.request,
     /** 会話の履歴の 1 ページ。MCP の命令 context が使う。 */

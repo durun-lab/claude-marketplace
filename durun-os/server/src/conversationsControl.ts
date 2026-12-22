@@ -17,7 +17,7 @@ import { NotFound, Refused } from './refusals.ts';
 import type { ConversationStore } from './conversationStore.ts';
 import type { Observed } from './conversationsObserved.ts';
 import { createDeliveryQueue, opens, toDelivery } from './deliveryQueue.ts';
-import { createUndeliveredReport } from './undelivered.ts';
+import { createUndeliveredReport, isReport, REPORT_WAITS } from './undelivered.ts';
 import { AWAITING_TERMINAL, clearItem, type ConversationList, factsOf, handedOver, HANDING_OVER, type HandoverState, type History, isBusy, isReleased, type Live, MISMATCHED, pendingLeaf, toConversation, transcriptOf } from './conversationsRead.ts';
 
 const TITLE_CHARS = 40;
@@ -409,10 +409,12 @@ export const createConversationsControl = (deps: Deps) => {
   /** 列の先頭から流す。答え待ちなら held のまま待たせ、止まっていれば起こす。起動に失敗したら failed にして本文は表に残す。 */
   const flush = (id: string): void => {
     const hold = holdReason(id);
-    const rows = queue.unsent(id);
+    // 知らせは、ほかの発言が会話を起こしてから流せるよう最後に置く。
+    const rows = queue.unsent(id).sort((a, b) => Number(isReport(a)) - Number(isReport(b)));
     for (const [i, row] of rows.entries()) {
-      if (hold) {
-        queue.set(row, 'held', hold);
+      const wait = hold ?? (isReport(row) && !running.has(id) ? REPORT_WAITS : undefined);
+      if (wait) {
+        queue.set(row, 'held', wait);
         continue;
       }
       try {
@@ -959,6 +961,8 @@ export const createConversationsControl = (deps: Deps) => {
     exclusive: once,
     /** まだ流していない発言があるか。 */
     hasUnsent: (id: string): boolean => queue.unsent(id).length > 0,
+    /** 流せるようになれば会話を起こす発言が待っているか。知らせは会話を起こさないので数えない。 */
+    willWake: (id: string): boolean => queue.unsent(id).some((d) => !isReport(d)),
     handoverOf,
     bindHandover: (f: HandoverFlow): void => {
       flow = f;
