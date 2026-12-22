@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { claudeEnv, createDriver, type DriverEvent, launchEnv, type QueryFn, sentParts, terminalCommand } from '../src/driver.ts';
+import { claudeEnv, createDriver, type DriverEvent, launchEnv, loginCommand, type QueryFn, sentParts, terminalCommand } from '../src/driver.ts';
 import type { PlatformEnv } from '../src/platform.ts';
 
 const platform: PlatformEnv = { os: 'darwin', env: { PATH: '/bin', HOME: '/h' }, home: '/h' };
@@ -375,4 +375,11 @@ test('添付は画像と文書の block にして本文の前に置き、返っ�
     { type: 'text', text: '見て' },
   ]);
   assert.deepEqual(sentParts('', [{ name: 'a.png', mediaType: 'image/png', data: 'AA==' }]), [{ type: 'attachment', mediaType: 'image/png' }]);
+});
+
+test('loginCommand: 引数の無い claude を、アカウントの置き場所だけを足した環境で開く。会話の id は渡さない', () => {
+  const p: PlatformEnv = { os: 'linux', env: { PATH: '/bin', ANTHROPIC_API_KEY: 'x' }, home: '/h' };
+  const cmd = loginCommand({ kind: 'profile', dir: '/acc/1' }, { platform: p, exists: () => true });
+  assert.deepEqual([cmd?.args, cmd?.cwd, cmd?.env.CLAUDE_SECURESTORAGE_CONFIG_DIR, cmd?.env.ANTHROPIC_API_KEY, cmd?.env.DURUN_OS_CONVERSATION], [[], '/h', '/acc/1', undefined, undefined]);
+  assert.equal(loginCommand({ kind: 'default' }, { platform: p, exists: () => false }), undefined);
 });

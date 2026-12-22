@@ -180,7 +180,8 @@ export type ConversationsLink = {
   switchAccount: (id: string, account: string, opts: SwitchAccountOptions) => Promise<SwitchAccountResult>;
   accounts: () => Promise<Account[]>;
   addAccount: (opts: AddAccountOptions) => Promise<Account>;
-  removeAccount: (id: string) => Promise<void>;
+  loginAccount: (id: string) => Promise<PtyInfo>;
+  removeAccount: (id: string) => Promise<{ left: boolean }>;
   adopt: (id: string) => Promise<Conversation>;
   release: (id: string, to: 'terminal' | 'external') => Promise<void>;
 };

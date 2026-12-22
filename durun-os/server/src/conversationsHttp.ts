@@ -2,10 +2,11 @@
 import { statSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { type Driver, isAttachable, type LaunchOptions, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
+import { type AccountEnv, type Driver, isAttachable, type LaunchOptions, loginCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { dirKey, isPidAlive, type PlatformEnv } from '@durun-os/claude-link/platform';
-import type { AddAccountOptions, Attachment, PageOptions, PendingAnswer, PtyInfo, SeenIdentity, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
-import { type Accounts, createAccounts } from './accounts.ts';
+import type { Attachment, PageOptions, PendingAnswer, PtyInfo, SeenIdentity, SendMessage, StartOptions } from '@durun-os/sdk/sessions';
+import { createAccounts } from './accounts.ts';
+import { createAccountRoutes } from './accountsHttp.ts';
 import type { Bus } from './bus.ts';
 import type { Caller } from './commands.ts';
 import { createChanges } from './changes.ts';
@@ -22,7 +23,7 @@ import { BadAccount, createConversationsControl, defaultHandover, type Handover,
 import { createObserved, type ObservedSources } from './conversationsObserved.ts';
 import { CONVERSATIONS, createConversationList, createHistory, historyIdOf, isReleased } from './conversationsRead.ts';
 import { deliveriesIdOf } from './deliveryQueue.ts';
-import { ACCOUNT_PATHS, CONVERSATION_PATHS, PTY_PATHS } from './protocol.ts';
+import { CONVERSATION_PATHS, PTY_PATHS } from './protocol.ts';
 import { createPtyRoutes, sizeOf } from './ptyHttp.ts';
 import { createReviews } from './reviews.ts';
 import { handleReviews } from './reviewsHttp.ts';
@@ -52,26 +53,6 @@ const parseStart = (body: unknown): StartOptions | undefined => {
     ...(str(b.permissionMode) ? { permissionMode: b.permissionMode } : {}),
     ...(str(b.account) ? { account: b.account } : {}),
   };
-};
-
-const parseAddAccount = (body: unknown): AddAccountOptions | undefined => {
-  const b = body as Partial<AddAccountOptions>;
-  if (typeof b?.label !== 'string' || !b.label.trim() || b.kind !== 'profile') return undefined;
-  return { label: b.label.trim(), kind: 'profile', ...(typeof b.group === 'string' && b.group.trim() ? { group: b.group.trim() } : {}) };
-};
-
-/** アカウントの表の道。会話の道でなければ undefined。 */
-const handleAccounts = async (accounts: Accounts, method: string, path: string, body: () => Promise<unknown>): Promise<Reply | undefined> => {
-  if (path === ACCOUNT_PATHS.root) {
-    if (method === 'GET') return { status: 200, body: accounts.list() };
-    if (method !== 'POST') return undefined;
-    const opts = parseAddAccount(await body());
-    return opts ? { status: 200, body: accounts.add(opts) } : { status: 400, body: { error: 'label と kind: profile が要ります' } };
-  }
-  if (method !== 'POST' || !path.startsWith(ACCOUNT_PATHS.prefix)) return undefined;
-  const [id, op] = path.slice(ACCOUNT_PATHS.prefix.length).split('/').map(decodeURIComponent);
-  if (op !== 'remove') return undefined;
-  return accounts.remove(id) ? { status: 200 } : { status: 409, body: { error: '消せないアカウントです' } };
 };
 
 /** 添付つきの送信の本文の上限。base64 で 3 分の 4 に膨らむので、画面の上限（中身の合計 20MB）より大きく取る。 */
@@ -136,6 +117,8 @@ type Options = {
   /** durun-os の端末。省くと「durun-os の端末で続ける」と端末の道を断る。 */
   terminals?: Terminals;
   terminalCommand?: (opts: TerminalLaunchOptions) => TerminalCommand | undefined;
+  /** アカウントのログインの端末で動かすもの。省くと PATH の claude。テストは差し替える。 */
+  loginCommand?: (account: AccountEnv) => TerminalCommand | undefined;
   /** 起こし直したとき、表の書き手の PID が生きているか。省くとシグナル 0 で問う。 */
   writerAlive?: (pid: number) => Promise<boolean>;
   /** 持つセッションに渡す MCP サーバーと、確認なしで使わせるツール。省くと渡さない。 */
@@ -166,6 +149,16 @@ export const createConversations = (opts: Options) => {
   control.bindList(list);
   const contextHandover = createContextHandover({ store, contexts, accounts, history, control, look: { titleOf: (id) => store.get(id)?.title, conversationOf: list.conversationOf, dirKey: (dir) => dirKey(opts.platform, dir) }, ...(opts.handoverNoteMs === undefined ? {} : { noteMs: opts.handoverNoteMs }) });
   control.bindHandover(contextHandover);
+  // 一覧から外した会話と引き継ぎ済みの会話はアカウントを替えられないので、外すのを妨げない。
+  const usersOf = (account: string) => store.all().filter((r) => accounts.accountOf(r.id) === account && !store.place(r.id) && contexts.latestOf(r.id) === r.id);
+  const accountRoutes = createAccountRoutes({
+    accounts,
+    usersOf,
+    loginCommand: opts.loginCommand ?? ((account) => loginCommand(account, { platform: opts.platform })),
+    ...(opts.terminals ? { terminals: opts.terminals } : {}),
+    // ログインの間に待たせた送信を流す。
+    onLoginClosed: (account) => usersOf(account).forEach((r) => control.flush(r.id)),
+  });
   const reviews = createReviews({ db, bus: opts.bus, contexts, send: control.send });
   const ops = createConversationOps({ store, platform: opts.platform, driver: opts.driver, history, control, contextOf: contexts.contextOf, accountOf: accounts.accountOf });
   const places = createConversationPlaces({ store, contexts, history, control, conversationOf: list.conversationOf });
@@ -203,7 +196,7 @@ export const createConversations = (opts: Options) => {
         throw e;
       }
     }
-    const acc = await handleAccounts(accounts, method, path, body);
+    const acc = await accountRoutes.handle(method, path, body);
     if (acc) return acc;
     const ctx = handleContexts(contexts, method, path, body);
     if (ctx) return ctx;

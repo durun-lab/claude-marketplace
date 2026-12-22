@@ -48,7 +48,11 @@ export type Account = {
   limit?: AccountLimit;
   /** 上限の知らせが届いた区分だけを持つ。起動せずに覚えた値を返すので、古いことがある。 */
   usage?: Partial<Record<UsageWindowName, UsageWindow>>;
+  /** profile のログインの進み具合。その後の会話で身元が分かれば付かない。durun-os は認証情報を読まないので、成否は会話を始めるまで分からない。 */
+  login?: AccountLogin;
 };
+/** needed はログインの端末をまだ開いていない、open は開いている、unchecked は開いた後に会話で身元を聞けていない。 */
+export type AccountLogin = 'needed' | 'open' | 'unchecked';
 export type AccountsPatch = { upsert: Account[]; remove: AccountId[] };
 export type AddAccountOptions = { label: string; kind: 'profile'; group?: string };
 /** confirm は人間が確かめたこと。身元を確かめたときは、人間が見た身元を identity に渡す。今届いている身元と違えば断る。 */
@@ -253,7 +257,13 @@ export type SessionsControl = {
    * 今のアカウントを confirm 付きで渡すと、届いた身元をそのアカウントの身元として覚え直し、待たせている送信を流す。
    */
   switchAccount: (id: ConversationId, account: AccountId, opts?: SwitchAccountOptions) => Promise<SwitchAccountResult>;
-  /** profile を足すと置き場所を作る。サインインは人間が durun-os の端末で /login する。読む口の accounts と名前を分け、重ねたときに消し合わない。 */
+  /** profile を足すと置き場所を作る。サインインは loginAccount の端末で人間がする。読む口の accounts と名前を分け、重ねたときに消し合わない。 */
   addAccount: (opts: AddAccountOptions) => Promise<Account>;
-  removeAccount: (id: AccountId) => Promise<void>;
+  /**
+   * 人間の操作でだけ呼ぶ。そのアカウントの置き場所を指した対話の claude を durun-os の端末で開く。人間がそこで /login か /logout をする。
+   * もう開いていれば、その端末を返す。開いている間は、そのアカウントで会話を起動せず、送信を待たせる。
+   */
+  loginAccount: (id: AccountId) => Promise<PtyInfo>;
+  /** 一覧から外す。使っている会話があれば reject する。置き場所に認証情報が残っていれば消さず、left を真にする。 */
+  removeAccount: (id: AccountId) => Promise<{ left: boolean }>;
 };

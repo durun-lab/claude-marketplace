@@ -176,6 +176,13 @@ export const terminalCommand = (opts: TerminalLaunchOptions, deps: { platform?: 
   return { file, args, cwd: opts.cwd, env: claudeEnv(platform, opts.conversation, opts.account) };
 };
 
+/** アカウントの置き場所を指した対話の claude。人間がこの中で /login か /logout をする。会話ではないので、会話の id は渡さない。 */
+export const loginCommand = (account: AccountEnv, deps: { platform?: PlatformEnv; exists?: (path: string) => boolean } = {}): TerminalCommand | undefined => {
+  const platform = deps.platform ?? currentPlatform();
+  const file = resolveClaudeExecutable(platform, deps.exists);
+  return file ? { file, args: [], cwd: platform.home, env: launchEnv(platform.env, account) } : undefined;
+};
+
 const userMessage = (m: OutgoingMessage): SDKUserMessage => ({ type: 'user', message: { role: 'user', content: contentOf(m.text, m.attachments) }, parent_tool_use_id: null, uuid: m.uuid as SDKUserMessage['uuid'] });
 
 /** AskUserQuestion の入力から質問を取る。形が違えば空にする。 */

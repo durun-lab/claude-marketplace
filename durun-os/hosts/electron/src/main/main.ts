@@ -300,7 +300,8 @@ const registerIpc = (): void => {
   ipcMain.handle('conversations:account', (_e, id: string, account: string, opts: SwitchAccountOptions) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/account`, { account, confirm: opts.confirm === true, ...(opts.identity ? { identity: opts.identity } : {}) }));
   ipcMain.handle('accounts:list', () => link.conversations('GET', ACCOUNT_PATHS.root));
   ipcMain.handle('accounts:add', (_e, opts: AddAccountOptions) => link.conversations('POST', ACCOUNT_PATHS.root, opts));
-  ipcMain.handle('accounts:remove', async (_e, id: string) => void (await link.conversations('POST', `${ACCOUNT_PATHS.prefix}${encodeURIComponent(id)}/remove`, {})));
+  ipcMain.handle('accounts:remove', (_e, id: string) => link.conversations('POST', `${ACCOUNT_PATHS.prefix}${encodeURIComponent(id)}/remove`, {}));
+  ipcMain.handle('accounts:login', (_e, id: string) => link.conversations('POST', `${ACCOUNT_PATHS.prefix}${encodeURIComponent(id)}/login`, {}));
   ipcMain.handle('conversations:adopt', (_e, id: string) => link.conversations('POST', `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}/adopt`, {}));
   ipcMain.handle('conversations:release', async (_e, id: string, to: 'terminal' | 'external') => {
     const base = `${CONVERSATION_PATHS.prefix}${encodeURIComponent(id)}`;

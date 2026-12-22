@@ -1,11 +1,11 @@
-// アカウントの表と、会話ごとに使ったアカウントの列。durun-os はトークンを読まず、置き場所のディレクトリを作って消すだけ。
+// アカウントの表と、会話ごとに使ったアカウントの列。durun-os はトークンを読まず、置き場所のディレクトリを作り、空のときだけ消す。
 // 身元と上限は持つセッションの起動のついでに届いた値を覚え、読むために claude を起動しない。
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AccountEnv, IdentityFact, StreamEvent } from '@durun-os/claude-link/driver';
-import type { Account, AccountIdentity, AccountLimit, AccountsPatch, AddAccountOptions } from '@durun-os/sdk/sessions';
+import type { Account, AccountIdentity, AccountLimit, AccountLogin, AccountsPatch, AddAccountOptions } from '@durun-os/sdk/sessions';
 import { createUsageStore } from './accountUsage.ts';
 import type { Bus } from './bus.ts';
 
@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 CREATE TABLE IF NOT EXISTS conversation_accounts (
   conversation TEXT NOT NULL, account TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL
-);`;
+);
+CREATE TABLE IF NOT EXISTS account_logins (account TEXT PRIMARY KEY, at INTEGER NOT NULL);`;
 
 type Raw = Record<string, string | number | null>;
 type RateLimit = Extract<StreamEvent, { kind: 'rateLimit' }>;
@@ -57,8 +58,20 @@ export const limitHoldReason = (limit: AccountLimit | undefined, now: number): s
   return `このアカウントは上限に達しています${at}`;
 };
 
+export const LOGGING_IN = 'このアカウントはログインの途中です。ログインの端末を終えると使えます';
+
 /** 区分をまたぐか。区分の無いアカウントも 1 つの区分として扱い、取り違えを確かめる側に倒す。 */
 export const crossesGroup = (from: Account, to: Account): boolean => (from.group ?? '') !== (to.group ?? '');
+
+/** 空のディレクトリだけを消す。中身があって残したときは false。 */
+const removeEmpty = (dir: string): boolean => {
+  try {
+    rmdirSync(dir);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+};
 
 type Deps = { path: string; root?: string; bus?: Bus; now?: () => number; newId?: () => string };
 
@@ -75,16 +88,29 @@ export const createAccounts = (deps: Deps) => {
   const usage = createUsageStore(db);
   db.prepare('INSERT OR IGNORE INTO accounts VALUES (?, ?, ?, NULL, NULL, NULL, 0)').run(DEFAULT_ROW.id, DEFAULT_ROW.label, DEFAULT_ROW.kind);
 
-  const withUsage = (r: Raw): Account => {
+  /** ログインの端末が開いているアカウントと、その端末。端末はサーバーと一緒に終わるので、表に書かない。 */
+  const logins = new Map<string, string>();
+  const markLogin = (id: string): void => void db.prepare('INSERT INTO account_logins VALUES (?, ?) ON CONFLICT(account) DO UPDATE SET at = excluded.at').run(id, now());
+  /** 認証情報は読まず、端末を開いた事実と、会話で聞けた身元の時刻だけから決める。 */
+  const loginOf = (a: Account): AccountLogin | undefined => {
+    if (a.kind !== 'profile') return undefined;
+    if (logins.has(a.id)) return 'open';
+    const seenAt = a.identity?.email || a.identity?.organization ? a.identity.seenAt : undefined;
+    const r = db.prepare('SELECT at FROM account_logins WHERE account = ?').get(a.id) as Raw | undefined;
+    if (!r) return seenAt === undefined ? 'needed' : undefined;
+    return seenAt === undefined || Number(r.at) > seenAt ? 'unchecked' : undefined;
+  };
+  const full = (r: Raw): Account => {
     const a = accountOf(r);
     const windows = usage.get(a.id);
-    return windows ? { ...a, usage: windows } : a;
+    const login = loginOf(a);
+    return { ...a, ...(windows ? { usage: windows } : {}), ...(login ? { login } : {}) };
   };
   const get = (id: string): Account | undefined => {
     const r = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) as Raw | undefined;
-    return r && withUsage(r);
+    return r && full(r);
   };
-  const list = (): Account[] => (db.prepare('SELECT * FROM accounts ORDER BY created_at, rowid').all() as Raw[]).map(withUsage);
+  const list = (): Account[] => (db.prepare('SELECT * FROM accounts ORDER BY created_at, rowid').all() as Raw[]).map(full);
   const publish = (patch: AccountsPatch): void => void deps.bus?.publish(ACCOUNTS, patch);
   const changed = (id: string): void => {
     const a = get(id);
@@ -107,21 +133,40 @@ export const createAccounts = (deps: Deps) => {
       changed(id);
       return get(id) as Account;
     },
-    /** 既定は消さない。置き場所は先に人間が /logout してから消す決まりなので、ディレクトリも消す。 */
-    remove: (id: string): boolean => {
-      if (id === DEFAULT_ACCOUNT || !get(id)) return false;
+    /** 既定は外さない（undefined）。置き場所は、認証情報が残っていれば人間が消せるように残し、left を真で返す。 */
+    remove: (id: string): { left: boolean } | undefined => {
+      if (id === DEFAULT_ACCOUNT || !get(id)) return undefined;
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+      db.prepare('DELETE FROM account_logins WHERE account = ?').run(id);
       usage.clear(id);
       const dir = dirOf(id);
-      if (dir) rmSync(dir, { recursive: true, force: true });
+      const left = dir !== undefined && !removeEmpty(dir);
       publish({ upsert: [], remove: [id] });
-      return true;
+      return { left };
+    },
+    /** 開いているログインの端末。 */
+    loginTerminal: (id: string): string | undefined => logins.get(id),
+    loginOpened: (id: string, terminal: string): void => {
+      logins.set(id, terminal);
+      markLogin(id);
+      changed(id);
+    },
+    /** 端末が終わった。ログインの端末なら、そのアカウントを返す。 */
+    loginClosed: (terminal: string): string | undefined => {
+      const id = [...logins].find(([, t]) => t === terminal)?.[0];
+      if (id === undefined) return undefined;
+      logins.delete(id);
+      markLogin(id);
+      changed(id);
+      return id;
     },
     /** 起動の環境に渡す分。起動できないアカウントなら理由を返し、代わりに既定で起動しない。 */
     launchEnv: (id: string): AccountEnv | { error: string } => {
       const a = get(id);
       if (!a) return { error: 'そのアカウントはもうありません' };
       if (a.kind === 'default') return { kind: 'default' };
+      // 書き換えの途中の認証情報を読ませない。
+      if (logins.has(a.id)) return { error: LOGGING_IN };
       if (a.kind === 'apiKey') return { error: 'API キーの保管庫はまだありません' };
       const dir = dirOf(a.id);
       return dir ? { kind: 'profile', dir } : { error: 'アカウントの置き場所がありません' };
@@ -160,7 +205,7 @@ export const createAccounts = (deps: Deps) => {
       usage.observe(id, e, now());
       changed(id);
     },
-    holdReason: (id: string): string | undefined => limitHoldReason(get(id)?.limit, now()),
+    holdReason: (id: string): string | undefined => (logins.has(id) ? LOGGING_IN : limitHoldReason(get(id)?.limit, now())),
     close: (): void => db.close(),
   };
 };

@@ -637,7 +637,8 @@ export const createConversationsControl = (deps: Deps) => {
     if (r && (r.state === 'working' || r.state === 'waiting')) return { ok: false, reason: 'ターンの終わりを待つか、中断してください' };
     if (deps.store.hasWriting(id)) return { ok: false, reason: '送った発言がまだ届いていません。届くのを待つか、会話を止めてください' };
     const from = deps.accounts.get(currentId);
-    if (from && crossesGroup(from, to) && !opts.confirm) return { ok: false, reason: `区分が変わります（${from.group ?? '区分なし'} → ${to.group ?? '区分なし'}）`, confirm: 'crossGroup' };
+    // 外したアカウントは区分が分からないので、またぐものとして確かめる。
+    if ((!from || crossesGroup(from, to)) && !opts.confirm) return { ok: false, reason: `区分が変わります（${from ? (from.group ?? '区分なし') : '外したアカウント'} → ${to.group ?? '区分なし'}）`, confirm: 'crossGroup' };
     const env = deps.accounts.launchEnv(account);
     if ('error' in env) return { ok: false, reason: env.error };
     // 動いたままのプロセスは前の組織の設定を持ち続けるので、必ず止めてから移す。

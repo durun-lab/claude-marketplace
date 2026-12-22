@@ -57,6 +57,7 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
   setPermissionMode: notYet('setPermissionMode', 'C'),
   switchAccount: (id, account, opts = {}) => link.switchAccount(id, account, opts),
   addAccount: link.addAccount,
+  loginAccount: link.loginAccount,
   removeAccount: link.removeAccount,
 });
 
