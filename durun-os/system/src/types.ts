@@ -15,7 +15,8 @@ export type TabsProps = { active: string };
 export type GridProps = { cols: number };
 export type ContainerProps = FreeProps | SplitProps | TabsProps | GridProps;
 
-export type LeafNode = { id: string; kind: 'leaf'; app: string; intent: Intent };
+/** by は、この葉を開いた会話。人間が開いた葉には無く、エージェントが閉じてよい葉かの判定に使う。 */
+export type LeafNode = { id: string; kind: 'leaf'; app: string; intent: Intent; by?: string };
 export type ContainerNode = {
   id: string;
   kind: 'container';
@@ -76,7 +77,8 @@ export type LayoutAction =
   | { type: 'ratios'; parent: string; ratios: number[] }
   | { type: 'open'; app: string; intent: Intent; to: Place }
   /** Intent の type のアプリで開く。置き場所は木が決める（near の葉の隣、無ければ同じコンテキストの葉の隣で、by の会話を出す葉を先にする）。 */
-  | { type: 'openIntent'; intent: Intent; near?: string; by?: string }
+  /** behind は、浮かせるときに今の窓の奥へ置く。エージェントが開く窓で、人間の手前の窓とキーの送り先を替えないため。 */
+  | { type: 'openIntent'; intent: Intent; near?: string; by?: string; behind?: boolean }
   | { type: 'relocate'; node: string; to: Place }
   | { type: 'close'; node: string }
   | { type: 'intent'; leaf: string; intent: Intent }
@@ -110,6 +112,9 @@ export type LayoutAction =
   | { type: 'ws/send'; node: string; id: string }
   | { type: 'undo' }
   | { type: 'redo' };
+
+/** エージェントの操作を人間に確かめた答え。busy は、ほかの確認が出ていて尋ねられなかった。 */
+export type ConfirmAnswer = 'yes' | 'no' | 'busy';
 
 export type ServerStatus = { base: string; state: 'connected' | 'no-token' | 'unsupported' | 'offline' };
 
@@ -275,6 +280,11 @@ export type ShellApi = {
     declare: (apps: Pick<AppManifest, 'id' | 'title' | 'commands'>[]) => void;
     /** command は「<アプリの id>.<id>」。fn の答えを、ホストがサーバーへ返す。 */
     onCall: (fn: (call: AgentCommandCall) => CommandOutcome) => void;
+  };
+  /** エージェントの操作を人間に確かめる。ホストの窓の画面だけが受ける。onExpire は、待ちきれずに取り下げた確認の id。 */
+  confirm: {
+    onAsk: (fn: (id: string, text: string) => Promise<ConfirmAnswer>) => void;
+    onExpire: (fn: (id: string) => void) => void;
   };
   /** アプリの差し替え。info は開発のときだけ値を返す。 */
   dev: {

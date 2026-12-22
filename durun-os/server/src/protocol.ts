@@ -27,11 +27,12 @@ export type PaneMethod = 'snapshot' | 'navigate' | 'click' | 'type' | 'scroll' |
 export type PaneCall = { type: 'pane'; id: string; paneId: string; sessionId: string; method: PaneMethod; params: Record<string, unknown> };
 /** アプリのコマンド。command は「<アプリの id>.<id>」。ホストは画面へ渡し、画面のシステム層が起きている葉へ届ける。 */
 export type CommandCall = { type: 'command'; id: string; sessionId: string; command: string; args: Record<string, unknown> };
-export type OsMethod = 'windows';
-/** OS 全体の問い。ホストのメインが木から答える。 */
-export type OsCall = { type: 'os'; id: string; sessionId: string; method: OsMethod };
-/** 会話が出した Intent で葉を開く。ホストのメインが、Intent の context と同じコンテキストの葉の隣に開き、by の会話を出す葉を先にする。 */
-export type OpenCall = { type: 'open'; id: string; intent: Intent; by?: string };
+/** 窓を動かす操作の呼び手。会話と、その会話のコンテキスト。 */
+export type OsActor = { conversation: string; context: string };
+/** OS 全体の問いと操作。ホストのメインが木から答え、してよい操作かも木を見て決める。 */
+export type OsCall = { type: 'os'; id: string; sessionId: string } & ({ method: 'windows' } | { method: 'close'; leaf: string; actor: OsActor } | { method: 'switch-desktop'; desktop: string; actor: OsActor });
+/** 会話が出した Intent で葉を開く。ホストのメインが、Intent の context と同じコンテキストの葉の隣に開き、by の会話を出す葉を先にする。behind は、浮かせるときに今の窓の奥へ置く。 */
+export type OpenCall = { type: 'open'; id: string; intent: Intent; by?: string; behind?: boolean };
 /** サーバーからホストへ送る、エージェントの呼び出し。ホストは同じ id で reply へ答えを POST する。 */
 export type HostCall = PaneCall | CommandCall | OsCall | OpenCall;
 export type HostReply = { text?: string; image?: string; error?: string };
@@ -105,14 +106,14 @@ export const CONVERSATION_PATHS = {
   /** GET で一覧、POST で始める（本文は StartOptions）。 */
   root: '/api/host/conversations',
   /**
-   * <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・adopt・release（本文は { to }）・account・handover（本文は { note? }、返すのは Handover。引き継ぎ書を書かせるので 1 ターンかかる）の頭。
+   * <id>/history（GET、?before=&limit=）と、POST の <id>/send・answer・interrupt・command・compact・clear・fork・rewind・resume・stop・label・edit-delivery（本文は { clientId, text }）・cancel-delivery（本文は { clientId }）・adopt・release（本文は { to }）・account・handover（本文は { note? }、返すのは Handover。引き継ぎ書を書かせるので 1 ターンかかる）の頭。
    * release に launcher: 'caller' を添えると、サーバーは OS の端末を開かず { launch: OsTerminalLaunch } を返す。起動できなければ <id>/release-abort で戻す。
    */
   prefix: '/api/host/conversations/',
 } as const;
 
 /** POST <id>/<op> で呼ぶ操作のうち、ホストが 1 つの口（conversations:op）で中継するもの。adopt・release・account・handover は専用の口を通す。 */
-export const CONVERSATION_OPS = ['command', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label'] as const;
+export const CONVERSATION_OPS = ['command', 'compact', 'clear', 'fork', 'rewind', 'resume', 'stop', 'label', 'edit-delivery', 'cancel-delivery'] as const;
 /** handover の答えを待つ上限。前の会話が引き継ぎ書を書くのをサーバーが待つ時間より長くする。 */
 export const HANDOVER_TIMEOUT_MS = 240_000;
 export type ConversationOp = (typeof CONVERSATION_OPS)[number];

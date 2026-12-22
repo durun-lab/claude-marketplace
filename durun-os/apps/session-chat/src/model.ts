@@ -1,5 +1,5 @@
 // 一覧と履歴の差分の当て方と、画面に出す短い言葉。描画から分けて、素の TS で持つ。
-import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, HistoryPatch, HookHealth, Item, Op, Question, StartOptions } from '@durun-os/sdk';
+import type { Account, AccountLimit, AccountsPatch, Conversation, ConversationsPatch, Delivery, HistoryPatch, HookHealth, Item, Op, Question, Sender, StartOptions, UnsentDelivery } from '@durun-os/sdk';
 
 const bySeq = (a: Item, b: Item): number => a.seq - b.seq;
 
@@ -117,6 +117,9 @@ export const whyNot = (c: Conversation, op: Op): string | undefined => {
   return v === true ? undefined : v.no;
 };
 
+/** 断られた理由。ホストの IPC が message の頭に付ける英語の前置きを外す。 */
+export const reasonOf = (e: Error): string => e.message.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
+
 const SUMMARY_MAX = 80;
 
 /** ツールの入力を 1 行にする。長ければ切る。 */
@@ -144,4 +147,53 @@ export const answerOf = (c: Choice): string => [...c.picked, c.other.trim()].fil
 export const collectAnswers = (questions: Question[], choices: Choice[]): Record<string, string> | undefined => {
   const entries = questions.map((q, i) => [q.question, answerOf(choices[i] ?? emptyChoice)] as const);
   return entries.length > 0 && entries.every(([, a]) => a !== '') ? Object.fromEntries(entries) : undefined;
+};
+
+export type RewindAs = 'inPlace' | 'fork';
+
+/** 発言の本文。文でない中身（画像など）は除く。 */
+export const textOfItem = (item: Item): string => item.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
+
+/**
+ * 発言の直前まで戻せない理由。会話の可否を先に見て、point を渡すと行き先としての可否も見る。
+ * 「最初の発言」は、前の項目がまだ読まれていないだけなら言い切れないので、サーバーに任せる。
+ */
+export const whyNotRewind = (c: Conversation, point?: { items: Item[]; hasMore: boolean; item: Item }): string | undefined => {
+  const no = whyNot(c, 'rewind');
+  if (no !== undefined || !point) return no;
+  const at = point.items.findIndex((i) => i.id === point.item.id);
+  if (point.items.slice(at + 1).some((i) => i.kind === 'clear')) return 'クリアより前の発言には戻せません';
+  const first = at === 0 ? !point.hasMore : point.items[at - 1]?.kind === 'clear';
+  return first ? '最初の発言より前には戻せません' : undefined;
+};
+
+/** 送信欄に本文を戻したときの中身。書きかけがあれば消さず、戻した本文を前に置く（Claude Code の端末が、待たせた発言を入力欄へ戻すときと同じ並び）。 */
+export const joinDraft = (text: string, draft: string): string => (draft.trim() ? `${text}\n${draft}` : text);
+
+/** 1 つの送信の新しい状態を当てる。並びは最初に届いた順のまま。 */
+export const applyDelivery = (all: Delivery[], d: Delivery): Delivery[] => (all.some((x) => x.clientId === d.clientId) ? all.map((x) => (x.clientId === d.clientId ? d : x)) : [...all, d]);
+
+export type HeldDelivery = Delivery & { unsent: UnsentDelivery };
+
+/** 取り消せないのは引き継ぎの最初の発言だけで、これは人間の発言より先に届く。 */
+const heldRank = (d: HeldDelivery): number => (d.unsent.can.cancel !== true ? 0 : d.unsent.sender.kind === 'human' ? 1 : 2);
+
+/** 待たせている送信を、届く順に並べる。queued はすぐ流れるので出さない。 */
+export const heldOf = (all: Delivery[]): HeldDelivery[] => all.filter((d): d is HeldDelivery => d.state === 'held' && d.unsent !== undefined).sort((a, b) => heldRank(a) - heldRank(b));
+
+export const holdReasons = (held: HeldDelivery[]): string => [...new Set(held.flatMap((d) => d.reason ?? []))].join(' / ');
+
+/** 直している送信が待ちから外れていれば、その訳。まだ待っていれば undefined。 */
+export const lostEdit = (all: Delivery[], clientId: string): string | undefined => {
+  const d = all.find((x) => x.clientId === clientId);
+  if (d?.state === 'held' || d?.state === 'queued') return undefined;
+  return d?.state === 'cancelled' ? 'この送信は取り消されました' : '待ちが済み、直す前の本文を送りました';
+};
+
+const SENDER_LABEL: Record<Sender['kind'], string> = { human: 'あなた', app: 'アプリ', agent: 'エージェント', workflow: 'ワークフロー' };
+
+/** 送り手の名前。エージェントは id が送り手の会話なので、一覧にあれば題名を添える。 */
+export const senderLabel = (s: Sender, list: Conversation[]): string => {
+  const from = s.kind === 'agent' ? list.find((c) => c.id === s.id)?.title : undefined;
+  return from ? `${SENDER_LABEL[s.kind]}（${from}）` : SENDER_LABEL[s.kind];
 };

@@ -212,6 +212,14 @@ const reopenContext = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'context
   return next;
 };
 
+const openIntent = (doc: LayoutDoc, a: Extract<LayoutAction, { type: 'openIntent' }>, newId: NewId): LayoutDoc => {
+  const id = newId();
+  const to = intentPlace(doc, a.intent, a.near, a.by);
+  const next = place(put(doc, { ...leaf(id, a.intent.type, a.intent), ...(a.by ? { by: a.by } : {}) }), id, to, newId);
+  if (!parentOf(next, id)) return doc;
+  return a.behind && to.kind === 'float' ? updateFree(next, to.parent, id, (p) => ({ ...p, order: [id, ...p.order.filter((c) => c !== id)] })) : next;
+};
+
 const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc => {
   switch (a.type) {
     case 'move':
@@ -238,7 +246,7 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
       return parentOf(next, id) ? next : doc;
     }
     case 'openIntent':
-      return reduceTree(doc, { type: 'open', app: a.intent.type, intent: a.intent, to: intentPlace(doc, a.intent, a.near, a.by) }, newId);
+      return openIntent(doc, a, newId);
     case 'relocate':
       return relocate(doc, a.node, a.to, newId);
     case 'close':
@@ -249,7 +257,8 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
     }
     case 'setApp': {
       const n = doc.nodes[a.leaf];
-      return n?.kind === 'leaf' ? put(doc, { ...n, app: a.app, intent: a.intent }) : doc;
+      // 人間がアプリを選び直した葉なので、開いた会話の印は残さない。
+      return n?.kind === 'leaf' ? put(doc, leaf(n.id, a.app, a.intent)) : doc;
     }
     case 'relayout':
       return relayout(doc, a);

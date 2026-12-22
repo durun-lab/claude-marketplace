@@ -95,6 +95,10 @@ const api: ShellApi = {
     declare: (apps) => ipcRenderer.send('commands:declare', apps),
     onCall: (fn) => on<AgentCommandCall & { id: string }>('command:call', ({ id, ...call }) => ipcRenderer.send('command:reply', id, fn(call))),
   },
+  confirm: {
+    onAsk: (fn) => ipcRenderer.on('confirm:ask', (_e, id: string, text: string) => void fn(id, text).then((answer) => ipcRenderer.send('confirm:reply', id, answer))),
+    onExpire: (fn) => on('confirm:expire', fn),
+  },
   dev: {
     info: () => ipcRenderer.invoke('dev:info'),
     onAppBuilt: (fn) => on('dev:app-built', fn),

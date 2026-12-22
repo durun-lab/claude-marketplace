@@ -3,10 +3,12 @@ import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Button, type Conversation, defineApp, type SettingSchema, type StartOptions } from '@durun-os/sdk';
 import { HandedOver, useFollowHandover } from './handover.tsx';
+import { HeldList, useDeliveries } from './held.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
-import { latestOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
+import { joinDraft, heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
 import { Composer, Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
+import { type Rewound, useRewind } from './rewind.tsx';
 import './style.css';
 
 /** 新しい会話の欄の初期値。欄で選び替えても書き換えない（Claude Code の model と permissions.defaultMode の設定と同じ位置づけ）。 */
@@ -38,8 +40,11 @@ const ConversationList = ({ list, selected, onSelect }: { list: Conversation[]; 
   </div>
 );
 
-const Log = ({ ctx, id }: { ctx: Ctx; id: string }) => {
+/** waiting は待たせている送信の項目。まだ届いていないので、履歴ではなく送信欄の上に出す。 */
+const Log = ({ ctx, c, waiting, rewound }: { ctx: Ctx; c: Conversation; waiting: Set<string | undefined>; rewound: Rewound }) => {
+  const { id } = c;
   const h = useHistory(ctx.host.sessions, id);
+  const rewind = useRewind({ c, sessions: ctx.host.sessions, items: h.items, hasMore: h.hasMore, done: rewound });
   const log = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const height = useRef(0);
@@ -71,26 +76,35 @@ const Log = ({ ctx, id }: { ctx: Ctx; id: string }) => {
         </div>
       )}
       {h.error && <div class="session-chat-error">{h.error}</div>}
-      {h.items.map((i) => (
-        <ItemView key={i.id} item={i} />
+      {h.items.filter((i) => !waiting.has(i.id)).map((i) => (
+        <ItemView key={i.id} item={i} {...rewind(i)} />
       ))}
     </div>
   );
 };
 
-type PaneProps = { ctx: Ctx; c: Conversation; next: Conversation | undefined; choose: (c: Conversation) => void; draft: { current: string } };
+type PaneProps = { ctx: Ctx; c: Conversation; list: Conversation[]; next: Conversation | undefined; choose: (c: Conversation, text?: string) => void; draft: { current: string } };
 
-const Pane = ({ ctx, c, next, choose, draft }: PaneProps) => {
+const Pane = ({ ctx, c, list, next, choose, draft }: PaneProps) => {
   const [error, setError] = useState('');
   const accounts = useAccounts(ctx.host.sessions);
+  // 送信欄は書きかけを自分で持つので、外から本文を入れるときは作り直す。
+  const [composer, setComposer] = useState(0);
+  const fill = (text: string): void => {
+    draft.current = joinDraft(text, draft.current);
+    setComposer((n) => n + 1);
+  };
+  const rewound: Rewound = (to, as, text) => (as === 'fork' ? choose(to, text) : fill(text));
+  const deliveries = useDeliveries(ctx.host.sessions, c.id);
   return (
     <>
       <Head c={c} accounts={accounts} />
       <Ops c={c} sessions={ctx.host.sessions} fail={setError} review={() => ctx.host.open({ action: 'view', type: 'review', target: c.id, ...(c.context ? { context: c.context } : {}) })} handover={() => ctx.host.contexts.handover(c.id)} />
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
-      <Log ctx={ctx} id={c.id} />
+      <Log ctx={ctx} c={c} waiting={new Set(heldOf(deliveries).map((d) => d.item))} rewound={rewound} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
-      {next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer c={c} sessions={ctx.host.sessions} draft={draft} />}
+      {!next && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
+      {next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer key={composer} c={c} sessions={ctx.host.sessions} draft={draft} />}
     </>
   );
 };
@@ -119,15 +133,15 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
     setSelected(c.id);
     point(c);
   };
-  const choose = (c: Conversation): void => {
+  const choose = (c: Conversation, text = ''): void => {
     // 書きかけは、書いていた会話に宛てたものなので、人間が選び替えた会話には持ち込まない。
-    draft.current = '';
+    draft.current = text;
     show(c);
   };
   const start = (opts: StartOptions): void => {
     if (!cwd.trim()) return;
     save({ cwd });
-    ctx.host.sessions.start(opts).then(choose, (e: Error) => setStartError(e.message));
+    ctx.host.sessions.start(opts).then((c) => choose(c), (e: Error) => setStartError(e.message));
   };
   const conversation = list.find((c) => c.id === selected);
   useFollowHandover({ list, shown: selected, live: saved.current.live, keep: (live) => save({ live }), show });
@@ -139,9 +153,9 @@ const Chat = ({ ctx }: { ctx: Ctx }) => {
     <div class="session-chat-main">
       <div class="session-chat-side">
         <NewConversation cwd={cwd} setCwd={setCwd} onStart={start} error={startError} settings={ctx.host.settings} accounts={accounts} />
-        <ConversationList list={list} selected={selected} onSelect={choose} />
+        <ConversationList list={list} selected={selected} onSelect={(c) => choose(c)} />
       </div>
-      <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} next={latestOf(list, conversation.id)} choose={choose} draft={draft} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
+      <div class="session-chat-pane">{conversation ? <Pane key={conversation.id} ctx={ctx} c={conversation} list={list} next={latestOf(list, conversation.id)} choose={choose} draft={draft} /> : <div class="session-chat-head">会話を選んでください</div>}</div>
     </div>
   );
 };

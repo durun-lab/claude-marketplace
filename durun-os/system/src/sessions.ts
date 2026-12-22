@@ -35,6 +35,8 @@ export const sessionsControl = (link: ConversationsLink, resources: Resources): 
       snapshot: (all) => (all as Delivery[]).forEach(fn),
       delta: (patch) => (patch as DeliveriesPatch).upsert.forEach(fn),
     }),
+  editDelivery: async (id, clientId, text) => (await link.op(id, 'edit-delivery', { clientId, text })) as Delivery,
+  cancelDelivery: async (id, clientId) => (await link.op(id, 'cancel-delivery', { clientId })) as Delivery,
   // 一覧は initializationResult の commands を覚える口が要るので、まだ持たない。
   commands: notYet('commands', 'D'),
   command: async (id, name, args) => (await link.op(id, 'command', { name, ...(args ? { args } : {}) })) as Delivery,

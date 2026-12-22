@@ -4,7 +4,7 @@ import { type Command, replyToResult, text, validName } from './commands.ts';
 import { callHost, onHostClosed } from './hostLink.ts';
 import type { AppCommands, CommandSpec } from './protocol.ts';
 
-const OS_SCOPE = 'os';
+export const OS_SCOPE = 'os';
 
 let apps: AppCommands[] = [];
 onHostClosed(() => {
@@ -43,10 +43,13 @@ const toCommand = (app: AppCommands, c: CommandSpec): Command => ({
   run: async (caller, args) => replyToResult(await callHost({ type: 'command', sessionId: caller.sessionId, command: `${app.id}.${c.id}`, args })),
 });
 
+/** いまホストに載っているアプリの id。 */
+export const hostApps = (): string[] => apps.map((a) => a.id);
+
 /** いまホストに載っているアプリの命令。 */
 export const appCommands = (): Command[] => apps.flatMap((a) => (a.commands ?? []).map((c) => toCommand(a, c)));
 
-/** 範囲 os の命令。窓の様子はホストのメインが持つ木から答える。 */
+/** 範囲 os の読む命令。窓を動かす命令は osCommands.ts。窓の様子はホストのメインが持つ木から答える。 */
 export const OS_COMMANDS: Command[] = [
   {
     scope: OS_SCOPE,
@@ -60,7 +63,7 @@ export const OS_COMMANDS: Command[] = [
   {
     scope: OS_SCOPE,
     verb: 'windows',
-    summary: 'デスクトップと外へ出した窓ごとに、開いている窓（葉）の id・アプリ・開いているものを JSON で返す',
+    summary: 'デスクトップと外へ出した窓ごとに、開いている窓（葉）の id・アプリ・開いているもの・属するコンテキスト・開いた会話（by。人間が開いた窓には無い）を JSON で返す',
     run: async (caller) => replyToResult(await callHost({ type: 'os', sessionId: caller.sessionId, method: 'windows' })),
   },
 ];
