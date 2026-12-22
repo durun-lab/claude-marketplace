@@ -132,8 +132,6 @@ export const createConversationsControl = (deps: Deps) => {
   const turnMarks = new Map<string, TurnMark>();
   let closing = false;
   /** 止まった会話の理由。プロセスが無いので running には残らない。 */
-  /** 起動の口で渡された model と permissionMode。再起動（resume）でも同じ値で起こす。 */
-  const launchExtras = new Map<string, Pick<StartOptions, 'model' | 'permissionMode'>>();
   /** 最後のターンが実際に使ったモデル名。 */
   const usedModels = new Map<string, string>();
   const lastExit = new Map<string, string | undefined>();
@@ -299,11 +297,6 @@ export const createConversationsControl = (deps: Deps) => {
     list?.publish(id);
   };
 
-  const launchExtrasOf = (id: string): Pick<LaunchOptions, 'model' | 'permissionMode'> => {
-    const x = launchExtras.get(id);
-    return { ...(x?.model ? { model: x.model } : {}), ...(x?.permissionMode ? { permissionMode: x.permissionMode as LaunchOptions['permissionMode'] } : {}) };
-  };
-
   /** 止まっていれば起動する。会話ログがあれば resume、無ければ表の id で新しく始める。その場の rewind の後なら、戻った先から続ける。 */
   const ensureRunning = (id: string): OwnedProcess => {
     const r = running.get(id);
@@ -332,7 +325,7 @@ export const createConversationsControl = (deps: Deps) => {
       onEvent(id, e);
     };
     try {
-      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, account, ...launchExtrasOf(id), ...(resumeAt ? { resumeAt } : {}), ...deps.mcp?.(id) }, on);
+      proc = deps.driver.launch({ conversation: id, claudeSessionId: row.claudeSessionId, resume, cwd: row.cwd, account, ...(deps.store.launch(id) as Pick<LaunchOptions, 'model' | 'permissionMode'>), ...(resumeAt ? { resumeAt } : {}), ...deps.mcp?.(id) }, on);
     } catch (e) {
       writers.release(id, 'sdk');
       throw e;
@@ -431,8 +424,7 @@ export const createConversationsControl = (deps: Deps) => {
     deps.store.insert({ id, claudeSessionId: c.claudeSessionId, cwd: c.cwd, title: c.title, createdAt: at, updatedAt: at, labels: c.labels });
     deps.store.addSegment({ conversation: id, claudeSessionId: c.claudeSessionId, startedBy: c.startedBy, startedAt: at });
     deps.contexts.attach(id, { name: c.title, startedBy: c.sender ?? { kind: 'human' }, ...(c.context ? { into: c.context } : {}), ...(c.role ? { role: c.role } : {}) });
-    const extras = c.extrasFrom && launchExtras.get(c.extrasFrom);
-    if (extras) launchExtras.set(id, extras);
+    if (c.extrasFrom) deps.store.setLaunch(id, deps.store.launch(c.extrasFrom));
     return id;
   };
 
@@ -449,7 +441,7 @@ export const createConversationsControl = (deps: Deps) => {
     // 起動の前に id を決めて表に書く。後から id を追わないため。
     const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start', ...(join ? { context: join.context, sender: join.sender, ...(join.role ? { role: join.role } : {}) } : {}) });
     if (opts.account) deps.accounts.assign(id, opts.account, 'start');
-    if (opts.model || opts.permissionMode) launchExtras.set(id, { model: opts.model, permissionMode: opts.permissionMode });
+    deps.store.setLaunch(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
     if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt });
     return conversation(id);
@@ -493,7 +485,7 @@ export const createConversationsControl = (deps: Deps) => {
   const liveOf = (id: string): Live | undefined => {
     const live = stateOf(id);
     const hooks = deps.hooks?.health(id);
-    const picked = launchExtras.get(id)?.model;
+    const picked = deps.store.launch(id).model;
     const used = usedModels.get(id);
     const extra: Partial<Live> = { ...(hooks && hooks.state !== 'off' ? { hooks } : {}), ...(picked || used ? { model: { ...(picked ? { picked } : {}), ...(used ? { used } : {}) } } : {}) };
     return Object.keys(extra).length ? { state: 'stopped', ...live, ...extra } : live;
@@ -510,7 +502,7 @@ export const createConversationsControl = (deps: Deps) => {
     } catch (e) {
       throw new Refused(`モデルを替えられませんでした: ${e instanceof Error ? e.message : String(e)}`);
     }
-    launchExtras.set(id, { ...launchExtras.get(id), model: model || undefined });
+    deps.store.setLaunch(id, { ...deps.store.launch(id), model: model || undefined });
     // 前のモデル名を、替えた後のものとして見せない。次のターンの init で分かる。
     usedModels.delete(id);
     list?.publish(id);
@@ -835,7 +827,7 @@ export const createConversationsControl = (deps: Deps) => {
     },
     start,
     /** 会話を起動するときの値。足した会話へ同じ値を渡すのに使う。 */
-    launchOf: (id: string): Pick<StartOptions, 'model' | 'permissionMode' | 'account'> => ({ ...launchExtras.get(id), account: deps.accounts.accountOf(id) }),
+    launchOf: (id: string): Pick<StartOptions, 'model' | 'permissionMode' | 'account'> => ({ ...deps.store.launch(id), account: deps.accounts.accountOf(id) }),
     /** 送信の今の状態。send は列に入れた時点の値を返すので、待たせたか失敗したかはこちらで読む。 */
     deliveryOf: (clientId: string): Delivery | undefined => {
       const row = deps.store.delivery(clientId);
@@ -887,11 +879,6 @@ export const createConversationsControl = (deps: Deps) => {
     verify: queue.verify,
     /** 流したまま届かなかった送信を片付ける。 */
     settle: settleAfterExit,
-    /** 起動の口で渡された値を、次の会話に写す。 */
-    copyLaunch: (from: string, to: string): void => {
-      const extras = launchExtras.get(from);
-      if (extras) launchExtras.set(to, extras);
-    },
     /** 起こして入力待ちにする。発言は送らない。 */
     wake: (id: string): void => {
       ensureRunning(id);
