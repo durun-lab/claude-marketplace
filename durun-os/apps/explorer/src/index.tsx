@@ -4,38 +4,7 @@ import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, Checkbox, defineApp, Dialog, type FileEntry, type FileRoot, LinkButton, type MenuBarMenu, MenuBar, SplitView, StatusBar, TaskBox, TextInput, Toolbar } from '@durun-os/sdk';
 import { Preview } from './preview.tsx';
-import {
-  addFavorite,
-  createNav,
-  displayName,
-  type ExplorerState,
-  favoriteLabels,
-  FAVORITES_MAX,
-  folderTitle,
-  formatSize,
-  formatTime,
-  initialState,
-  isFavorite,
-  joinPath,
-  kindLabel,
-  migrateState,
-  STATE_VERSION,
-  type Nav,
-  NO_SELECTION,
-  parentOf,
-  parseFavorites,
-  previewTarget,
-  removeFavorite,
-  pickSelection,
-  pruneSelection,
-  type Selection,
-  selectAll,
-  type SortKey,
-  sortEntries,
-  statusFields,
-  type ViewOptions,
-  visibleEntries,
-} from './model.ts';
+import { addFavorite, createNav, displayName, type ExplorerState, favoriteLabels, FAVORITES_MAX, folderTitle, formatSize, formatTime, initialState, isFavorite, joinPath, kindLabel, migrateState, STATE_VERSION, type Nav, NO_SELECTION, parentOf, parseFavorites, previewTarget, removeFavorite, pickSelection, pruneSelection, type Selection, selectAll, type SortKey, sortEntries, statusFields, type ViewOptions, visibleEntries, shownLayout, type ColumnWidths } from './model.ts';
 import './style.css';
 
 const manifest = defineApp({
@@ -138,14 +107,14 @@ const cellText = (e: FileEntry, key: SortKey, opts: ViewOptions): string => {
 
 const iconOf = (e: FileEntry): string => (e.kind === 'dir' ? '📁' : e.kind === 'link' ? '🔗' : '📄');
 
-type ListProps = { nav: Nav; state: ExplorerState; listing: Listing | undefined; rows: FileEntry[]; opts: ViewOptions; sel: Selection; pick: (name: string, e: MouseEvent) => void; clear: () => void; open: (e: FileEntry) => void };
+type ListProps = { nav: Nav; state: ExplorerState; widths: ColumnWidths; listing: Listing | undefined; rows: FileEntry[]; opts: ViewOptions; sel: Selection; pick: (name: string, e: MouseEvent) => void; clear: () => void; open: (e: FileEntry) => void };
 
-const List = ({ nav, state, listing, rows, opts, sel, pick, clear, open }: ListProps) => (
+const List = ({ nav, state, widths, listing, rows, opts, sel, pick, clear, open }: ListProps) => (
   <div class="explorer-list" onClick={clear}>
-    <table class="explorer-table" style={{ width: COLUMNS.reduce((n, c) => n + state.widths[c.key], 0) }}>
+    <table class="explorer-table" style={{ width: COLUMNS.reduce((n, c) => n + widths[c.key], 0) }}>
       <colgroup>
         {COLUMNS.map((c) => (
-          <col key={c.key} style={{ width: state.widths[c.key] }} />
+          <col key={c.key} style={{ width: widths[c.key] }} />
         ))}
       </colgroup>
       <thead>
@@ -159,8 +128,8 @@ const List = ({ nav, state, listing, rows, opts, sel, pick, clear, open }: ListP
               <span
                 class="explorer-grip"
                 onClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => (e.stopPropagation(), dragX(e, state.widths[c.key], (w) => nav.setWidth(c.key, w)))}
-                onDblClick={(e) => nav.setWidth(c.key, fitColumn(e.currentTarget.parentElement as HTMLElement, i))}
+                onPointerDown={(e) => (e.stopPropagation(), dragX(e, widths[c.key], (w) => nav.setWidth(c.key, w, widths)))}
+                onDblClick={(e) => nav.setWidth(c.key, fitColumn(e.currentTarget.parentElement as HTMLElement, i), widths)}
               />
             </th>
           ))}
@@ -300,16 +269,17 @@ const Explorer = ({ ctx, nav }: { ctx: Ctx; nav: Nav }) => {
   );
   const status = statusFields(rows, sel);
   const target = previewTarget(rows, sel);
+  const shown = shownLayout(state, preview);
   return (
-    <div class="explorer-main" style={`--explorer-side:${state.side}px;--explorer-preview:${state.preview}px`}>
+    <div class="explorer-main" style={`--explorer-side:${shown.side}px;--explorer-preview:${state.preview}px`}>
       <MenuBar menus={menus} />
       <Toolbar items={items} />
       <Address nav={nav} path={state.path} />
       <div class="explorer-body">
         <SplitView side={side}>
-          <List nav={nav} state={state} listing={listing} rows={rows} opts={opts} sel={sel} pick={(name, e) => setSel((s) => pickSelection(s, order, name, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }))} clear={() => setSel(NO_SELECTION)} open={open} />
+          <List nav={nav} state={state} widths={shown.widths} listing={listing} rows={rows} opts={opts} sel={sel} pick={(name, e) => setSel((s) => pickSelection(s, order, name, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey }))} clear={() => setSel(NO_SELECTION)} open={open} />
         </SplitView>
-        <div class="explorer-splitter" title="ドラッグで幅を変える" onPointerDown={(e) => dragX(e, state.side, nav.setSide)} />
+        <div class="explorer-splitter" title="ドラッグで幅を変える" onPointerDown={(e) => dragX(e, shown.side, nav.setSide)} />
         {preview && (
           <>
             {/* 左へ引くと欄が広がるので、幅を負の値にして差を受ける。開始の値は、窓が狭くて縮んでいるときのために実際の幅を使う。 */}
