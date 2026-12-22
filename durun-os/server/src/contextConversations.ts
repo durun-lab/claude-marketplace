@@ -4,14 +4,16 @@ import { resolve } from 'node:path';
 import type { Delivery, Sender } from '@durun-os/sdk/sessions';
 import type { Command } from './commands.ts';
 import { CONTEXT_SCOPE, str, write } from './contextCommands.ts';
+import { checkContextLimits, DEFAULT_LIMITS } from './contextLimits.ts';
 import type { Contexts } from './contexts.ts';
 import { type Look, nameOf, READ_MORE, sharingWith, summarize, type Summary, summaryText } from './contextSummary.ts';
 import type { ConversationsControl } from './conversationsControl.ts';
 import { isDir } from './conversationsHttp.ts';
+import type { ContextLimits } from './protocol.ts';
 
 const TITLE_CHARS = 40;
 
-type Deps = Look & { contexts: Contexts; control: Pick<ConversationsControl, 'start' | 'send' | 'deliveryOf' | 'launchOf'>; newId?: () => string };
+type Deps = Look & { contexts: Contexts; control: Pick<ConversationsControl, 'start' | 'send' | 'deliveryOf' | 'launchOf' | 'hasUnsent'>; limits?: () => ContextLimits; newId?: () => string };
 type Own = { context: string; conversation: string };
 
 // 確認なしで通す範囲の狭い順。名前は Claude Code の --permission-mode と同じ。
@@ -58,6 +60,7 @@ const firstMessage = (prompt: string, from: string, summary: Summary): string =>
     `[durun-os] この依頼は、人間ではなく会話${from}のエージェントが送りました。`,
     summaryText(summary),
     `${READ_MORE}依頼した会話への報告や相談は context tell で送ってください。`,
+    'context start で会話を足すときは、深さと同時に動く数に上限があります。',
   ].join('\n');
 
 const start = (deps: Deps, own: Own, args: Record<string, unknown>) => {
@@ -68,6 +71,9 @@ const start = (deps: Deps, own: Own, args: Record<string, unknown>) => {
   if (!mine) throw new Error(`会話 ${own.conversation} はありません。`);
   const cwd = resolve(mine.cwd, str(args.cwd) ?? '.');
   if (!isDir(cwd)) throw new Error(`作業フォルダ ${cwd} はありません。`);
+  const context = deps.contexts.read(own.context);
+  if (!context) throw new Error(`コンテキスト ${own.context} はありません。`);
+  checkContextLimits(context, own.conversation, deps.limits?.() ?? DEFAULT_LIMITS, { conversationOf: deps.conversationOf, hasUnsent: deps.control.hasUnsent });
   const launch = deps.control.launchOf(own.conversation);
   const model = str(args.model)?.trim() ?? launch.model;
   const permissionMode = modeFor(str(args.permissionMode)?.trim(), launch.permissionMode);
@@ -108,7 +114,7 @@ export const contextConversationCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'start',
-    summary: '自分のコンテキストに会話を足して始め、仕事を任せる。最初の発言にコンテキストの要約が付く。足した会話の id と、同じ作業フォルダで動く会話があればその id を JSON で返す',
+    summary: '自分のコンテキストに会話を足して始め、仕事を任せる。最初の発言にコンテキストの要約が付く。足した会話の id と、同じ作業フォルダで動く会話があればその id を JSON で返す。足せる深さと、コンテキストで同時に動く数には上限があり、超えると理由を返して断る',
     args: {
       prompt: '足す会話への依頼。自分の会話の履歴は渡らないので、要ることを書く',
       role: '役割の名前（例: レビュー）。省ける',
