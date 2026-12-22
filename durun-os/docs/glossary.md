@@ -60,6 +60,9 @@
 | アーカイブ | `archive`、`ConversationPlace` | 会話を一覧から外すだけの操作と、その置き場所 |
 | ゴミ箱 | `trash`、`ConversationPlace` | 破棄を待つ置き場所。戻すと、入れる前の場所に戻る |
 | 破棄 | `discard` | ゴミ箱の会話を durun-os の表から消す、戻せない操作。Claude Code の会話ログは消さない |
+| 整形・原文 | `MarkdownView`・`MarkdownSource`、`ChatState.replies`、`DocView` | Markdown を見出しや表の形にして出すのが「整形」、元の文字のまま出すのが「原文」。資料の葉と、会話の葉の Claude の返答で切り替える |
+| 要点 | `PermissionText.line`、`permissionText`、`PermissionAsk` | 許可の確認で、何を許すのかを 1 行にした文（コマンドやパス）。要対応と会話の葉で同じものを出し、広げると入力の全部を読める |
+| ログインの様子 | `Account.login`、`AccountLogin` | 足したアカウントの、未ログイン・ログインの途中・未確認・確認済み。ログインの端末を開いた事実と、身元を聞けた時刻だけで決める |
 | 下書き | `ChatState.drafts` | 送信欄の、まだ送っていない本文と添付。会話ごとに持つ |
 | 添付 | `Attachment` | 発言に添える画像かファイル |
 | 使用量 | `UsageWindow` | アカウントごとの、5 時間と 7 日の上限に対して使った割合。会話の「残量」とは別 |
