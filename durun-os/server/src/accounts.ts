@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS conversation_accounts (
 
 type Raw = Record<string, string | number | null>;
 type RateLimit = Extract<StreamEvent, { kind: 'rateLimit' }>;
+/** 会話のアカウントが決まったきっかけ。 */
+export type AssignedBy = 'start' | 'switch' | 'handover' | 'fork';
 export type IdentityCheck = 'first' | 'same' | 'mismatch';
 
 const accountOf = (r: Raw): Account => ({
@@ -129,7 +131,7 @@ export const createAccounts = (deps: Deps) => {
       const r = db.prepare('SELECT account FROM conversation_accounts WHERE conversation = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(conversation) as Raw | undefined;
       return r ? String(r.account) : DEFAULT_ACCOUNT;
     },
-    assign: (conversation: string, account: string, by: 'start' | 'switch' | 'handover'): void => {
+    assign: (conversation: string, account: string, by: AssignedBy): void => {
       db.prepare('INSERT INTO conversation_accounts VALUES (?, ?, ?, ?)').run(conversation, account, now(), by);
     },
     /** 届いた身元を照らす。初めてなら覚え、同じなら見た時刻を進め、違えば覚えずに mismatch を返す。 */

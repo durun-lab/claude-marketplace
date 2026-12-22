@@ -1,5 +1,5 @@
 // システム層とホストの間の約束。アプリには見せない。
-import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, CommandState, Context, ContextAbout, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, ReviewsHost, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountResult } from '@durun-os/sdk';
+import type { Account, AddAccountOptions, AppManifest, AuthGrant, AuthSnapshot, Binding, BrokeredRequest, BrokeredResponse, ChangesHost, CommandState, Context, ContextAbout, ContextDoc, ContextId, ContextSummary, Conversation, Delivery, FilesHost, Handover, HistoryPage, InputSpec, Intent, PageOptions, PendingAnswer, PaneView, PtyInfo, Rect, ReviewsHost, SecretInput, SendMessage, SessionLite, SettingValue, StartOptions, SwitchAccountOptions, SwitchAccountResult } from '@durun-os/sdk';
 import type { AttentionView } from './attention.ts';
 import type { CommandOutcome, OscState } from './commands.ts';
 import type { SettingsDoc } from './settings.ts';
@@ -177,7 +177,7 @@ export type ConversationsLink = {
   answer: (id: string, pendingId: string, answer: PendingAnswer) => Promise<void>;
   /** POST <id>/<op> の操作（command・compact・clear・fork・rewind・resume・stop・label）。答えの本文をそのまま返す。 */
   op: (id: string, op: string, body?: unknown) => Promise<unknown>;
-  switchAccount: (id: string, account: string, opts: { confirm?: boolean }) => Promise<SwitchAccountResult>;
+  switchAccount: (id: string, account: string, opts: SwitchAccountOptions) => Promise<SwitchAccountResult>;
   accounts: () => Promise<Account[]>;
   addAccount: (opts: AddAccountOptions) => Promise<Account>;
   removeAccount: (id: string) => Promise<void>;

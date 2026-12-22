@@ -7,6 +7,7 @@ import { Composer } from './composer.tsx';
 import { HandedOver, useFollowHandover } from './handover.tsx';
 import { HeldList, useDeliveries } from './held.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
+import { IdentityCheck } from './identity.tsx';
 import { heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel } from './model.ts';
 import { Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
@@ -106,6 +107,7 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
       {error && <div class="session-chat-error session-chat-banner">{error}</div>}
       <Log ctx={ctx} c={c} waiting={new Set(heldOf(deliveries).map((d) => d.item))} rewound={rewound} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
+      {!next && !c.place && c.unverifiedIdentity && <IdentityCheck c={c} seen={c.unverifiedIdentity} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
       {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
       {c.place ? <Placed c={c} sessions={ctx.host.sessions} fail={setError} /> : next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer key={composer} c={c} sessions={ctx.host.sessions} store={store} />}
     </>
