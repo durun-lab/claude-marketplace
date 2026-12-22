@@ -27,15 +27,29 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
   const renamed = new Map<string, string>();
   /** 起動と停止の順番。 */
   const order: string[] = [];
+  /** 状態が変わりうる出来事（差分、起動、発言、停止）のたびに呼ぶ。 */
+  const watchers = new Set<() => void>();
+  const changed = (): void => watchers.forEach((check) => queueMicrotask(check));
+  /** done が成り立つまで待つ。切り替えはファイルと表の読み書きを挟むので、時間では終わりを決められない。 */
+  const until = (done: () => boolean): Promise<void> =>
+    new Promise((resolve) => {
+      const check = (): void => {
+        if (!done() || !watchers.delete(check)) return;
+        resolve();
+      };
+      watchers.add(check);
+      check();
+    });
   const driver: Driver = {
     launch: (opts, on) => {
       if (failLaunch()) throw new Error('起動の失敗');
       order.push(`launch ${opts.conversation}`);
       const l: Launch = { opts, sent: [], emit: on, closed: false };
       launches.push(l);
+      changed();
       // 止める頼みと止まり終えの間には間がある。
-      const close = () => setTimeout(() => (order.push(`exit ${opts.conversation}`), (l.closed = true), on({ kind: 'exit' })), 5);
-      return { send: (m) => void l.sent.push(m), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close };
+      const close = () => setTimeout(() => (order.push(`exit ${opts.conversation}`), (l.closed = true), on({ kind: 'exit' }), changed()), 5);
+      return { send: (m) => void (l.sent.push(m), changed()), interrupt: async () => undefined, answer: () => true, rewindFiles: async () => ({ ok: false }), close };
     },
     fork: async () => 'forked',
   };
@@ -44,7 +58,7 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
   const platform: PlatformEnv = { os: 'linux', env: { CLAUDE_CONFIG_DIR: join(dir, 'claude') }, home: dir };
   const bus = createBus({ epoch: 'e' });
   const got: BusMessage[] = [];
-  bus.connect((m) => void got.push(m));
+  bus.connect((m) => void (got.push(m), changed()));
   const service = createConversations({
     dataDir: join(dir, 'data'),
     bus,
@@ -92,14 +106,19 @@ const setup = ({ dir = mkdtempSync(join(tmpdir(), 'handover-')), noteMs, failLau
   const idle = async (opts: Record<string, unknown> = {}) => {
     const c = await begin(opts);
     endTurn(c.id);
-    await settle();
     return c;
   };
   const context = (c: Conversation) => service.contexts.read(c.context as string) as Context;
-  return { dir, work, launches, renamed, order, service, bus, got, call, op, conv, no, run, ok, launchOf, endTurn, begin, idle, context };
+  /** 引き継ぎが count 回済むまで待つ。記録と次の会話の起動は一続きに走る。 */
+  const handedOver = async (c: Conversation, count = 1): Promise<string> => {
+    await until(() => context(c).handovers.length >= count);
+    return context(c).handovers[count - 1]?.to as string;
+  };
+  return { until, handedOver, dir, work, launches, renamed, order, service, bus, got, call, op, conv, no, run, ok, launchOf, endTurn, begin, idle, context };
 };
 
-const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+/** 何も起きないことを確かめる前に、積まれた処理を 1 巡させる。 */
+const tick = () => new Promise((r) => setImmediate(r));
 const HUMAN = { kind: 'human' } as const;
 
 test('会話が自分で handover を呼ぶと、ターンの終わりに前の会話が止まり、止まり終えてから次の会話が引き継ぎ書で始まる', async () => {
@@ -108,11 +127,11 @@ test('会話が自分で handover を呼ぶと、ターンの終わりに前の�
   await s.op(a.id, 'label', { key: 'x.y', value: 'z' });
   assert.equal((await s.ok(a.id, 'handover', { note: '半分できた。次は試す。' })).handover, 'accepted');
   // ターンの途中では止めない。
-  await settle();
+  await tick();
   assert.equal(s.launches.length, 1);
   assert.equal(s.conv(a.id).reason, '引き継ぎの途中です');
   s.endTurn(a.id);
-  await settle();
+  await s.handedOver(a);
   const [h] = s.context(a).handovers;
   assert.ok(h);
   assert.deepEqual([h.from, h.note, h.startedBy], [a.id, '半分できた。次は試す。', { kind: 'agent', id: a.id }]);
@@ -157,7 +176,6 @@ test('タスクと外の参照の担当、始めた送り手を次の会話に�
   const ctx = root.context as string;
   const a = (await s.ok(root.id, 'start', { prompt: '実装', role: '実装' })).conversation as string;
   s.endTurn(a);
-  await settle();
   const child = (await s.ok(a, 'start', { prompt: '子' })).conversation as string;
   const mine = await s.ok(a, 'set-tasks', { tasks: [{ title: '途中', state: 'in_progress', assignee: a }, { title: '済み', state: 'completed', assignee: a }, { title: '空き' }] });
   const pr = await s.ok(root.id, 'link', { url: 'https://example.com/pr/2', title: '元の PR' });
@@ -184,7 +202,7 @@ test('人間が始めると、前の会話に引き継ぎ書を書かせてか�
   const a = await s.idle();
   s.got.length = 0;
   const done = s.op(a.id, 'handover');
-  await settle();
+  await s.until(() => s.no(a.id, 'handover') === '引き継ぎの途中です');
   assert.match(s.launchOf(a.id).sent.at(-1)?.text ?? '', /"context handover"/);
   assert.equal(s.no(a.id, 'handover'), '引き継ぎの途中です');
   assert.equal((await s.op(a.id, 'handover')).status, 409);
@@ -204,7 +222,8 @@ test('引き継ぎ書が書かれないままターンが終わる、期限が�
     const s = setup(how === 'timeout' ? { noteMs: 20 } : {});
     const a = await s.idle();
     const done = s.op(a.id, 'handover');
-    await settle(5);
+    // 期限の場合は、頼んだ直後に切り替わりうるので待たない。
+    if (how !== 'timeout') await s.until(() => s.no(a.id, 'handover') === '引き継ぎの途中です');
     if (how === 'turn') s.endTurn(a.id);
     if (how === 'crash') s.launchOf(a.id).emit({ kind: 'exit', error: '落ちた' });
     const h = (await done).body as Handover;
@@ -225,7 +244,6 @@ test('断る理由: 作業中、確認待ち、見るだけの会話、引き継
   assert.equal((await s.op(a.id, 'handover', { note: 'n' })).status, 409);
   s.launchOf(a.id).emit({ kind: 'askEnd', id: 't' });
   s.endTurn(a.id);
-  await settle();
   assert.equal(s.no(a.id, 'handover'), undefined);
 
   const seen = await s.idle();
@@ -259,8 +277,7 @@ test('引き継ぎの途中に届いた発言は次の会話へ移し、最初�
   await s.op(a.id, 'send', { clientId: 'k1', text: '途中に' });
   s.launchOf(a.id).emit({ kind: 'askEnd', id: 't' });
   s.endTurn(a.id);
-  await settle();
-  const to = s.context(a).handovers[0]?.to as string;
+  const to = await s.handedOver(a);
   assert.equal(s.launchOf(a.id).sent.length, 1);
   assert.deepEqual(s.launchOf(to).sent.slice(1).map((m) => m.text), ['確認の間に', '途中に']);
   assert.match(s.launchOf(to).sent[0]?.text ?? '', /続きです/);
@@ -273,7 +290,6 @@ test('引き継ぎ済みの会話への tell と担当は次の会話へ回り�
   const b = (await s.ok(a.id, 'start', { prompt: 'p' })).conversation as string;
   const first = (await s.op(a.id, 'handover', { note: '1' })).body as Handover;
   s.endTurn(first.to);
-  await settle();
   const second = (await s.op(first.to, 'handover', { note: '2' })).body as Handover;
   const told = await s.ok(b, 'tell', { conversation: a.id, text: '終わった' });
   assert.equal(told.conversation, second.to);
@@ -299,7 +315,8 @@ test('次の会話を立てる前に失敗したら、前の会話を起こし�
   await s.ok(a.id, 'handover', { note: 'n' });
   await s.op(a.id, 'send', { clientId: 'k', text: '途中に' });
   s.endTurn(a.id);
-  await settle();
+  // 起こし直した会話に、理由と待たせていた発言が流れるまで。
+  await s.until(() => s.order.length === 3 && s.launchOf(a.id).sent.length === 2);
   const c = s.context(a);
   assert.deepEqual([c.handovers, c.members.length, c.tasks.find((t) => t.id === task.id)?.assignee], [[], 1, a.id]);
   assert.deepEqual(s.order, [`launch ${a.id}`, `exit ${a.id}`, `launch ${a.id}`]);
@@ -309,7 +326,6 @@ test('次の会話を立てる前に失敗したら、前の会話を起こし�
 
   // 人間が始めたときは理由を返し、起こして待機に戻す。
   s.endTurn(a.id);
-  await settle();
   const r = await s.op(a.id, 'handover', { note: 'n' }).catch((e: Error) => e);
   assert.match(String((r as Error).message), /書けない/);
   assert.equal(s.conv(a.id).state, 'idle');
@@ -336,15 +352,16 @@ test('次の会話の起動に失敗しても、最初の発言と移した発�
   await s.op(a.id, 'send', { clientId: 'k', text: '途中に' });
   fail = true;
   s.endTurn(a.id);
-  await settle();
-  const to = s.context(a).handovers[0]?.to as string;
+  const to = await s.handedOver(a);
   assert.deepEqual([s.conv(to).state, s.conv(to).reason], ['failed', '起動の失敗']);
   fail = false;
   assert.equal((await s.op(to, 'resume')).status, 200);
   assert.deepEqual(s.launchOf(to).sent.map((m) => m.text.slice(0, 9)), ['「設計を決める」の', '途中に']);
   // 起動した直後に落ちたときも、送り直せる。
+  s.got.length = 0;
   s.launchOf(to).emit({ kind: 'exit', error: '落ちた' });
-  await settle();
+  // 届かなかった発言は、会話ログを読んだ後で列に戻る。
+  await s.until(() => s.got.some((m) => m.kind === 'delta' && JSON.stringify(m.patch).includes('"held"')));
   await s.op(to, 'resume');
   assert.equal(s.launchOf(to).sent.length, 2);
   s.service.close();
@@ -355,12 +372,11 @@ test('サーバーを起こし直しても引き継ぎの記録とつながり�
   const a = await first.begin();
   await first.op(a.id, 'send', { clientId: 'c', text: '/compact' });
   first.launchOf(a.id).emit({ kind: 'accepted', uuid: first.launchOf(a.id).sent[1]?.uuid as string });
-  await settle();
   // /compact の送信は会話ログに同じ uuid で載らず、accepted のまま残る。
   first.launchOf(a.id).sent.pop();
   await first.ok(a.id, 'handover', { note: 'n' });
   first.endTurn(a.id);
-  await settle();
+  await first.handedOver(a);
   const [h] = first.context(a).handovers as [Handover];
   first.service.close();
 
@@ -379,12 +395,12 @@ test('次の会話は前の会話の題名のままで、利用者が付けた�
   const a = await s.idle();
   const h = (await s.op(a.id, 'handover', { note: 'n' })).body as Handover;
   s.endTurn(h.to);
-  await settle();
+  await tick();
   assert.equal(s.conv(h.to).title, '設計を決める');
   s.renamed.set(s.conv(h.to).claudeSessionId, '付けた名前');
   await s.op(h.to, 'send', { clientId: 'k', text: 'x' });
   s.endTurn(h.to);
-  await settle();
+  await s.until(() => s.conv(h.to).title === '付けた名前');
   assert.equal(s.conv(h.to).title, '付けた名前');
   s.service.close();
 });
