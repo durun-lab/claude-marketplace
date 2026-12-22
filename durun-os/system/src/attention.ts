@@ -68,7 +68,7 @@ export const noticeText = (c: Conversation, kind: AttentionKind, review?: Pick<R
   const title = c.title || c.cwd.split(/[\\/]/).filter(Boolean).at(-1) || '会話';
   if (kind === 'done') return { title, body: '返答が終わりました' };
   if (kind === 'failed') return { title, body: 'エラーで止まりました' };
-  if (kind === 'undelivered') return { title, body: `発言が届きませんでした: ${short((c.undelivered?.at(-1)?.reason ?? '').replace(/\s+/g, ' '))}` };
+  if (kind === 'undelivered') return { title, body: `${short((c.undelivered?.at(-1)?.reason ?? '').replace(/\s+/g, ' '))}（発言が届きませんでした）` };
   if (kind === 'review') return { title, body: `${short((review?.summary ?? '').replace(/\s+/g, ' '))}（レビューの依頼）` };
   const p = c.pending.at(-1);
   if (p?.kind === 'permission') return { title, body: short(`${p.tool} の許可を待っています`) };

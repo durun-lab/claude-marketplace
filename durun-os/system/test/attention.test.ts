@@ -195,7 +195,7 @@ test('届かなかった送信は知らせ、見ても残り、片付けると�
   const lost = [{ clientId: 'k1', reason: 'PATH に claude が\n見つかりません' }];
   att.update([conv('c1', 'working', { title: '調査' })]);
   att.update([conv('c1', 'failed', { title: '調査', undelivered: lost })]);
-  assert.deepEqual(notices, [{ conversation: 'c1', kind: 'undelivered', title: '調査', body: '発言が届きませんでした: PATH に claude が 見つかりません' }]);
+  assert.deepEqual(notices, [{ conversation: 'c1', kind: 'undelivered', title: '調査', body: 'PATH に claude が 見つかりません（発言が届きませんでした）' }]);
   assert.deepEqual(needs.map((n) => n.kind), ['undelivered']);
   att.view(doc(), () => true);
   att.update([conv('c1', 'working', { title: '調査', undelivered: lost })]);
