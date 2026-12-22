@@ -91,7 +91,7 @@ export const summaryText = (s: Summary): string => {
     ...section('会話', s.conversations.filter((c) => !c.replacedBy).map((c) => [nameOf(c.title, c.id), ...(c.you ? ['あなた'] : []), ...(c.role ? [`役割 ${c.role}`] : []), ...(c.cwd ? [`作業フォルダ ${c.cwd}`] : [])].join('、'))),
     ...(sharing.length ? [`同じ作業フォルダで動いている会話: ${sharing.map((id) => nameOf(titles.get(id), id)).join('、')}。同じファイルを同時に書くと上書きになるので、書くファイルを分けてください。`] : []),
     ...section(`終わっていないタスク（完了 ${s.progress.completed}/${s.progress.total}）`, open.map((t) => `${oneLine(t.title)}（task: ${t.id}）、${TASK_STATE[t.state]}${t.assignee ? `、${holder(t.assignee)}` : ''}`)),
-    ...section('資料', s.docs.map((d) => oneLine(d.title))),
+    ...section('資料（本文は context read-doc の doc に id を渡すと読めます）', s.docs.map((d) => `${oneLine(d.title)}（doc: ${d.id}）`)),
     ...section('外の参照', s.links.map((l) => `${oneLine(l.title)} ${l.url}${l.owner ? `、${holder(l.owner)}` : ''}`)),
     ...latest('決めたこと', s.decisions.map((n) => oneLine(n.text))),
     ...latest('メモ', s.notes.map((n) => oneLine(n.text))),

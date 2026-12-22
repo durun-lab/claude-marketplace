@@ -94,13 +94,13 @@ test('start の最初の発言は依頼で始まり、送り手とコンテキ�
   const s = setup();
   const a = await s.begin();
   const context = a.context as string;
-  s.service.contexts.addDoc(context, { title: '設計の案', body: 'b', addedBy: { kind: 'human' } });
+  const doc = s.service.contexts.addDoc(context, { title: '設計の案', body: 'b', addedBy: { kind: 'human' } }).id;
   s.service.contexts.setTasks(context, [{ title: '作る', state: 'in_progress', assignee: a.id }, { title: '調べた', state: 'completed' }]);
   const r = await s.ok(a.id, 'start', { prompt: 'レビューして', role: 'レビュー' });
   const [first] = s.launchOf(r.conversation).sent;
   const said = first?.text ?? '';
   assert.ok(said.startsWith('レビューして\n'), said);
-  for (const part of [`人間ではなく会話「設計を決める」（conversation: ${a.id}）のエージェント`, 'コンテキスト: 設計を決める', 'あなたの役割: レビュー', `「レビューして」（conversation: ${r.conversation}）、あなた、役割 レビュー`, '完了 1/2', '作る（task: ', '進行中、担当 「設計を決める」', '- 設計の案', `同じ作業フォルダで動いている会話: 「設計を決める」（conversation: ${a.id}）`]) assert.ok(said.includes(part), `${part}\n${said}`);
+  for (const part of [`人間ではなく会話「設計を決める」（conversation: ${a.id}）のエージェント`, 'コンテキスト: 設計を決める', 'あなたの役割: レビュー', `「レビューして」（conversation: ${r.conversation}）、あなた、役割 レビュー`, '完了 1/2', '作る（task: ', '進行中、担当 「設計を決める」', 'context read-doc', `- 設計の案（doc: ${doc}）`, `同じ作業フォルダで動いている会話: 「設計を決める」（conversation: ${a.id}）`]) assert.ok(said.includes(part), `${part}\n${said}`);
   assert.ok(!said.includes('調べた'));
   assert.ok(!said.includes('目的:'));
   // 依頼が / で始まっても、スラッシュコマンドとして動かさない。
