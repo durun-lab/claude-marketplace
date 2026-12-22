@@ -16,7 +16,7 @@ export type NotifyMode = 'unseen' | 'always' | 'off';
 export type AttentionSummary = { working: number; waiting: number; alert: number; needs: number };
 
 /** 会話を開くアプリ。会話の葉が 1 つも無いときに、通知から開く先。 */
-const CONVERSATION_APP = 'session-chat';
+export const CONVERSATION_APP = 'session-chat';
 
 export const conversationIntent = (c: Pick<Conversation, 'id' | 'context'>): Intent => ({ action: 'view', type: CONVERSATION_APP, target: c.id, ...(c.context ? { context: c.context } : {}) });
 

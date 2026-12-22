@@ -3,7 +3,7 @@ import type { AppManifest, AppModule, EventsFor, HostFor, Intent, PaneHost, Pane
 import { authHost, authManage } from './authClient.ts';
 import { appBusApi, type BusClient, createBusClient } from './bus.ts';
 import { registerAppCommands } from './commands.ts';
-import { contextsControl, contextsHost } from './contexts.ts';
+import { contextsControl, contextsHost, followContextNames } from './contexts.ts';
 import { createLifecycle, DEFAULT_SUSPEND_AFTER_MS, type LifecycleOptions } from './lifecycle.ts';
 import { PTY_APP, ptyHost } from './pty.ts';
 import { sessionsControl, sessionsHost } from './sessions.ts';
@@ -35,6 +35,8 @@ export const startBus = (): void => {
   window.shell.bus.onMessage(busClient().handle);
   window.shell.bus.declare(apps().map((a) => ({ id: a.manifest.id, emits: [...(a.manifest.events?.emits ?? [])], subscribes: [...(a.manifest.events?.subscribes ?? [])] })));
 };
+
+export const watchContextNames = (onNames: Parameters<typeof followContextNames>[1]): void => followContextNames(busClient(), onNames);
 
 // ─── ブラウザペイン ───────────────────────────────────────────────────────
 

@@ -71,7 +71,8 @@ export type Place =
 /** 木の変更は全部これを通す。保存、セッションからの操作、undo を同じ入口にするため（Wave Terminal、FlexLayout）。 */
 export type LayoutAction =
   | { type: 'move'; parent: string; child: string; rect: Rect }
-  | { type: 'raise'; parent: string; child: string }
+  /** group は、同じコンテキストの窓も続けて手前に出す。 */
+  | { type: 'raise'; parent: string; child: string; group?: boolean }
   | { type: 'ratios'; parent: string; ratios: number[] }
   | { type: 'open'; app: string; intent: Intent; to: Place }
   /** Intent の type のアプリで開く。置き場所は木が決める（near の葉の隣、無ければ同じコンテキストの葉の隣で、by の会話を出す葉を先にする）。 */
