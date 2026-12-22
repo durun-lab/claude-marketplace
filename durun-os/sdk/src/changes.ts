@@ -8,7 +8,12 @@ import type { ConversationId } from './sessions.ts';
 export type DiffBase = 'head' | 'branch';
 /** コミットどうしの範囲。git の A..B と同じく、A の次のコミットから B まで。A と B は省かないコミットの id。 */
 export type DiffRange = `${string}..${string}`;
-export type DiffTarget = DiffBase | DiffRange;
+/** 人間が選んだ 2 つのブランチかコミット。GitHub の比較と同じく、2 つの分岐点から後ろ側までを比べる。読むたびに解き直す。 */
+export type DiffCompare = `${string}...${string}`;
+export type DiffTarget = DiffBase | DiffRange | DiffCompare;
+
+/** 作業フォルダのリポジトリが持つブランチ。remote は取得済みのリモート追跡ブランチで、新しいコミットのあるものが先。 */
+export type BranchList = { local: string[]; remote: string[]; error?: string };
 
 export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked';
 
@@ -44,4 +49,6 @@ export type ChangesHost = {
   list: (conversation: ConversationId, base: DiffTarget) => Promise<ChangeSet>;
   /** path は list が返したもの。一覧に無いファイルは reject する。 */
   file: (conversation: ConversationId, base: DiffTarget, path: string) => Promise<FileDiff>;
+  /** 比較に選べるブランチ。外へは取りに行かない。 */
+  branches: (conversation: ConversationId) => Promise<BranchList>;
 };

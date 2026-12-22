@@ -24,32 +24,46 @@ export const BASE_LABELS: Record<DiffBase, string> = { head: '作業ツリーと
 export const RANGE_LABEL = '依頼の範囲';
 export const isRange = (b: DiffTarget): boolean => b !== 'head' && b !== 'branch';
 
+/** 人間が比較に選んだ 2 つ。 */
+export type Compare = { from: string; to: string };
+/** 参照の名前は .. を含めないので、この書き方はコミットの id の範囲（A..B）と混ざらない。 */
+const COMPARE = /.\.\.\../;
+export const isCompare = (b: DiffTarget): boolean => COMPARE.test(b);
+export const compareTarget = ({ from, to }: Compare): DiffTarget => `${from}...${to}`;
+/** git の参照の書き方になりえないものは、送る前に押せなくする。中身はサーバーが git に確かめさせる。 */
+export const comparable = (v: string): boolean => v !== '' && !v.startsWith('-') && !v.includes('..') && !/\s/.test(v);
+
+const DEFAULT_FROM = ['origin/main', 'origin/master', 'main', 'master'];
+/** 比較の欄の初めの値。既定のブランチと今の HEAD。 */
+export const defaultCompare = (b: { local: string[]; remote: string[] } | undefined): Compare => ({ from: DEFAULT_FROM.find((n) => b?.local.includes(n) || b?.remote.includes(n)) ?? '', to: 'HEAD' });
+
 export const applyRequests = (list: ReviewRequest[], p: ReviewsPatch): ReviewRequest[] => {
   const gone = new Set([...p.remove, ...p.upsert.map((r) => r.id)]);
   return [...list.filter((r) => !gone.has(r.id)), ...p.upsert];
 };
 
 /** 送る前の指摘と見ている範囲。葉を休ませても失わないように覚え、target が替われば捨てる。request は、範囲を合わせ終えた頼み。 */
-export type ReviewState = { target: string; base: DiffTarget; path?: string; comments: ReviewComment[]; summary: string; request?: string; writings?: Writings };
+export type ReviewState = { target: string; base: DiffTarget; compare?: Compare; path?: string; comments: ReviewComment[]; summary: string; request?: string; writings?: Writings };
 
 /** 版を上げると、前の版で書いた値がすべて migrate の確かめを通る。 */
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 
 type Raw = Record<string, unknown>;
 const isRecord = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isOptionalString = (v: unknown): boolean => v === undefined || typeof v === 'string';
 const isTarget = (v: unknown): boolean => typeof v === 'string' && (v === 'head' || v === 'branch' || v.includes('..'));
+const isCompareValue = (v: unknown): boolean => v === undefined || (isRecord(v) && typeof v.from === 'string' && typeof v.to === 'string');
 /** 付けた指摘も書きかけも同じ形で、書きかけだけ id が無いことがある。 */
 const isWriting = (v: unknown): boolean =>
   isRecord(v) && isOptionalString(v.id) && typeof v.path === 'string' && (v.side === 'old' || v.side === 'new') && typeof v.line === 'number' && typeof v.text === 'string' && typeof v.body === 'string';
 const isComment = (v: unknown): boolean => isWriting(v) && typeof (v as Raw).id === 'string';
 const isWritings = (v: unknown): boolean => v === undefined || (isRecord(v) && [v.add, v.fix].every((w) => w === undefined || isWriting(w)));
 
-/** 版 1 は範囲と頼みの覚えが無いだけで、版 2 と同じ形。形が違えば捨てて、初期状態で開く。 */
+/** 前の版は、後の版が足した項目が無いだけで同じ形。形が違えば捨てて、初期状態で開く。 */
 export const migrateState = (old: unknown, from: number): ReviewState | undefined => {
-  if ((from !== 1 && from !== 2) || !isRecord(old)) return undefined;
+  if (![1, 2, 3].includes(from) || !isRecord(old)) return undefined;
   const ok =
-    typeof old.target === 'string' && isTarget(old.base) && isOptionalString(old.path) && Array.isArray(old.comments) && old.comments.every(isComment) && typeof old.summary === 'string' && isOptionalString(old.request) && isWritings(old.writings);
+    typeof old.target === 'string' && isTarget(old.base) && isOptionalString(old.path) && Array.isArray(old.comments) && old.comments.every(isComment) && typeof old.summary === 'string' && isOptionalString(old.request) && isWritings(old.writings) && isCompareValue(old.compare);
   return ok ? (old as ReviewState) : undefined;
 };
 
