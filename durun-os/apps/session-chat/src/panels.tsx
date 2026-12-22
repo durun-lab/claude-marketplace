@@ -1,10 +1,11 @@
 // 会話の見出し、操作、答えの場所、新しい会話。操作の可否は can だけで決める。
-import { type Account, Button, type Conversation, Select, type SettingsHost, type StartOptions, TextInput, Toolbar, type ToolItem } from '@durun-os/sdk';
+import { type Account, Button, type Conversation, Select, type SettingsHost, type StartOptions, TextInput, type ToolItem } from '@durun-os/sdk';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { QuestionForm } from './ask.tsx';
 import { HANDOVER_HELP } from './handover.tsx';
 import type { Sessions } from './hooks.ts';
+import { OverflowToolbar } from './overflow.tsx';
 import { accountLabel, hookDetail, hookLabel, MODEL_OTHER, modelChoice, modelOptions, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
 type Fail = (message: string) => void;
@@ -39,9 +40,9 @@ export const Ops = ({ c, sessions, fail, review, handover }: { c: Conversation; 
     return { id, label, title: no ?? help, disabled: no !== undefined, onClick: () => guarded(fail, run) };
   };
   return (
-    <Toolbar
+    <OverflowToolbar
       items={[
-        // 狭い葉では列の後ろがはみ出して見えなくなるので、毎回使う「差分」を先頭に置く。
+        // 狭い葉では後ろから順にメニューへ回るので、よく使うものを前に置く。
         { id: 'review', label: '差分', title: '作業フォルダの差分を隣に開く', onClick: review },
         'sep',
         op('interrupt', '中断', 'interrupt', () => sessions.interrupt(c.id)),

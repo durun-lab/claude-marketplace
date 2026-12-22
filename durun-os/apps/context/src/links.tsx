@@ -24,7 +24,13 @@ export const Links = ({ context, titles, open }: Props) => {
   };
   return (
     <GroupBox label="リンク">
-      {items.length ? <ListBox items={items} onSelect={select} /> : <div class="context-empty">なし</div>}
+      {items.length ? (
+        <div class="context-links">
+          <ListBox items={items} onSelect={select} />
+        </div>
+      ) : (
+        <div class="context-empty">なし</div>
+      )}
     </GroupBox>
   );
 };
