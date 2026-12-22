@@ -156,7 +156,8 @@ export const cloneSubtree = (doc: LayoutDoc, id: string, newId: NewId): { doc: L
   const nodes = { ...doc.nodes };
   for (const [from, to] of map) {
     const n = doc.nodes[from] as LayoutNode;
-    if (n.kind === 'leaf') nodes[to] = { ...n, id: to };
+    // 写しは人間が作った葉なので、開いた会話の印（by）は写さない。
+    if (n.kind === 'leaf') nodes[to] = { id: to, kind: 'leaf', app: n.app, intent: n.intent };
     else {
       let props = n.props;
       for (const c of n.children) props = opsOf(n.layout).replace(props, c, swap(c));

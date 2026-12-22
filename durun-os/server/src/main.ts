@@ -11,7 +11,8 @@ import { emitFromBody, parseDeclarations, parseSince, resourceName, setAwake, st
 import { CLAUDE_DIR, DATA_DIR, PORT } from './config.ts';
 import { createConversations, replyJson } from './conversationsHttp.ts';
 import { conversationInPath, createMcp, mcpUrl } from './mcp.ts';
-import { appCommands, OS_COMMANDS, setAppCommands } from './appCommands.ts';
+import { osWindowCommands } from './osCommands.ts';
+import { appCommands, hostApps, OS_COMMANDS, setAppCommands } from './appCommands.ts';
 import { type Caller, DURUN_OS_TOOL } from './commands.ts';
 import { contextCommands } from './contextCommands.ts';
 import { contextConversationCommands } from './contextConversations.ts';
@@ -68,7 +69,8 @@ const mcpFor = (conversation: string) => ({ mcpServers: { 'durun-os': { type: 'h
 const conversations = createConversations({ dataDir: DATA_DIR, bus, driver: createDriver(), platform: currentPlatform(), watchRecords, terminals, mcp: mcpFor });
 const contextLook = { contexts: conversations.contexts, titleOf: conversations.titleOf, conversationOf: conversations.conversationOf, dirKey: (dir: string) => dirKey(currentPlatform(), dir) };
 const contextCmds = [...contextCommands({ ...contextLook, open: (intent, by) => callHost({ type: 'open', intent, by }), history: conversations.historyPage }), ...contextConversationCommands({ ...contextLook, control: conversations.control }), contextHandoverCommand({ contexts: conversations.contexts, request: conversations.requestHandover })];
-const mcp = createMcp(() => [...OS_COMMANDS, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
+const osCmds = [...OS_COMMANDS, ...osWindowCommands({ contexts: conversations.contexts, call: callHost, apps: hostApps })];
+const mcp = createMcp(() => [...osCmds, ...contextCmds, ...BROWSER_COMMANDS, ...appCommands()]);
 // 持つセッションと端末の子プロセスを残さないための後始末。シグナル無しで止まったときは、次の送信の resume で続ける。
 process.on('exit', () => (terminals.closeAll(), conversations.close()));
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => process.exit(0));

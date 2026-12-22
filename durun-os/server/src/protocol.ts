@@ -27,11 +27,12 @@ export type PaneMethod = 'snapshot' | 'navigate' | 'click' | 'type' | 'scroll' |
 export type PaneCall = { type: 'pane'; id: string; paneId: string; sessionId: string; method: PaneMethod; params: Record<string, unknown> };
 /** アプリのコマンド。command は「<アプリの id>.<id>」。ホストは画面へ渡し、画面のシステム層が起きている葉へ届ける。 */
 export type CommandCall = { type: 'command'; id: string; sessionId: string; command: string; args: Record<string, unknown> };
-export type OsMethod = 'windows';
-/** OS 全体の問い。ホストのメインが木から答える。 */
-export type OsCall = { type: 'os'; id: string; sessionId: string; method: OsMethod };
-/** 会話が出した Intent で葉を開く。ホストのメインが、Intent の context と同じコンテキストの葉の隣に開き、by の会話を出す葉を先にする。 */
-export type OpenCall = { type: 'open'; id: string; intent: Intent; by?: string };
+/** 窓を動かす操作の呼び手。会話と、その会話のコンテキスト。 */
+export type OsActor = { conversation: string; context: string };
+/** OS 全体の問いと操作。ホストのメインが木から答え、してよい操作かも木を見て決める。 */
+export type OsCall = { type: 'os'; id: string; sessionId: string } & ({ method: 'windows' } | { method: 'close'; leaf: string; actor: OsActor } | { method: 'switch-desktop'; desktop: string; actor: OsActor });
+/** 会話が出した Intent で葉を開く。ホストのメインが、Intent の context と同じコンテキストの葉の隣に開き、by の会話を出す葉を先にする。behind は、浮かせるときに今の窓の奥へ置く。 */
+export type OpenCall = { type: 'open'; id: string; intent: Intent; by?: string; behind?: boolean };
 /** サーバーからホストへ送る、エージェントの呼び出し。ホストは同じ id で reply へ答えを POST する。 */
 export type HostCall = PaneCall | CommandCall | OsCall | OpenCall;
 export type HostReply = { text?: string; image?: string; error?: string };
