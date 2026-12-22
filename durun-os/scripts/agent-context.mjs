@@ -44,5 +44,8 @@ const os = async (command, args = {}) => {
 await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'durun-os-agent-context', version: '0' } });
 await os('context help');
 await os('context show');
+await os('context list');
+// id を渡した会話に発言があれば、直近の分が出る。
+await os('context history', { limit: 10 });
 await os('context open', { title: '確かめの資料', body: '# 確かめの資料\n\n会話が durun-os context open で渡した本文です。\n- 葉が会話の隣に開く\n- アプリ「コンテキスト」の「資料」に載る\n- サーバーを起こし直しても残る' });
 await os('context show');
