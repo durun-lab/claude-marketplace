@@ -264,13 +264,15 @@ test('引き取りの競り合い: 読めないセッション記録が残る間
   s.service.close();
 });
 
-test('引き取りの競り合い: 端末が記録を書かないまま待ちの上限を過ぎたら、引き取れる', async () => {
+test('引き取りの競り合い: 端末が記録を書かないまま待ちの上限を過ぎたら、引き取れる', async (t) => {
+  // 上限は偽の時計で進める。進めるまでは、負荷があっても上限を過ぎない。
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const s = setup({ terminalStartMs: 30 });
   const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
   writeLog(s.claude, s.dir, c.claudeSessionId, 'sdk-ts');
   await s.call('POST', `/api/host/conversations/${c.id}/release`, { to: 'external' });
   assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/adopt`)).status, 409);
-  await new Promise((r) => setTimeout(r, 60));
+  t.mock.timers.tick(30);
   assert.equal((await s.list()).find((x) => x.id === c.id)!.state, 'stopped');
   assert.equal((await s.call('POST', `/api/host/conversations/${c.id}/adopt`)).status, 200);
   s.service.close();

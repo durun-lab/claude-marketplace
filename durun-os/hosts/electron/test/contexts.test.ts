@@ -6,7 +6,8 @@ import { contextLeaves, reduce, restore } from '@durun-os/system/layout';
 import type { LayoutAction, LayoutDoc } from '@durun-os/system/types';
 import { createContextWindows } from '../src/main/contexts.ts';
 
-const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+/** 偽の post と read は Promise だけで進むので、積まれた処理を 1 巡させれば出尽くす。 */
+const flush = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 const makeDoc = (withLeaf: boolean): LayoutDoc => ({
   version: 2,
