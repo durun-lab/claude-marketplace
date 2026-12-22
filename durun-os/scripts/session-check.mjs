@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
 import { currentPlatform, killProcessTree } from '../claude-link/src/platform.ts';
 import { cleanupRun, WORK_PREFIX } from './sessionCheckCleanup.ts';
 
@@ -25,6 +26,8 @@ const MODEL = process.env.DURUN_OS_CHECK_MODEL ?? 'haiku';
 const ACCOUNTS = process.argv.includes('--accounts');
 const env = { ...process.env, DURUN_OS_PORT: PORT, DURUN_OS_DATA_DIR: DATA };
 
+/** 途中で替える先のモデル。MODEL と違うもの。 */
+const OTHER_MODEL = MODEL === 'sonnet' ? 'haiku' : 'sonnet';
 const LIMIT = { turn: 120_000, delivery: 30_000, hooks: 30_000, permission: 180_000, interrupt: 120_000, restart: 60_000, compact: 240_000, clear: 180_000, rewind: 300_000, human: 180_000, handover: 600_000 };
 const PROMPTS = {
   plain: '1 から 5 までの数を、1 行に 1 つずつ書いてください。ツールは使わないでください。',
@@ -32,6 +35,7 @@ const PROMPTS = {
   ask: 'AskUserQuestion ツールで「好きな色はどれですか」と、赤・青の 2 択で 1 回だけ質問してください。答えを受け取ったら、その色の名前だけを答えてください。',
   held: '「了解」とだけ答えてください。ツールは使わないでください。',
   long: '1 から 300 までの数を、1 行に 1 つずつ省略せずに書いてください。ツールは使わないでください。',
+  attached: '添えた画像の色を漢字 1 文字で、続けて、添えたファイルに書いてある合言葉をそのまま答えてください。ツールは使わないでください。',
   write1: 'Write ツールで、今の作業フォルダに rewind.txt を作り、中身を「一」の 1 文字だけにしてください。終わったら「済み」とだけ答えてください。',
   write2: 'Write ツールで rewind.txt の中身を「二」の 1 文字だけに書き換えてください。終わったら「済み」とだけ答えてください。',
   contextOpen: 'durun-os ツールを 1 回だけ、command に "context open"、args に {"title": "確かめの資料", "body": "# 確かめ\\n会話から開いた資料です。"} を渡して呼んでください。呼び終えたら「済み」とだけ答えてください。',
@@ -161,9 +165,9 @@ const startConversation = async (s, permissionMode) => {
   return c;
 };
 
-const send = (s, id, text) => {
+const send = (s, id, text, attachments) => {
   const clientId = `check-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  return s.call('POST', `/api/host/conversations/${id}/send`, { clientId, text }).then((d) => ({ clientId, delivery: d }));
+  return s.call('POST', `/api/host/conversations/${id}/send`, { clientId, text, ...(attachments ? { attachments } : {}) }).then((d) => ({ clientId, delivery: d }));
 };
 
 /** mark の後に working を経て idle になった。 */
@@ -556,14 +560,54 @@ const thirdServer = async (ctx) => {
 };
 
 /** 発言を送り、ターンが終わるまで待つ。failed なら理由で止める。 */
-const turn = async (s, id, text, ms = LIMIT.turn) => {
+const turn = async (s, id, text, ms = LIMIT.turn, attachments = undefined) => {
   const m = mark(s, id);
-  await send(s, id, text);
+  await send(s, id, text, attachments);
   await s.waitFor('ターンの終わり', () => failedReason(s, id) !== undefined || turnDone(s, id, m)(), ms);
   if (failedReason(s, id)) throw new Error(`会話が failed（${failedReason(s, id)}）`);
 };
 const historyOf = async (s, id) => (await s.call('GET', `/api/host/conversations/${id}/history`)).items;
 const op = (s, id, name, body = {}) => s.call('POST', `/api/host/conversations/${id}/${name}`, body);
+
+/** 1 色で塗った正方形の PNG。 */
+const solidPng = (size, rgb) => {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const [len, crc] = [Buffer.alloc(4), Buffer.alloc(4)];
+    len.writeUInt32BE(data.length);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(size, 0);
+  head.writeUInt32BE(size, 4);
+  head.set([8, 2], 8);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array.from({ length: size }, () => Buffer.from(rgb)))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: size }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+};
+const answerText = async (s, id) => (await historyOf(s, id)).filter((i) => i.kind === 'assistant').at(-1)?.parts.map((p) => (p.type === 'text' ? p.text : '')).join('') ?? '';
+
+/** 起動のついでに覚えたコマンド、画像と文字のファイルの添付、動いている会話のモデルの切り替え。 */
+const composerFlow = async (s) => {
+  const { id } = await startConversation(s, 'default');
+  const files = [
+    { name: 'color.png', mediaType: 'image/png', data: solidPng(64, [220, 20, 20]).toString('base64') },
+    { name: '合言葉.txt', mediaType: 'text/plain', data: Buffer.from('合言葉は「白い梟」です。').toString('base64') },
+  ];
+  await turn(s, id, PROMPTS.attached, LIMIT.turn, files);
+  const said = await answerText(s, id);
+  if (!said.includes('赤') || !said.includes('白い梟')) throw new Error(`添付の中身を答えていません: ${said}`);
+  const sent = (await historyOf(s, id)).find((i) => i.kind === 'user');
+  if (sent?.parts.filter((p) => p.type === 'attachment').length !== 2) throw new Error(`履歴に添付の印がありません: ${JSON.stringify(sent?.parts)}`);
+  const commands = await op(s, id, 'commands');
+  if (!commands.some((c) => c.name === 'compact')) throw new Error(`コマンドの一覧に compact がありません（${commands.length} 件）`);
+  const before = s.latest.get(id)?.model?.used;
+  await op(s, id, 'set-model', { model: OTHER_MODEL });
+  await turn(s, id, PROMPTS.held);
+  const after = s.latest.get(id)?.model?.used;
+  if (!after?.includes(OTHER_MODEL)) throw new Error(`モデルが替わっていません: ${before} → ${after}`);
+  return `コマンド ${commands.length} 件、モデル ${before} → ${after}`;
+};
 
 const compactFlow = async (s, ctx) => {
   ctx.ops = await startConversation(s, 'default');
@@ -642,6 +686,7 @@ const rewindFlow = async (s, ctx) => {
 const opsServer = async (ctx) => {
   const s = await connect();
   try {
+    await check('送信欄: 画像と文字のファイルの中身を答え、コマンドの一覧を覚え、モデルを途中で替えられる', LIMIT.turn * 2, () => composerFlow(s));
     await check('compact: 圧縮のターンが終わり、履歴に区切りが入り、id は変わらない', LIMIT.compact, () => compactFlow(s, ctx));
     await check('clear: 同じ会話に新しい id が連なり、履歴は区切りを挟んで前後が読める', LIMIT.clear, () => clearFlow(s, ctx));
     await check('fork: 起動せずに stopped の会話ができ、分かれ目が最後の項目で、fork 先で話せる', LIMIT.turn, () => forkFlow(s, ctx));

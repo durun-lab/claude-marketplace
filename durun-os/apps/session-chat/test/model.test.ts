@@ -18,7 +18,7 @@ test('会話のモデル: 既定なら実際のモデル名を添え、別名に
   const of = (model?: Conversation['model']) => conversationModel({ model } as Conversation);
   assert.equal(of().value, '');
   assert.equal(of().options[0].label, '既定');
-  assert.equal(of({ used: 'claude-opus-x' }).options[0].label, '既定（claude-opus-x）');
+  assert.equal(of({ used: 'claude-opus-x' }).options[0].label, '既定（opus-x）');
   assert.equal(of({ picked: 'opus', used: 'claude-opus-x' }).options[0].label, '既定');
   assert.equal(of({ picked: 'opus', used: 'claude-opus-x' }).detail, '最後のターンのモデル: claude-opus-x');
   const custom = of({ picked: 'claude-old-1' });

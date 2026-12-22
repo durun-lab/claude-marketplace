@@ -63,10 +63,10 @@
 .session-chat-attachname { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-chat-lost { display: flex; flex: 1 1 100%; align-items: center; gap: 4px; min-width: 0; }
 .session-chat-lost > .session-chat-reason { flex: 1; white-space: nowrap; }
-.session-chat-sent { display: inline-block; margin: 0 4px 2px 0; }
+.session-chat-sent { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; margin: 0 4px 2px 0; }
 .session-chat-model { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; }
 .session-chat-model > .session-chat-fieldname { flex: none; }
-.session-chat-model > .ui-select { flex: 0 1 auto; max-width: 150px; }
+.session-chat-main .session-chat-model > .ui-select { flex: 0 1 auto; max-width: 150px; padding-right: 20px; text-overflow: ellipsis; }
 .session-chat-nosend.session-chat-handed { display: flex; align-items: center; gap: 6px; color: var(--text); }
 .session-chat-handed > span { flex: 1; color: var(--text-disabled); min-width: 0; overflow-wrap: anywhere; }
 .session-chat-nosend { padding: 6px; border-top: 1px solid var(--sep-dark); color: var(--text-disabled); }

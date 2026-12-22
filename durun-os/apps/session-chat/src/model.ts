@@ -82,12 +82,12 @@ export const modelOptions = (defaultLabel = '既定', extra?: string): { value: 
   { value: MODEL_OTHER, label: 'その他' },
 ];
 
-/** 送信欄のモデルの選び欄。既定で動いている会話は、実際に使ったモデル名を添える。 */
+/** 送信欄のモデルの選び欄。既定で動いている会話は、実際に使ったモデル名を添える。欄が狭いので、どれにも付く claude- は省く。 */
 export const conversationModel = (c: Conversation): { value: string; options: { value: string; label: string }[]; detail: string } => {
   const value = c.model?.picked ?? '';
   const used = c.model?.used;
   const custom = modelChoice(value) === MODEL_OTHER ? value : undefined;
-  return { value, options: modelOptions(used && !value ? `既定（${used}）` : '既定', custom), detail: `最後のターンのモデル: ${used ?? '分からない'}` };
+  return { value, options: modelOptions(used && !value ? `既定（${used.replace(/^claude-/, '')}）` : '既定', custom), detail: `最後のターンのモデル: ${used ?? '分からない'}` };
 };
 
 /** Agent SDK の PermissionMode が受ける値。名前は Claude Code の --permission-mode と同じ。 */
