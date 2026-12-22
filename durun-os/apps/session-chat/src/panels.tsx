@@ -1,21 +1,19 @@
-// 会話の見出し、操作、答えの場所、新しい会話。操作の可否は can だけで決める。
+// 会話の見出し、操作、新しい会話。操作の可否は can だけで決める。
 import { type Account, Button, type Conversation, Select, type SettingsHost, type StartOptions, TextInput, type ToolItem } from '@durun-os/sdk';
-import { visibleText } from '@durun-os/sdk/text';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { QuestionForm } from './ask.tsx';
 import { HANDOVER_HELP } from './handover.tsx';
 import type { Sessions } from './hooks.ts';
 import { accountOption } from './identityModel.ts';
 import { OverflowToolbar } from './overflow.tsx';
 import { accountLabel, hookDetail, hookLabel, MODEL_OTHER, modelChoice, modelOptions, ownerLabel, PERMISSION_MODES, startOptions, stateLabel, whyNot } from './model.ts';
 
-type Fail = (message: string) => void;
+export type Fail = (message: string) => void;
 
 /** 失敗は画面の 1 か所に出す。 */
-const guarded = (fail: Fail, run: () => Promise<unknown>): void => {
+export const guarded = (fail: Fail, run: () => Promise<unknown>): Promise<void> => {
   fail('');
-  run().catch((e: Error) => fail(e.message));
+  return run().then(() => undefined, (e: Error) => fail(e.message));
 };
 
 /** toggle は、アカウントを替える欄の開け閉め。「アカウントの確認」の欄が出ている間は、替えるのもそちらに任せるので省く。 */
@@ -76,31 +74,6 @@ export const Ops = ({ c, sessions, fail, review, handover, source, setSource }: 
         op('release', 'OS の端末で続ける', 'release', () => sessions.release(c.id, { to: 'external' })),
       ]}
     />
-  );
-};
-
-/** 人間の答えを待っているもの。答えは can.answer が真のときだけ出す。 */
-export const PendingList = ({ c, sessions, fail }: { c: Conversation; sessions: Sessions; fail: Fail }) => {
-  if (c.pending.length === 0) return null;
-  const no = whyNot(c, 'answer');
-  return (
-    <div class="session-chat-pending">
-      {c.pending.map((p) =>
-        p.kind === 'permission' ? (
-          <div key={p.id} class="session-chat-ask">
-            <span class="session-chat-askname">{visibleText(p.tool)} の許可</span>
-            <Button compact disabled={no !== undefined} title={no} onClick={() => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'permission', allow: true }))}>
-              許す
-            </Button>
-            <Button compact disabled={no !== undefined} title={no} onClick={() => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'permission', allow: false }))}>
-              断る
-            </Button>
-          </div>
-        ) : (
-          <QuestionForm key={p.id} id={p.id} questions={p.questions} disabled={no !== undefined} reason={no} onSubmit={(answers) => guarded(fail, () => sessions.answer(c.id, p.id, { kind: 'question', answers }))} />
-        ),
-      )}
-    </div>
   );
 };
 

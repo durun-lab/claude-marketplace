@@ -10,9 +10,10 @@ import { HandedOver, useFollowHandover } from './handover.tsx';
 import { HeldList, useDeliveries } from './held.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
 import { IdentityCheck } from './identity.tsx';
-import { heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel, unseenItems } from './model.ts';
-import { Head, NewConversation, Ops, PendingList } from './panels.tsx';
+import { heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel, unseenItems, waitingKey } from './model.ts';
+import { Head, NewConversation, Ops } from './panels.tsx';
 import { ItemView, ReplyContext, type ReplyView } from './parts.tsx';
+import { PendingList } from './pending.tsx';
 import { Placed, PlaceOps, ViewSelect } from './places.tsx';
 import { inView, type View } from './placesModel.ts';
 import { Title } from './rename.tsx';
@@ -135,7 +136,7 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
       <Log ctx={ctx} c={c} waiting={unseenItems(deliveries)} rewound={rewound} reply={reply} />
       {/* 会話ごとに作り直し、畳んだ欄は選び直すと開く。 */}
       <div class="session-chat-waiting" key={c.id}>
-        <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
+        <PendingList c={c} order={waitingKey(c, deliveries)} sessions={ctx.host.sessions} fail={setError} />
         {checking && <IdentityCheck c={c} seen={checking} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
         {!c.place && <FailedList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
         {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}

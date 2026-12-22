@@ -50,8 +50,6 @@
 .session-chat-draft .session-chat-reply:last-child > .ui-md > :is(ul, ol):last-child > li:last-child > p:last-child::after,
 .session-chat-draft .session-chat-reply:last-child > .ui-md > :is(ul, ol):last-child > li:last-child > :is(ul, ol):last-child > li:last-child > p:last-child::after { content: '▍'; color: var(--hilite); }
 .session-chat-pending { padding: 4px 6px; border-top: 1px solid var(--sep-dark); }
-.session-chat-ask { display: flex; align-items: center; gap: 4px; }
-.session-chat-askname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* 履歴の下の欄はまとめて 1 つだけ流し、履歴と送信欄の場所を残す。最小の高さは、先頭の許可の確認が 1 件見える分。 */
 .session-chat-waiting { flex: 0 1 auto; max-height: var(--session-chat-waiting-max); min-height: var(--session-chat-waiting-min); overflow-y: auto; }
 .session-chat-waiting:empty { display: none; }

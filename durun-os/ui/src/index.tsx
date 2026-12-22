@@ -2,6 +2,7 @@
 // スキンは <html data-skin="xp|98"> で切り替わる。属性が無ければ xp。
 import './base.css';
 import './markdown/style.css';
+import './permission/style.css';
 import './skins/xp.css';
 import './skins/98.css';
 
@@ -11,6 +12,7 @@ export { ListBox, type ListItem, type TabItem, Tabs, Tree, type TreeNode } from 
 export { type MenuBarMenu, MenuBar, type MenuEntry, MenuList, type ToolItem, Toolbar } from './menus.tsx';
 export { StartButton, StartMenu, type StartMenuItem, TaskButton, Taskbar, Tray } from './taskbar.tsx';
 export { MarkdownSource, MarkdownView } from './markdown/view.tsx';
+export { PermissionAsk, useSettled } from './permission/view.tsx';
 export { visibleText } from './text.ts';
 export { AddressBar, Heading, IconGrid, IconItem, LinkButton, SplitView, TaskBox } from './explorer.tsx';
 export { Dialog, type DialogButton, StatusBar, type StatusField, TitleBar, TitleButton, type TitleButtonKind, Window } from './window.tsx';

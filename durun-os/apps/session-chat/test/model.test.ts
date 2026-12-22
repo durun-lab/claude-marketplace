@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Account, Can, Conversation, Delivery, Item, Sender } from '@durun-os/sdk';
-import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, conversationModel, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, lostEdit, MODEL_OTHER, modelChoice, prependOlder, retryOf, senderLabel, startOptions, textOfItem, togglePick, unseenItems, whyNot, whyNotRewind } from '../src/model.ts';
+import { accountLabel, answerOf, applyAccounts, applyDelivery, applyHistory, collectAnswers, conversationModel, emptyChoice, followHandover, heldOf, holdReasons, hookDetail, inputSummary, lostEdit, MODEL_OTHER, modelChoice, prependOlder, retryOf, senderLabel, startOptions, textOfItem, togglePick, unseenItems, waitingKey, whyNot, whyNotRewind } from '../src/model.ts';
 
 test('起動の項目は、空と既定の値を渡さない', () => {
   assert.deepEqual(startOptions({ cwd: ' /w ', model: '', permissionMode: 'default', account: 'default' }), { cwd: '/w' });
@@ -164,4 +164,20 @@ test('待たせている送信と届かなかった送信の項目は、片付�
     { clientId: 'c', state: 'held', item: 'i3', unsent: { text: 'x', sender: { kind: 'human' }, can: { edit: true, cancel: true } } },
   ];
   assert.deepEqual([...unseenItems(all)].sort(), ['i1', 'i3']);
+});
+
+test('履歴の下の欄に並ぶものが増減するか順が変わると、鍵が変わる。待たせている本文の直しでは変わらない', () => {
+  const c = (over: Partial<Conversation> = {}): Conversation => ({ pending: [{ id: 'p1', kind: 'permission', tool: 'Bash', input: {} }, { id: 'p2', kind: 'permission', tool: 'Bash', input: {} }], ...over }) as Conversation;
+  const waiting = held('h', { kind: 'human' });
+  const failed: Delivery = { clientId: 'f', state: 'failed', failed: { text: 'x', sender: { kind: 'human' } } };
+  const base = waitingKey(c(), [waiting]);
+  assert.equal(waitingKey(c({ title: '別の題名' }), [{ ...waiting, reason: '別の訳' }]), base);
+  const others = [
+    waitingKey(c({ pending: c().pending.slice(1) }), [waiting]),
+    waitingKey(c({ pending: [...c().pending].reverse() }), [waiting]),
+    waitingKey(c({ unverifiedIdentity: {} as NonNullable<Conversation['unverifiedIdentity']> }), [waiting]),
+    waitingKey(c(), []),
+    waitingKey(c(), [waiting, failed]),
+  ];
+  for (const other of others) assert.notEqual(other, base);
 });
