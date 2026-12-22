@@ -129,11 +129,16 @@ export const normalizeOrigin = (raw: unknown): string | undefined => {
   return u && u.protocol === 'https:' && u.origin === raw.replace(/\/$/, '') ? u.origin : undefined;
 };
 
-/** コンテキスト。GET で一覧（ContextSummary[]）、GET <id> で中身（Context）、GET <id>/docs/<資料の id> で資料の本文（ContextDoc）。差分は資源 contexts と context/<id>。 */
+/**
+ * コンテキスト。GET で一覧（ContextSummary[]）、GET <id> で中身（Context）、GET <id>/docs/<資料の id> で資料の本文（ContextDoc）。差分は資源 contexts と context/<id>。
+ * POST <id>/close と <id>/reopen は状態だけを変え、変えた後の ContextSummary を返す。窓を片付けて戻すのはホスト。
+ */
 export const CONTEXT_PATHS = {
   root: '/api/host/contexts',
   prefix: '/api/host/contexts/',
 } as const;
+export const CONTEXT_OPS = ['close', 'reopen'] as const;
+export type ContextOp = (typeof CONTEXT_OPS)[number];
 
 /** 会話の作業フォルダの差分。GET <会話の id>?base=head|branch で一覧（ChangeSet）、GET <会話の id>/file?base=…&path=… で 1 ファイルの差分（FileDiff）。 */
 export const CHANGES_PATHS = {

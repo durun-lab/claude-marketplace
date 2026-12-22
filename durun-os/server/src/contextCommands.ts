@@ -50,6 +50,8 @@ const open =
     if (!title || body === undefined) return text('title と body（本文）を渡してください。', true);
     // 資料の列に足してから葉を開く。葉を開けなくても資料は残り、アプリ「コンテキスト」から開き直せる。
     const ref = contexts.addDoc(id, { title: title.trim(), body, addedBy: { kind: 'agent', id: caller.conversation } });
+    // 人間が窓を片付けたコンテキストなので、葉は開かない。開き直したときに、アプリ「コンテキスト」の「資料」で見せる。
+    if (contexts.read(id)?.state === 'closed') return text(`資料「${ref.title}」（${ref.id}）をコンテキストに足しました。コンテキストは閉じているので、葉は開いていません。人間が開き直すと「資料」に出ます。`);
     const reply = await openLeaf(ref.intent, caller.conversation);
     const opened = reply.error ? `葉は開けませんでした（${reply.error}）。アプリ「コンテキスト」の「資料」から開けます。` : '葉を開きました。';
     return text(`資料「${ref.title}」（${ref.id}）をコンテキストに足しました。${opened}`);
@@ -66,7 +68,7 @@ export const contextCommands = (deps: Deps): Command[] => [
   {
     scope: CONTEXT_SCOPE,
     verb: 'open',
-    summary: '本文を資料としてコンテキストに足し、人間に見せる葉を会話の隣に開く。葉を閉じても資料は残る',
+    summary: '本文を資料としてコンテキストに足し、人間に見せる葉を会話の隣に開く。葉を閉じても資料は残る。閉じているコンテキストでは、足すだけで葉は開かない',
     args: { title: '資料の題名', body: '本文（Markdown のまま表示する）' },
     run: open(deps),
   },

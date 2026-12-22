@@ -83,6 +83,7 @@ export const createContextStore = (db: DatabaseSync) => {
         insertMember(m);
         db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(updatedAt, m.context);
       }),
+    setState: (id: string, state: ContextRow['state'], updatedAt: number): void => void db.prepare('UPDATE contexts SET state = ?, updated_at = ? WHERE id = ?').run(state, updatedAt, id),
     members: (context: string): MemberRow[] => (db.prepare('SELECT * FROM context_members WHERE context = ? ORDER BY joined_at, rowid').all(context) as Raw[]).map(memberOf),
     memberOf: (conversation: string): MemberRow | undefined => {
       const r = db.prepare('SELECT * FROM context_members WHERE conversation = ?').get(conversation) as Raw | undefined;
