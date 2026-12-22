@@ -63,6 +63,12 @@ test('見出しのアカウント: ラベルと区分、上限の状態を出し
   assert.deepEqual(accountLabel({ account: 'default' } as Conversation, []), { text: '既定', detail: '身元 分からない' });
 });
 
+test('見出しのアカウント: utilization は 1 が上限の小数で、超えた分も百分率にする', () => {
+  const text = (utilization: number) => accountLabel({ account: 'p' } as Conversation, [{ id: 'p', label: 'a', kind: 'profile', limit: { state: 'reached', utilization, seenAt: 1 } }]).text;
+  assert.equal(text(1), 'a 上限 100%');
+  assert.equal(text(1.04), 'a 上限 104%');
+});
+
 test('アカウントの差分は同じ id を置き換え、消えたものを除く', () => {
   const a = (id: string, label = id): Account => ({ id, label, kind: 'profile' });
   assert.deepEqual(applyAccounts([a('x'), a('y')], { upsert: [a('y', 'Y')], remove: ['x'] }), [a('y', 'Y')]);
