@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { defaultDoc, migrate, reduce, restore, validate } from '../src/layout.ts';
+import { defaultDoc, frontLeaves, migrate, reduce, restore, validate } from '../src/layout.ts';
 import { parentOf } from '../src/tree.ts';
 import type { ContainerNode, FreeProps, LayoutAction, LayoutDoc, SplitProps, TabsProps } from '../src/types.ts';
 
@@ -231,4 +231,26 @@ test('同じコンテキストの葉が今のデスクトップに無ければ�
   // ほかのデスクトップにある同じコンテキストの葉の隣には開かない。
   const other = run(defaultDoc(), { type: 'ws/send', id: 'ws2', node: 'notes' }, { type: 'intent', leaf: 'notes', intent: { action: 'view', type: 'notes', context: 'k9' } }, { type: 'openIntent', intent: doc });
   assert.equal(parentOf(other, 'notes')?.id, 'desk2');
+});
+
+test('behind で開く葉は、浮かせるときに今の窓の奥へ入り、手前の葉を替えない', () => {
+  const intent = { action: 'view' as const, type: 'doc', context: 'k9' };
+  const before = defaultDoc();
+  const d = run(before, { type: 'openIntent', intent, by: 'c1', behind: true });
+  const { order } = box(d, 'desk').props as FreeProps;
+  const n = d.nodes[order[0] as string];
+  assert.ok(n?.kind === 'leaf');
+  assert.deepEqual([n.app, n.by], ['doc', 'c1']);
+  assert.deepEqual(order.slice(1), (box(before, 'desk').props as FreeProps).order);
+  assert.equal(frontLeaves(d)[0], frontLeaves(before)[0]);
+  assert.equal(validate(d), undefined);
+});
+
+test('開いた会話の印は、人間がアプリを替えた葉と、複製したデスクトップの葉には残さない', () => {
+  const d = run(defaultDoc(), { type: 'openIntent', intent: { action: 'view', type: 'doc', context: 'k9' }, by: 'c1' });
+  const marked = (x: typeof d): string[] => Object.values(x.nodes).flatMap((n) => (n.kind === 'leaf' && n.by ? [n.id] : []));
+  const [id] = marked(d);
+  assert.equal(marked(run(d, { type: 'ws/duplicate', id: 'ws1' })).length, 1);
+  assert.deepEqual(marked(run(d, { type: 'intent', leaf: id as string, intent: { action: 'view', type: 'doc' } })), [id], 'アプリが Intent を書き換えても残る');
+  assert.deepEqual(marked(run(d, { type: 'setApp', leaf: id as string, app: 'notes', intent: { action: 'view', type: 'notes' } })), []);
 });

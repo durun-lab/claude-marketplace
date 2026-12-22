@@ -11,6 +11,7 @@ pnpm start      # サーバー（7340）とホストを起動する
 pnpm sandbox    # データと CLAUDE_CONFIG_DIR を一時ディレクトリに分けて起動する（7341）
 pnpm agent      # sandbox の間に別のターミナルで。セッションの代わりに MCP から durun-os browser の命令を呼ぶ
 pnpm agent:context [会話の id]  # sandbox の間に。会話の代わりに MCP から durun-os context の命令を呼ぶ（id を省くと起動しない会話を 1 つ始める）
+pnpm agent:os [会話の id]  # sandbox の間に。会話の代わりに MCP から durun-os os の命令（窓を開く・閉じる・デスクトップを移る）を呼ぶ
 pnpm session-check  # 本物の claude で、会話・コンテキスト・端末への受け渡しが動き、サーバーを起こし直しても残るかを確かめる（7362）
 pnpm check / pnpm test
 ```

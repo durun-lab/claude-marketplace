@@ -6,18 +6,19 @@ import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, dialog, ipcMain, net, protocol, safeStorage, screen, session, shell } from 'electron';
 import type { AddAccountOptions, AppManifest, AuthGrant, BrokeredRequest, Context, ContextSummary, PageOptions, PendingAnswer, Rect, SecretInput, SendMessage, SettingValue, StartOptions } from '@durun-os/sdk';
 import { ACCOUNT_PATHS, type AppCommands, CHANGES_PATHS, CONTEXT_PATHS, type ContextOp, CONVERSATION_OPS, CONVERSATION_PATHS, HANDOVER_TIMEOUT_MS, type HostCall, type HostReply, type OsTerminalLaunch, PTY_PATHS, TOKEN_FILE_NAME } from '@durun-os/server/protocol';
-import { describeWindows } from '@durun-os/system/describe';
 import { leavesOf, reduce, restore, UNDOABLE } from '@durun-os/system/layout';
 import type { Boot, BusDecl, LayoutAction, LayoutDoc, LayoutNode, LeafCounts, Metrics, OuterWindow, ServerStatus } from '@durun-os/system/types';
 import { createAttentionHost } from './attention.ts';
 import { type AppRef, createAuth } from './auth.ts';
 import { linkBus } from './busLink.ts';
 import { createCommandLink } from './commandLink.ts';
+import { createConfirmLink } from './confirmLink.ts';
 import { createContextWindows } from './contexts.ts';
 import { createDevLink } from './devLink.ts';
 import { listDir, rootsOf } from './files.ts';
 import { devIndexHtml } from './devAssets.ts';
 import { createOuters } from './outer.ts';
+import { createOsCalls } from './osCalls.ts';
 import { launchOsTerminal } from './osTerminal.ts';
 import { createPanes } from './panes.ts';
 import { createStore } from './persist.ts';
@@ -161,15 +162,11 @@ const outers = createOuters({
 
 const runAgentCommand = createCommandLink(() => [win, ...outers.ordered()].flatMap((w) => (w && !w.isDestroyed() ? [w.webContents] : [])));
 
+const answerOs = createOsCalls({ doc: () => doc, apply: (a) => apply(a), ask: createConfirmLink(() => win?.webContents), titleOf: (id) => attention.conversation(id)?.title });
+
 const answerAgent = async (c: HostCall): Promise<HostReply> => {
   if (c.type === 'command') return runAgentCommand(c);
-  if (c.type === 'os') return { text: JSON.stringify(describeWindows(doc), null, 2) };
-  if (c.type === 'open') {
-    const before = new Set(leavesOf(doc));
-    apply({ type: 'openIntent', intent: c.intent, ...(c.by ? { by: c.by } : {}) });
-    const opened = leavesOf(doc).find((id) => !before.has(id));
-    return opened ? { text: `葉 ${opened} を開きました。` } : { error: '葉を置く場所がありませんでした。' };
-  }
+  if (c.type === 'os' || c.type === 'open') return answerOs(c);
   return panes.run(c.paneId, c.sessionId, c.method, c.params ?? {});
 };
 

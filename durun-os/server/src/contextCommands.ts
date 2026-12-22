@@ -34,7 +34,7 @@ type Deps = {
 export const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
 
 /** 呼び手の会話が属するコンテキスト。 */
-const ownContext = (contexts: Contexts, caller: Caller): string | undefined => (caller.conversation ? contexts.contextOf(caller.conversation) : undefined);
+export const ownContext = (contexts: Pick<Contexts, 'contextOf'>, caller: Caller): string | undefined => (caller.conversation ? contexts.contextOf(caller.conversation) : undefined);
 
 /** 省いた引数は fallback。数か数の文字列で、min 以上の整数でなければ null。 */
 const int = (v: unknown, fallback: number | undefined, min: number): number | undefined | null => {
