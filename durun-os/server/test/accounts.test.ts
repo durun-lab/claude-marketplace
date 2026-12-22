@@ -140,6 +140,49 @@ test('身元が覚えているものと違えば次の送信を held にし、�
   s.service.close();
 });
 
+test('身元の違いは会話の値に出し、確かめるか替えると外す。見た身元と届いた身元が食い違う確かめは断る', async () => {
+  const s = setup();
+  const p = (await s.call('POST', '/api/host/accounts', { label: '個人', kind: 'profile' })).body as Account;
+  const c = (await s.call('POST', '/api/host/conversations', { cwd: s.dir })).body as Conversation;
+  s.service.prepareResource(`deliveries/${c.id}`);
+  await s.send(c.id, 'k1');
+  const l = s.launches[0];
+  const [a, b, d] = ['a', 'b', 'd'].map((n) => ({ email: `${n}@example.com`, organization: n }));
+  const arrive = (who: typeof a): void => l.emit({ kind: 'identity', ...who });
+  const confirm = async (identity: typeof a) => (await s.call('POST', `/api/host/conversations/${c.id}/account`, { account: 'default', confirm: true, identity })).body as SwitchAccountResult;
+  arrive(a);
+  l.emit({ kind: 'result', ok: true });
+  assert.equal((await s.conv(c.id))?.unverifiedIdentity, undefined);
+  arrive(b);
+  assert.deepEqual((await s.conv(c.id))?.unverifiedIdentity, b);
+  await s.send(c.id, 'k2');
+  // 人間が b を読んでいる間に、別の身元が届いた。
+  arrive(d);
+  const refused = await confirm(b);
+  assert.equal(refused.ok, false);
+  assert.match((refused as { reason: string }).reason, /変わりました/);
+  assert.equal(s.delivery(c.id, 'k2')?.state, 'held');
+  assert.equal(((await s.call('GET', '/api/host/accounts')).body as Account[])[0].identity?.email, a.email);
+  assert.deepEqual(await confirm(d), { ok: true });
+  assert.equal((await s.conv(c.id))?.unverifiedIdentity, undefined);
+  assert.equal(l.sent.length, 2);
+  l.emit({ kind: 'result', ok: true });
+  arrive(b);
+  await s.send(c.id, 'k3');
+  assert.equal(s.delivery(c.id, 'k3')?.state, 'held');
+  assert.deepEqual(await s.switchTo(c.id, p.id), { ok: true });
+  assert.equal((await s.conv(c.id))?.unverifiedIdentity, undefined);
+  assert.equal(s.launches[1].opts.account?.kind, 'profile');
+  assert.equal(s.launches[1].sent.length, 1);
+  s.service.close();
+});
+
+test('MCP の命令へ渡す会話の口には、身元の確かめとアカウントの切り替えを含めない', () => {
+  const s = setup();
+  assert.deepEqual(Object.keys(s.service.control).filter((k) => /account|confirm|identity/i.test(k)), []);
+  s.service.close();
+});
+
 test('上限に達したら送信を held にし、別のアカウントで続けるのは区分をまたげば確かめてから、止まり終えて移す', async () => {
   const s = setup();
   const p = (await s.call('POST', '/api/host/accounts', { label: '個人', kind: 'profile', group: 'home' })).body as Account;

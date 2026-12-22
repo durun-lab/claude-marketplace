@@ -2,11 +2,10 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { AccountIdentity, Attachment, Command, ConversationPlace, Sender, StartOptions, Undelivered } from '@durun-os/sdk/sessions';
+import type { Attachment, Command, ConversationPlace, SeenIdentity, Sender, StartOptions, Undelivered } from '@durun-os/sdk/sessions';
 
 export type ConversationRow = { id: string; claudeSessionId: string; cwd: string; title: string; createdAt: number; updatedAt: number; labels: Record<string, string> };
 /** 覚えているものと違った、アカウントの身元。 */
-export type SeenIdentity = Omit<AccountIdentity, 'seenAt'>;
 /** 会話を起こすときに人間か呼び手が指定した値。指定の無い項目は Claude Code の既定に任せる。 */
 export type LaunchChoice = Pick<StartOptions, 'model' | 'permissionMode'>;
 export type SegmentRow = { conversation: string; claudeSessionId: string; transcriptPath?: string; startedBy: string; startedAt: number; endedBy?: string };

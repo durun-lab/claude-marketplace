@@ -4,8 +4,8 @@ import { basename } from 'node:path';
 import { type Driver, type DriverEvent, type LaunchOptions, type OwnedProcess, sentParts, terminalCommand, type TerminalCommand, type TerminalLaunchOptions } from '@durun-os/claude-link/driver';
 import { createLivenessJudge, dirKey, type LivenessJudge, openOsTerminal, type OsTerminalLaunch, osTerminalCommand, type PlatformEnv, type RecordLiveness, readSessionRecordsDetailed, resumingPids, type SessionRecord, waitForExit } from '@durun-os/claude-link/platform';
 import { sessionInfo } from '@durun-os/claude-link/transcript';
-import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, Sender, SendMessage, StartOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
-import { type Accounts, crossesGroup } from './accounts.ts';
+import type { Command, Conversation, Delivery, Op, PendingAnswer, PtyInfo, SeenIdentity, Sender, SendMessage, StartOptions, SwitchAccountOptions, SwitchAccountResult } from '@durun-os/sdk/sessions';
+import { type Accounts, type AssignedBy, crossesGroup } from './accounts.ts';
 import type { Bus } from './bus.ts';
 import type { Contexts } from './contexts.ts';
 import type { Terminals } from './terminals.ts';
@@ -122,6 +122,10 @@ export { NotFound, Refused };
 export class NoPending extends Error {}
 /** 動いていない会話には割り込めない。 */
 export class NotRunning extends Error {}
+const IDENTITY_CHANGED = '確かめている間に、届いた身元が変わりました。もう一度確かめてください';
+/** 画面に出した身元と、今届いている身元が同じか。片方だけが持つ項目も違いとみなす。 */
+const isShown = (shown: SeenIdentity, seen: SeenIdentity): boolean => shown.email === seen.email && shown.organization === seen.organization;
+
 /** 起動に使えないアカウント。 */
 export class BadAccount extends Error {}
 
@@ -484,11 +488,13 @@ export const createConversationsControl = (deps: Deps) => {
 
   /**
    * 会話の表に 1 行と最初の id を書き、コンテキストに加える。起動はしない。extrasFrom を渡すと、その会話の model と permissionMode を写す。
-   * context を省くと、会話 1 つだけのコンテキストを作る。
+   * context を省くと、会話 1 つだけのコンテキストを作る。account を省くと既定のアカウントになる。
    */
-  const insert = (c: { claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string; context?: string; role?: string; sender?: Sender }): string => {
+  const insert = (c: { account?: { id: string; by: AssignedBy }; claudeSessionId: string; cwd: string; title: string; labels: Record<string, string>; startedBy: string; extrasFrom?: string; context?: string; role?: string; sender?: Sender }): string => {
     const id = newId();
     const at = now();
+    // アカウントの表は別のファイルで、同じ取引に入らない。先に書けば、途中で落ちても、選んだアカウントを失った会話が既定で動くことは無い。
+    if (c.account) deps.accounts.assign(id, c.account.id, c.account.by);
     deps.store.insert({ id, claudeSessionId: c.claudeSessionId, cwd: c.cwd, title: c.title, createdAt: at, updatedAt: at, labels: c.labels });
     deps.store.addSegment({ conversation: id, claudeSessionId: c.claudeSessionId, startedBy: c.startedBy, startedAt: at });
     deps.contexts.attach(id, { name: c.title, startedBy: c.sender ?? { kind: 'human' }, ...(c.context ? { into: c.context } : {}), ...(c.role ? { role: c.role } : {}) });
@@ -507,8 +513,7 @@ export const createConversationsControl = (deps: Deps) => {
     if (opts.account && !deps.accounts.get(opts.account)) throw new BadAccount('そのアカウントはありません');
     const title = join?.title || opts.prompt?.trim().slice(0, TITLE_CHARS) || basename(opts.cwd) || opts.cwd;
     // 起動の前に id を決めて表に書く。後から id を追わないため。
-    const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start', ...(join ? { context: join.context, sender: join.sender, ...(join.role ? { role: join.role } : {}) } : {}) });
-    if (opts.account) deps.accounts.assign(id, opts.account, 'start');
+    const id = insert({ claudeSessionId: newId(), cwd: opts.cwd, title, labels: {}, startedBy: 'start', ...(opts.account ? { account: { id: opts.account, by: 'start' as const } } : {}), ...(join ? { context: join.context, sender: join.sender, ...(join.role ? { role: join.role } : {}) } : {}) });
     deps.store.setLaunch(id, { model: opts.model, permissionMode: opts.permissionMode });
     list?.publish(id);
     if (opts.prompt?.trim()) send(id, { clientId: newId(), text: opts.prompt });
@@ -594,7 +599,7 @@ export const createConversationsControl = (deps: Deps) => {
    * 別のアカウントで続ける。人間の操作でだけ呼ばれる。止まり終えてから、次の送信で同じ id を新しいアカウントで resume する。
    * 同じアカウントを confirm 付きで渡すと、違っていた身元を人間が確かめたことにする。
    */
-  const switchAccount = async (id: string, account: string, opts: { confirm?: boolean } = {}): Promise<SwitchAccountResult> => {
+  const switchAccount = async (id: string, account: string, opts: SwitchAccountOptions = {}): Promise<SwitchAccountResult> => {
     if (!deps.store.get(id)) throw new NotFound(id);
     if (handing.has(id)) return { ok: false, reason: MOVING };
     // 切り替えた後も同じ会話で続くので、途中に届いた送信は断らずに待たせる。
@@ -603,7 +608,7 @@ export const createConversationsControl = (deps: Deps) => {
     return result;
   };
 
-  const replaceAccount = async (id: string, account: string, opts: { confirm?: boolean }): Promise<SwitchAccountResult> => {
+  const replaceAccount = async (id: string, account: string, opts: SwitchAccountOptions): Promise<SwitchAccountResult> => {
     const refusal = parkedRefusal(id);
     if (refusal) return { ok: false, reason: refusal };
     const to = deps.accounts.get(account);
@@ -613,6 +618,7 @@ export const createConversationsControl = (deps: Deps) => {
     if (account === currentId) {
       if (!seen) return { ok: true };
       if (!opts.confirm) return { ok: false, reason: MISMATCHED, confirm: 'identity' };
+      if (opts.identity && !isShown(opts.identity, seen)) return { ok: false, reason: IDENTITY_CHANGED, confirm: 'identity' };
       deps.accounts.acceptIdentity(account, seen);
       deps.store.setMismatch(id);
       changed(id, { reason: undefined });

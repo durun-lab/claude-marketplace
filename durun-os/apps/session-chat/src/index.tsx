@@ -8,7 +8,8 @@ import { FailedList } from './failed.tsx';
 import { HandedOver, useFollowHandover } from './handover.tsx';
 import { HeldList, useDeliveries } from './held.tsx';
 import { useAccounts, useConversations, useHistory } from './hooks.ts';
-import { latestOf, ownerLabel, PERMISSION_MODES, stateLabel, unseenItems } from './model.ts';
+import { IdentityCheck } from './identity.tsx';
+import { heldOf, latestOf, ownerLabel, PERMISSION_MODES, stateLabel, unseenItems } from './model.ts';
 import { Head, NewConversation, Ops, PendingList } from './panels.tsx';
 import { ItemView } from './parts.tsx';
 import { Placed, PlaceOps, ViewSelect } from './places.tsx';
@@ -108,6 +109,7 @@ const Pane = ({ ctx, store, c, list, next, choose }: PaneProps) => {
       <Log ctx={ctx} c={c} waiting={unseenItems(deliveries)} rewound={rewound} />
       <PendingList c={c} sessions={ctx.host.sessions} fail={setError} />
       {!c.place && <FailedList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
+      {!next && !c.place && c.unverifiedIdentity && <IdentityCheck c={c} seen={c.unverifiedIdentity} accounts={accounts} held={heldOf(deliveries).length} sessions={ctx.host.sessions} />}
       {!next && !c.place && <HeldList c={c} all={deliveries} list={list} sessions={ctx.host.sessions} fill={fill} />}
       {c.place ? <Placed c={c} sessions={ctx.host.sessions} fail={setError} /> : next ? <HandedOver c={c} open={() => choose(next)} /> : <Composer key={composer} c={c} sessions={ctx.host.sessions} store={store} />}
     </>
