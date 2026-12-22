@@ -93,11 +93,16 @@ export type ContextPatch = { summary?: ContextSummary; goal?: string; members?: 
 /** 資料の本文。 */
 export type ContextDoc = { ref: ContextRef; body: string };
 
+/** 人間が変えるコンテキストの名前と目的。渡した項目だけを変え、goal は空文字で消す。 */
+export type ContextAbout = { name?: string; goal?: string };
+
 /** 資料の整理。渡した項目だけを変える。move は、出ている隣の資料と順を入れ替える。 */
 export type ContextDocChange = { title?: string; hidden?: boolean; move?: 'up' | 'down' };
 
 /** capability contexts.control。書く操作を足す。 */
 export type ContextsControl = {
+  /** 名前と目的を変える。空の名前や長すぎる値は、理由を message に入れて reject する。 */
+  update: (id: ContextId, about: ContextAbout) => Promise<void>;
   /** 資料の整理。断る理由は message に入れて reject する。 */
   updateDoc: (id: ContextId, ref: ContextRefId, change: ContextDocChange) => Promise<void>;
   /** 窓を片付けて配置をしまう。会話は止めない。 */

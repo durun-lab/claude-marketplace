@@ -321,6 +321,7 @@ const registerIpc = (): void => {
   ipcMain.handle('contexts:list', () => link.conversations('GET', CONTEXT_PATHS.root));
   ipcMain.handle('contexts:read', (_e, id: string) => link.conversations('GET', contextPath(id)));
   ipcMain.handle('contexts:doc', (_e, id: string, ref: string) => link.conversations('GET', contextPath(id, `/docs/${encodeURIComponent(ref)}`)));
+  ipcMain.handle('contexts:update', (_e, id: string, about: unknown) => link.conversations('POST', contextPath(id, '/update'), about));
   ipcMain.handle('contexts:updateDoc', (_e, id: string, ref: string, change: unknown) => link.conversations('POST', contextPath(id, `/docs/${encodeURIComponent(ref)}/update`), change));
   ipcMain.handle('contexts:close', (_e, id: string) => contexts.close(id));
   ipcMain.handle('contexts:reopen', (_e, id: string) => contexts.reopen(id));

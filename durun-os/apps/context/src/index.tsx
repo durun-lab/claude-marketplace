@@ -3,6 +3,7 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
+import { About } from './about.tsx';
 import { Docs } from './docs.tsx';
 import { Links } from './links.tsx';
 import { applyContext, applyContexts, contextOptions, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
@@ -97,6 +98,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
         <Select value={selected} options={contextOptions(list, selected)} onChange={choose} width="100%" />
         {context && !closed && <CloseButton ctx={ctx} id={context.id} fail={setError} />}
       </div>
+      {context && !closed && <About key={context.id} ctx={ctx} context={context} fail={setError} />}
       {error && <div class="context-error">{error}</div>}
       {closed ? (
         <Closed ctx={ctx} id={context.id} fail={setError} done={() => setSelected(own)} />

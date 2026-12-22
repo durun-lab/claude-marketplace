@@ -4,7 +4,7 @@ import type { Conversation, HistoryPage, Item, PageOptions } from '@durun-os/sdk
 import { type Caller, type Command, text, type ToolResult } from './commands.ts';
 import { DOC_TITLE_MAX } from './contextDocs.ts';
 import { parseLink } from './contextLinks.ts';
-import type { Contexts } from './contexts.ts';
+import { type Contexts, GOAL_MAX, NAME_MAX } from './contexts.ts';
 import { parseNote } from './contextNotes.ts';
 import { summarize } from './contextSummary.ts';
 import { parseTasks } from './contextTasks.ts';
@@ -160,6 +160,12 @@ const link = ({ contexts }: Deps) =>
     const { ref, added } = contexts.link(own.context, { ...parseLink(args), conversation: own.conversation });
     return { id: ref.id, title: ref.title, url: ref.intent.target, ...(ref.owner ? { owner: ref.owner } : {}), added };
   });
+const rename = ({ contexts }: Deps) =>
+  write(contexts, (own, args) => {
+    contexts.update(own.context, args);
+    const c = contexts.read(own.context);
+    return { id: own.context, name: c?.name, goal: c?.goal };
+  });
 const renameDoc = ({ contexts }: Deps) =>
   write(contexts, (own, args) => {
     const doc = str(args.doc);
@@ -212,6 +218,16 @@ export const contextCommands = (deps: Deps): Command[] => [
     summary: '本文を資料としてコンテキストに足し、人間に見せる葉を会話の隣に開く。会話の窓が今のデスクトップに無ければ、人間の手前の窓の奥に置く。葉を閉じても資料は残る。閉じているコンテキストでは、足すだけで葉は開かない',
     args: { title: '資料の題名', body: '本文（Markdown のまま表示する）' },
     run: open(deps),
+  },
+  {
+    scope: CONTEXT_SCOPE,
+    verb: 'rename',
+    summary: '自分のコンテキストの名前と目的を変える。名前は人間の窓の見出しに出る。変えた後の値を JSON で返す',
+    args: {
+      name: `名前。${NAME_MAX} 文字まで。省くと変えない`,
+      goal: `目的。${GOAL_MAX} 文字まで。省くと変えない。空文字で消す`,
+    },
+    run: rename(deps),
   },
   {
     scope: CONTEXT_SCOPE,

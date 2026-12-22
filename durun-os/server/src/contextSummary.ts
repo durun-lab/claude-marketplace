@@ -86,7 +86,7 @@ export const summaryText = (s: Summary): string => {
   const holder = (id: string): string => (id === you?.id ? '担当 あなた' : `担当 ${nameOf(titles.get(id), id)}`);
   return [
     `コンテキスト: ${oneLine(s.name)}`,
-    ...(s.goal ? [`目的: ${s.goal}`] : []),
+    ...(s.goal ? [`目的: ${oneLine(s.goal)}`] : []),
     ...(you?.role ? [`あなたの役割: ${you.role}`] : []),
     ...section('会話', s.conversations.filter((c) => !c.replacedBy && !c.place).map((c) => [nameOf(c.title, c.id), ...(c.you ? ['あなた'] : []), ...(c.role ? [`役割 ${c.role}`] : []), ...(c.cwd ? [`作業フォルダ ${c.cwd}`] : [])].join('、'))),
     ...(sharing.length ? [`同じ作業フォルダで動いている会話: ${sharing.map((id) => nameOf(titles.get(id), id)).join('、')}。同じファイルを同時に書くと上書きになるので、書くファイルを分けてください。`] : []),

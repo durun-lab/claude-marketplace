@@ -357,6 +357,26 @@ test('持つセッションには、起動のたびに替わる会話ごとの�
   assert.deepEqual([tokens.accepts('a', first), tokens.accepts('a', second)], [false, true]);
 });
 
+test('rename は自分のコンテキストの名前と目的を変え、渡した項目だけを書く', async () => {
+  const s = setup();
+  const r = await s.run(c1, 'context rename', { name: '  認可の\n 見直し  ', goal: ' 穴を塞ぐ\r\n手順も残す ' });
+  assert.deepEqual(JSON.parse(r.text), { id: s.a, name: '認可の 見直し', goal: '穴を塞ぐ\n手順も残す' });
+  await s.run(c1, 'context rename', { goal: '' });
+  assert.equal(s.contexts.read(s.a)?.name, '認可の 見直し');
+  assert.equal(s.contexts.read(s.a)?.goal, '');
+  assert.equal(s.contexts.read(s.b)?.name, '仕事 B');
+});
+
+test('rename は空の名前、長すぎる値、ほかのコンテキストを断り、何も書かない', async () => {
+  const s = setup();
+  const refused: Record<string, unknown>[] = [{}, { name: '  ' }, { name: 1 }, { goal: 1 }, { name: 'あ'.repeat(101) }, { goal: 'あ'.repeat(1001) }, { name: '新しい名前', context: s.b }, { name: '新しい名前', goal: 'あ'.repeat(1001) }];
+  for (const args of refused) assert.equal((await s.run(c1, 'context rename', args)).error, true, JSON.stringify(args).slice(0, 40));
+  assert.equal((await s.run({ sessionId: 'x' }, 'context rename', { name: 'n' })).error, true);
+  assert.equal(s.contexts.read(s.a)?.name, '仕事 A');
+  assert.equal(s.contexts.read(s.a)?.goal, '');
+  assert.equal((await s.run(c1, 'context rename', { name: 'あ'.repeat(100), goal: 'あ'.repeat(1000) })).error, false);
+});
+
 test('rename-doc は自分のコンテキストの資料の題名だけを変え、隠すと消すは持たない', async () => {
   const s = setup();
   await s.run(c1, 'context open', { title: '下書き', body: 'b' });
