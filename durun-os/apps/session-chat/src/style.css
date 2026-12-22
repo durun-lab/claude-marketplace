@@ -39,7 +39,11 @@
 .session-chat-divider { margin: 10px 0; border-top: 1px dashed var(--sep-dark); }
 .session-chat-divider > summary { display: block; width: max-content; margin-top: -0.7em; padding: 0 6px; background: var(--window); color: var(--text-disabled); font-size: 11px; cursor: default; }
 .session-chat-divider > .session-chat-text { padding: 4px 6px; color: var(--text-disabled); }
-.session-chat-draft .session-chat-body > .session-chat-text:last-child::after { content: '▍'; color: var(--hilite); }
+/* 書き途中の印は、最後の行の終わりに置く。箇条書きは 2 段目まで追う。 */
+.session-chat-draft .session-chat-body > .session-chat-text:last-child::after,
+.session-chat-draft .session-chat-reply:last-child > .ui-md > :is(p, h1, h2, h3, h4, h5, h6, pre):last-child::after,
+.session-chat-draft .session-chat-reply:last-child > .ui-md > :is(ul, ol):last-child > li:last-child > p:last-child::after,
+.session-chat-draft .session-chat-reply:last-child > .ui-md > :is(ul, ol):last-child > li:last-child > :is(ul, ol):last-child > li:last-child > p:last-child::after { content: '▍'; color: var(--hilite); }
 .session-chat-pending { padding: 4px 6px; border-top: 1px solid var(--sep-dark); }
 .session-chat-ask { display: flex; align-items: center; gap: 4px; }
 .session-chat-askname { flex: 1; min-width: 0; overflow-wrap: anywhere; }

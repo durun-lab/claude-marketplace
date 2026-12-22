@@ -12,6 +12,11 @@ test('入らないときは、開くボタンの幅を空けて入る数にす�
   assert.equal(fitCount([40, 80, 120], 30, 20), 0);
 });
 
+test('開くボタンをいつも置くときは、全部入る幅でもその分を空ける', () => {
+  assert.equal(fitCount([40, 80, 120], 120, 20, true), 2);
+  assert.equal(fitCount([40, 80, 120], 140, 20, true), 3);
+});
+
 test('項目が無いときは 0', () => {
   assert.equal(fitCount([], 100, 20), 0);
 });

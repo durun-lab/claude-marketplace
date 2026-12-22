@@ -11,7 +11,7 @@ const menuEntry = (t: ToolItem): MenuEntry => (t === 'sep' ? t : { label: t.labe
 const trim = (items: ToolItem[]): ToolItem[] => items.slice(items[0] === 'sep' ? 1 : 0, items.at(-1) === 'sep' ? -1 : undefined);
 
 /** 見えない写しに全部を並べて測り、入る数を返す。スキンや葉の幅が変わると測り直す。 */
-const useFit = (total: number) => {
+const useFit = (total: number, always: boolean) => {
   const measure = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(total);
   const update = (): void => {
@@ -22,7 +22,7 @@ const useFit = (total: number) => {
     const more = children.pop();
     const padding = parseFloat(getComputedStyle(list).paddingRight);
     const ends = children.map((el) => el.offsetLeft + el.offsetWidth);
-    setCount(fitCount(ends, box.clientWidth - padding, more?.offsetWidth ?? 0));
+    setCount(fitCount(ends, box.clientWidth - padding, more?.offsetWidth ?? 0, always));
   };
   useLayoutEffect(update);
   useEffect(() => {
@@ -34,8 +34,9 @@ const useFit = (total: number) => {
   return { measure, count };
 };
 
-export const OverflowToolbar = ({ items }: { items: ToolItem[] }) => {
-  const { measure, count } = useFit(items.length);
+/** menu は、列には並べず、いつもメニューの終わりに置く項目。 */
+export const OverflowToolbar = ({ items, menu: fixed }: { items: ToolItem[]; menu: MenuEntry[] }) => {
+  const { measure, count } = useFit(items.length, fixed.length > 0);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -51,14 +52,14 @@ export const OverflowToolbar = ({ items }: { items: ToolItem[] }) => {
   }, [open]);
   const rest = trim(items.slice(count));
   const more: ToolItem = { id: MORE, label: '»', title: 'ほかの操作', on: open, onClick: () => setOpen(!open) };
-  const menu = rest.map(menuEntry);
+  const menu: MenuEntry[] = [...rest.map(menuEntry), ...(rest.length && fixed.length ? (['sep'] as const) : []), ...fixed];
   return (
     <div class="session-chat-tools" ref={root}>
       <div class="session-chat-tools-measure" ref={measure} aria-hidden="true" inert>
         <Toolbar items={[...items, { ...more, onClick: undefined }]} />
       </div>
-      <Toolbar items={rest.length ? [...trim(items.slice(0, count)), more] : items} />
-      {open && rest.length > 0 && (
+      <Toolbar items={menu.length ? [...trim(items.slice(0, count)), more] : items} />
+      {open && menu.length > 0 && (
         <div class="session-chat-tools-menu">
           <MenuList
             items={menu}

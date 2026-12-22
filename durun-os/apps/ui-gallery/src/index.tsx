@@ -15,6 +15,7 @@ import {
   IconItem,
   LinkButton,
   ListBox,
+  MarkdownView,
   MenuBar,
   type MenuEntry,
   MenuList,
@@ -180,6 +181,19 @@ const ExplorerPartsSample = () => (
   </div>
 );
 
+const MARKDOWN = '## 見出し\n\n**太字**と`コード`と[リンク](https://example.com/)。\n\n- 項目\n- 項目\n\n| 名前 | 数 |\n|---|--:|\n| あ | 1 |\n';
+
+/** 整形した Markdown。左が資料、右が会話の返答の大きさ。 */
+const MarkdownSample = () => (
+  <div class="gallery-row">
+    {[false, true].map((compact) => (
+      <GroupBox key={String(compact)} label={compact ? '会話の返答' : '資料'}>
+        <MarkdownView body={MARKDOWN} compact={compact} open={() => undefined} />
+      </GroupBox>
+    ))}
+  </div>
+);
+
 const View = () => (
   <div class="gallery">
     <div class="gallery-row">
@@ -188,6 +202,7 @@ const View = () => (
     </div>
     <PartsSample />
     <ExplorerPartsSample />
+    <MarkdownSample />
     <div class="gallery-row">
       <Window title="奥の窓" icon="📄" active={false} width={260} height={90}>
         <div class="gallery-pad">見出しが薄い色になる</div>

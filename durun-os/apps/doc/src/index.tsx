@@ -2,9 +2,8 @@
 // 本文の Markdown は整形して描き、元の文字の表示にも切り替えられる。
 import { type ComponentChildren, render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { AppBoundary, type AppContext, type AppModule, type ContextDoc, type ContextRef, defineApp, Toolbar } from '@durun-os/sdk';
+import { AppBoundary, type AppContext, type AppModule, type ContextDoc, type ContextRef, defineApp, MarkdownSource, MarkdownView, Toolbar } from '@durun-os/sdk';
 import { type DocState, type DocView, viewOf } from './model.ts';
-import { MarkdownView, Source } from './view.tsx';
 import './style.css';
 
 const manifest = defineApp({ id: 'doc', title: '資料', icon: '📄', capabilities: ['contexts', 'open', 'storage'], stateVersion: 1, defaultSize: [560, 480] });
@@ -75,7 +74,7 @@ const View = ({ ctx, initial, save }: Props) => {
           ]}
         />
       </div>
-      <Body key={view}>{view === 'rendered' ? <MarkdownView body={doc.body} open={openUrl} /> : <Source body={doc.body} />}</Body>
+      <Body key={view}>{view === 'rendered' ? <MarkdownView body={doc.body} open={openUrl} /> : <MarkdownSource body={doc.body} />}</Body>
     </div>
   );
 };

@@ -13,6 +13,7 @@ const setup = (initial?: ChatState) => {
 test('古い版の保存値は、作業フォルダと引き継ぎの追いかけ先を残して読み替える', () => {
   assert.deepEqual(migrateState({ cwd: '/w' }, 2), { cwd: '/w' });
   assert.deepEqual(migrateState({ cwd: '/w', live: 'c1' }, 3), { cwd: '/w', live: 'c1' });
+  assert.deepEqual(migrateState({ cwd: '/w', drafts: { c1: { text: '書きかけ', files: ['a.png'] }, c2: { text: 1 } } }, 4), { cwd: '/w', drafts: { c1: { text: '書きかけ', files: ['a.png'] } } });
   assert.equal(migrateState(undefined, 1), undefined);
   // ほかのアプリの保存値のように形が違うものは、版の番号が合っても捨てる。
   assert.equal(migrateState({ items: [], draft: '' }, 2), undefined);

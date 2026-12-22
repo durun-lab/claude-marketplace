@@ -1,4 +1,4 @@
-// 資料の Markdown の読み手。CommonMark と GFM のうち、報告に要る書き方だけを読む。
+// 資料と会話の返答の Markdown の読み手。CommonMark と GFM のうち、報告に要る書き方だけを読む。
 // 読まない書き方（HTML、参照リンク、下線の見出しなど）は、消さずに文字のまま段落に残す。
 import { type Inline, parseInline } from './inline.ts';
 import { MAX_BODY, MAX_DEPTH, MAX_FILLED_CELLS, MAX_NODES } from './limits.ts';
@@ -14,9 +14,10 @@ export type Block =
   | { type: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { type: 'rule' };
 
-/** filled は本文の全部で埋めたセルの数。引用や箇条書きの中の表も同じ数に足す。 */
-type Scope = { depth: number; total: { filled: number } };
-const deeper = (s: Scope): Scope => ({ ...s, depth: s.depth + 1 });
+/** filled は本文の全部で埋めたセルの数。引用や箇条書きの中の表も同じ数に足す。live は、最後の行がまだ書き途中であること。 */
+type Scope = { depth: number; live: boolean; total: { filled: number } };
+/** 中の行の終わりが本文の終わりと同じときだけ、中の最後の行も書き途中とみなす。 */
+const deeper = (s: Scope, atEnd: boolean): Scope => ({ ...s, depth: s.depth + 1, live: s.live && atEnd });
 
 type Taken = { block: Block; next: number };
 type Fence = { mark: string; size: number; indent: number };
@@ -118,19 +119,21 @@ const alignOf = (cell: string): Align => {
 };
 
 /** 見出しの行と区切りの行のセルの数が揃うときだけ、表とみなす。 */
-const tableHead = (lines: readonly string[], at: number): { head: string[]; align: Align[] } | undefined => {
+const tableHead = (lines: readonly string[], at: number, live: boolean): { head: string[]; align: Align[] } | undefined => {
   const line = lines[at] ?? '';
   const under = lines[at + 1] ?? '';
   if (!line.includes('|') || !under.includes('|') || indentOf(line) >= CODE_INDENT) return undefined;
   const marks = cellsOf(under);
+  // 区切りの行を書いている間に、段落から表へ見た目が変わらないよう、書きかけの区切りも表とみなす。
+  if (live && at + 2 === lines.length && /^\s*\|[\s|:-]*$/.test(under)) return { head: cellsOf(line), align: [] };
   if (!marks.every((c) => /^:?-+:?$/.test(c))) return undefined;
   const head = cellsOf(line);
   return head.length === marks.length ? { head, align: marks.map(alignOf) } : undefined;
 };
 
-const startsBlock = (lines: readonly string[], at: number): boolean => {
+const startsBlock = (lines: readonly string[], at: number, live = false): boolean => {
   const line = lines[at] as string;
-  return !!fenceOf(line) || !!headingOf(line) || isRule(line) || isQuote(line) || interrupts(line) || !!tableHead(lines, at);
+  return !!fenceOf(line) || !!headingOf(line) || isRule(line) || isQuote(line) || interrupts(line) || !!tableHead(lines, at, live);
 };
 
 const takeFence = (lines: readonly string[], at: number, f: Fence): Taken => {
@@ -149,7 +152,7 @@ const takeQuote = (lines: readonly string[], at: number, scope: Scope): Taken =>
   let end = at;
   while (end < lines.length && isQuote(lines[end] as string)) end++;
   const inner = lines.slice(at, end).map((l) => l.trimStart().slice(1).replace(/^ /, ''));
-  return { block: { type: 'quote', blocks: parseBlocks(inner, deeper(scope)) }, next: end };
+  return { block: { type: 'quote', blocks: parseBlocks(inner, deeper(scope, end === lines.length)) }, next: end };
 };
 
 const takeTable = (lines: readonly string[], at: number, t: { head: string[]; align: Align[] }, scope: Scope): Taken => {
@@ -208,7 +211,7 @@ const itemOf = (m: Marker, more: readonly string[], scope: Scope): ListItem => {
   const cut = itemIndent(more, m);
   const task = /^\[([ xX])\]\s+(?=\S)/.exec(m.rest);
   const first = task ? m.rest.slice(task[0].length) : m.rest;
-  const blocks = parseBlocks([first, ...more.map((l) => dedent(l, cut))], deeper(scope));
+  const blocks = parseBlocks([first, ...more.map((l) => dedent(l, cut))], scope);
   return task ? { checked: task[1] !== ' ', blocks } : { blocks };
 };
 
@@ -218,7 +221,7 @@ const takeList = (lines: readonly string[], at: number, first: Marker, scope: Sc
   let next = at;
   for (let m: Marker | undefined = first; m && m.kind === first.kind && m.indent < first.indent + CHILD_INDENT; ) {
     const end = itemEnd(lines, next, m);
-    items.push(itemOf(m, lines.slice(next + 1, end), scope));
+    items.push(itemOf(m, lines.slice(next + 1, end), deeper(scope, end === lines.length)));
     next = end;
     while (next < lines.length && isBlank(lines[next] as string)) next++;
     m = next < lines.length ? markerOf(lines[next] as string) : undefined;
@@ -227,9 +230,9 @@ const takeList = (lines: readonly string[], at: number, first: Marker, scope: Sc
   return { block: { type: 'list', ordered: !'-*+'.includes(first.kind), start: first.number, loose, items }, next };
 };
 
-const takeParagraph = (lines: readonly string[], at: number): Taken => {
+const takeParagraph = (lines: readonly string[], at: number, live: boolean): Taken => {
   let end = at + 1;
-  while (end < lines.length && !isBlank(lines[end] as string) && !startsBlock(lines, end)) end++;
+  while (end < lines.length && !isBlank(lines[end] as string) && !startsBlock(lines, end, live)) end++;
   return { block: { type: 'paragraph', children: parseInline(lines.slice(at, end).map((l) => l.trim()).join('\n')) }, next: end };
 };
 
@@ -245,23 +248,29 @@ const take = (lines: readonly string[], at: number, scope: Scope): Taken => {
   if (isQuote(line)) return takeQuote(lines, at, scope);
   const marker = markerOf(line);
   if (marker) return takeList(lines, at, marker, scope);
-  const table = tableHead(lines, at);
-  return table ? takeTable(lines, at, table, scope) : takeParagraph(lines, at);
+  const table = tableHead(lines, at, scope.live);
+  return table ? takeTable(lines, at, table, scope) : takeParagraph(lines, at, scope.live);
 };
 
-const parseBlocks = (lines: readonly string[], scope: Scope): Block[] => {
-  const blocks: Block[] = [];
-  for (let at = 0; at < lines.length; ) {
+/** filled は、その塊までに埋めたセルの合計。 */
+type Placed = { block: Block; start: number; filled: number };
+
+/** from 行目から読み、塊ごとに始まりの行を添える。 */
+const placeBlocks = (lines: readonly string[], from: number, scope: Scope): Placed[] => {
+  const placed: Placed[] = [];
+  for (let at = from; at < lines.length; ) {
     if (isBlank(lines[at] as string)) {
       at++;
       continue;
     }
     const { block, next } = take(lines, at, scope);
-    blocks.push(block);
+    placed.push({ block, start: at, filled: scope.total.filled });
     at = next;
   }
-  return blocks;
+  return placed;
 };
+
+const parseBlocks = (lines: readonly string[], scope: Scope): Block[] => placeBlocks(lines, 0, scope).map((p) => p.block);
 
 const inlineCount = (nodes: readonly Inline[]): number => nodes.reduce((n, x) => n + 1 + ('children' in x ? inlineCount(x.children) : 0), 0);
 
@@ -275,10 +284,37 @@ const blockCount = (blocks: readonly Block[]): number =>
     return n + 1;
   }, 0);
 
-/** 資料の本文を読む。どんな本文でも例外を投げず、整形の限りを超えたら undefined を返す。 */
-export const parseMarkdown = (body: string): Block[] | undefined => {
-  if (body.length > MAX_BODY) return undefined;
-  const scope: Scope = { depth: 0, total: { filled: 0 } };
-  const blocks = parseBlocks(body.split(/\r\n?|\n/), scope);
-  return scope.total.filled > MAX_NODES || blockCount(blocks) > MAX_NODES ? undefined : blocks;
+/** nodes は、その塊までの要素の合計。 */
+type Entry = Placed & { nodes: number };
+type Last = { body: string; lines: number; entries: Entry[] };
+
+/** 塊の終わりを決めるのに、次の塊の最初の行と、その次の行（表の区切り）まで見る。 */
+const LOOKAHEAD = 2;
+
+/** 前の本文の続きを読むとき、読み直さなくてよい塊。次の塊の始まりが書き終えた行にあれば、塊はもう変わらない。 */
+const settled = ({ lines, entries }: Last): Entry[] => {
+  const open = entries.findIndex((_, i) => (entries[i + 1]?.start ?? lines) + LOOKAHEAD >= lines);
+  return open < 0 ? entries : entries.slice(0, open);
 };
+
+/**
+ * 1 つの本文を、書き足されるたびに読む読み手。変わらない塊は前と同じ物を返すので、描く側も描き直さずに済む。
+ * どんな本文でも例外を投げず、整形の限りを超えたら undefined を返す。live は、本文がまだ書き途中であること。
+ */
+export const createMarkdownReader = () => {
+  let last: Last | undefined;
+  return (body: string, live = false): Block[] | undefined => {
+    if (body.length > MAX_BODY) return (last = undefined);
+    const lines = body.split(/\r\n?|\n/);
+    const entries = last && body.startsWith(last.body) ? settled(last) : [];
+    const from = last && entries.length ? (last.entries[entries.length]?.start ?? lines.length) : 0;
+    const scope: Scope = { depth: 0, live, total: { filled: entries.at(-1)?.filled ?? 0 } };
+    let nodes = entries.at(-1)?.nodes ?? 0;
+    for (const p of placeBlocks(lines, from, scope)) entries.push({ ...p, nodes: (nodes += blockCount([p.block])) });
+    last = { body, lines: lines.length, entries };
+    return scope.total.filled > MAX_NODES || nodes > MAX_NODES ? undefined : entries.map((e) => e.block);
+  };
+};
+
+/** 書き終えた本文を 1 度だけ読む。 */
+export const parseMarkdown = (body: string): Block[] | undefined => createMarkdownReader()(body);
