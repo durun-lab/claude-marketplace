@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AccountEnv, IdentityFact, StreamEvent } from '@durun-os/claude-link/driver';
 import type { Account, AccountIdentity, AccountLimit, AccountsPatch, AddAccountOptions } from '@durun-os/sdk/sessions';
+import { createUsageStore } from './accountUsage.ts';
 import type { Bus } from './bus.ts';
 
 export const ACCOUNTS = 'accounts';
@@ -69,13 +70,19 @@ export const createAccounts = (deps: Deps) => {
   if (deps.path !== ':memory:') mkdirSync(dirname(deps.path), { recursive: true });
   const db = new DatabaseSync(deps.path);
   db.exec(SCHEMA);
+  const usage = createUsageStore(db);
   db.prepare('INSERT OR IGNORE INTO accounts VALUES (?, ?, ?, NULL, NULL, NULL, 0)').run(DEFAULT_ROW.id, DEFAULT_ROW.label, DEFAULT_ROW.kind);
 
+  const withUsage = (r: Raw): Account => {
+    const a = accountOf(r);
+    const windows = usage.get(a.id);
+    return windows ? { ...a, usage: windows } : a;
+  };
   const get = (id: string): Account | undefined => {
     const r = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) as Raw | undefined;
-    return r && accountOf(r);
+    return r && withUsage(r);
   };
-  const list = (): Account[] => (db.prepare('SELECT * FROM accounts ORDER BY created_at, rowid').all() as Raw[]).map(accountOf);
+  const list = (): Account[] => (db.prepare('SELECT * FROM accounts ORDER BY created_at, rowid').all() as Raw[]).map(withUsage);
   const publish = (patch: AccountsPatch): void => void deps.bus?.publish(ACCOUNTS, patch);
   const changed = (id: string): void => {
     const a = get(id);
@@ -102,6 +109,7 @@ export const createAccounts = (deps: Deps) => {
     remove: (id: string): boolean => {
       if (id === DEFAULT_ACCOUNT || !get(id)) return false;
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+      usage.clear(id);
       const dir = dirOf(id);
       if (dir) rmSync(dir, { recursive: true, force: true });
       publish({ upsert: [], remove: [id] });
@@ -129,7 +137,12 @@ export const createAccounts = (deps: Deps) => {
       const a = get(id);
       if (!a) return 'same';
       const seen: AccountIdentity = { ...fact, seenAt: now() };
-      if (a.identity && !sameIdentity(a.identity, seen)) return 'mismatch';
+      if (a.identity && !sameIdentity(a.identity, seen)) {
+        // 別の人のログインで届いた使用量かもしれないので、覚えた分を出さない。
+        usage.clear(id);
+        changed(id);
+        return 'mismatch';
+      }
       db.prepare('UPDATE accounts SET identity = ? WHERE id = ?').run(JSON.stringify({ ...a.identity, ...seen }), id);
       changed(id);
       return a.identity ? 'same' : 'first';
@@ -137,10 +150,12 @@ export const createAccounts = (deps: Deps) => {
     /** 人間が確かめた新しい身元を覚え直す。 */
     acceptIdentity: (id: string, fact: Omit<IdentityFact, 'kind'>): void => {
       db.prepare('UPDATE accounts SET identity = ? WHERE id = ?').run(JSON.stringify({ ...fact, seenAt: now() }), id);
+      usage.clear(id);
       changed(id);
     },
     observeLimit: (id: string, e: RateLimit): void => {
       db.prepare('UPDATE accounts SET lim = ? WHERE id = ?').run(JSON.stringify(limitOf(e, now())), id);
+      usage.observe(id, e, now());
       changed(id);
     },
     holdReason: (id: string): string | undefined => limitHoldReason(get(id)?.limit, now()),

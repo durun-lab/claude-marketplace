@@ -110,6 +110,12 @@ svg.drop-region text.label { font: 700 14px Tahoma, "Meiryo UI", sans-serif; tex
 .tray-btn:hover:not(:disabled) { border-color: currentColor; }
 .tray-btn:disabled { opacity: 0.45; }
 .tray-btn.on { background: rgba(0, 0, 0, 0.2); }
+.tray-btn.usage-btn { width: auto; padding: 0 5px; font-size: inherit; }
+.usage-panel { position: fixed; right: 4px; bottom: calc(var(--bar-h) + 2px); z-index: 1600; max-height: 70vh; overflow: auto; padding: 8px; background: var(--face); color: var(--text); border: 1px solid var(--text); white-space: nowrap; font-size: 11px; }
+.usage-panel table { border-collapse: collapse; }
+.usage-panel th, .usage-panel td { padding: 2px 6px; text-align: left; font-weight: normal; }
+.usage-meter { width: 120px; }
+.usage-panel .usage-num { text-align: right; }
 .server.connected::before { content: "● "; color: #2c2; }
 .server.unsupported::before, .server.no-token::before, .server.offline::before { content: "● "; color: #e90; }
 
