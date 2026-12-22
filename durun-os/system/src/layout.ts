@@ -3,6 +3,7 @@ import type { Intent, Rect } from '@durun-os/sdk';
 import { alignRects, fitRects } from './arrange.ts';
 import { cascadeRect, clampRect, MAX_COLS, MIN_RATIO, opsOf } from './containers.ts';
 import { cleanShelf, contextLeaves, shelfProblem, shelve, unshelve, withCurrentIntents } from './shelf.ts';
+import { raisedOrder } from './taskbar.ts';
 import { cloneSubtree, closeNode, containerOf, detach, dropSubtree, isRoot, type NewId, parentOf, place, relocate, subtreeIds, workspaceOf } from './tree.ts';
 import { type ContainerNode, type FreeProps, type LayoutAction, type LayoutDoc, type LayoutNode, type OuterWindow, type Place, type SplitProps, type TabsProps, type Workspace } from './types.ts';
 
@@ -216,7 +217,11 @@ const reduceTree = (doc: LayoutDoc, a: LayoutAction, newId: NewId): LayoutDoc =>
     case 'move':
       return updateFree(doc, a.parent, a.child, (p) => ({ ...p, rects: { ...p.rects, [a.child]: clampRect(a.rect) }, maximized: p.maximized === a.child ? undefined : p.maximized }));
     case 'raise':
-      return updateFree(doc, a.parent, a.child, (p) => (p.order.at(-1) === a.child && !p.minimized?.includes(a.child) ? undefined : { ...p, order: toTop(p.order, a.child), minimized: p.minimized?.filter((c) => c !== a.child) }));
+      return updateFree(doc, a.parent, a.child, (p) => {
+        const order = raisedOrder(doc, p, a.child, a.group);
+        if (!p.minimized?.includes(a.child) && order.every((c, i) => c === p.order[i])) return undefined;
+        return { ...p, order, minimized: p.minimized?.filter((c) => c !== a.child) };
+      });
     case 'minimize':
       return updateFree(doc, a.parent, a.child, (p) => ({ ...p, minimized: a.on ? [...(p.minimized ?? []).filter((c) => c !== a.child), a.child] : p.minimized?.filter((c) => c !== a.child), order: a.on ? p.order : toTop(p.order, a.child) }));
     case 'maximize':

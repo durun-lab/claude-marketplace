@@ -1,8 +1,9 @@
 // タスクバー。スタート、デスクトップの切り替え（仮想デスクトップ）、今のデスクトップの枠、トレイ。
 import { useEffect, useState } from 'preact/hooks';
 import { StartButton, TaskButton, Taskbar as TaskbarBar, Tray } from '@durun-os/sdk';
-import { activeWorkspace, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus } from '@durun-os/system';
+import { activeWorkspace, type FreeProps, type History, type LayoutDoc, markUnder, type Metrics, type ServerStatus, taskOrder, windowContext } from '@durun-os/system';
 import { MarkIcon, markTitle, useMarks } from './attention.tsx';
+import { useContextNames } from './contextNames.ts';
 import { dispatch, iconOf, markSwitch, titleOf, useSetting } from './ctx.ts';
 import { onContext, openMenu } from './Menu.tsx';
 import { run } from './commands.ts';
@@ -80,9 +81,13 @@ const Pager = ({ doc }: { doc: LayoutDoc }) => {
   );
 };
 
-/** 今のデスクトップの根が自由配置なら、枠ごとのボタンを出す。押すと XP と同じく、手前に出す・最小化・戻すを切り替える。 */
+/**
+ * 今のデスクトップの根が自由配置なら、枠ごとのボタンを出す。押すと XP と同じく、手前に出す・最小化・戻すを切り替える。
+ * 同じコンテキストの窓はボタンを隣に寄せ、手前に出すときはまとめて出す（ステージマネージャの組）。
+ */
 const Tasks = ({ doc }: { doc: LayoutDoc }) => {
   const marks = useMarks();
+  const names = useContextNames();
   const flash = useSetting('notify.flash') !== false;
   const root = doc.nodes[activeWorkspace(doc).rootId];
   if (root?.kind !== 'container' || root.layout !== 'free') return <div class="tasks" />;
@@ -91,7 +96,7 @@ const Tasks = ({ doc }: { doc: LayoutDoc }) => {
   const top = shown.at(-1);
   return (
     <div class="tasks">
-      {root.children.map((c) => {
+      {taskOrder(doc, root.children).map((c) => {
         const min = props.minimized?.includes(c);
         const mark = markUnder(doc, c, marks);
         return (
@@ -101,11 +106,11 @@ const Tasks = ({ doc }: { doc: LayoutDoc }) => {
             flashing={flash && !!mark?.alert}
             icon={<MarkIcon icon={iconOf(doc, c)} mark={mark} />}
             label={titleOf(doc, c)}
-            title={[min && '最小化しています', markTitle(mark)].filter(Boolean).join('・') || undefined}
+            title={[names.get(windowContext(doc, c) ?? ''), min && '最小化しています', markTitle(mark)].filter(Boolean).join('・') || undefined}
             onClick={() => {
               markSwitch();
               if (c === top) dispatch({ type: 'minimize', parent: root.id, child: c, on: true });
-              else dispatch({ type: 'raise', parent: root.id, child: c });
+              else dispatch({ type: 'raise', parent: root.id, child: c, group: true });
             }}
             onContextMenu={onContext(() => frameMenu(doc, root, c))}
           />
