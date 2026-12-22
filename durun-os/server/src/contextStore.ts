@@ -1,12 +1,13 @@
 // コンテキストの表。会話の表と同じ SQLite に置き、会話の id で結ぶ。資料の本文は表に入れず、ファイルに置く（docFiles）。
 import type { DatabaseSync } from 'node:sqlite';
-import type { ContextMember, ContextRef, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
+import type { ContextMember, ContextNote, ContextNoteKind, ContextRef, ContextTask, ContextTaskState, DocIntent } from '@durun-os/sdk/contexts';
 import type { Sender } from '@durun-os/sdk/sessions';
 
 export type ContextRow = { id: string; name: string; goal: string; state: 'open' | 'closed'; createdAt: number; updatedAt: number };
 export type MemberRow = ContextMember & { context: string };
 export type RefRow = ContextRef & { context: string };
 export type TaskRow = ContextTask & { context: string };
+export type NoteRow = ContextNote & { context: string };
 
 // 会話は必ず 1 つのコンテキストに属するので、会話の id を members の主キーにする。
 const SCHEMA = `
@@ -24,6 +25,9 @@ CREATE TABLE IF NOT EXISTS context_refs (
 CREATE TABLE IF NOT EXISTS context_tasks (
   id TEXT PRIMARY KEY, context TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL,
   parent TEXT, blocked_by TEXT, ref TEXT, assignee TEXT
+);
+CREATE TABLE IF NOT EXISTS context_notes (
+  id TEXT PRIMARY KEY, context TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, written_by TEXT NOT NULL, at INTEGER NOT NULL
 );`;
 
 type Raw = Record<string, string | number | null>;
@@ -64,6 +68,15 @@ const taskOf = (r: Raw): TaskRow => ({
   ...(r.blocked_by === null ? {} : { blockedBy: JSON.parse(String(r.blocked_by)) as string[] }),
   ...(r.ref === null ? {} : { ref: String(r.ref) }),
   ...(r.assignee === null ? {} : { assignee: String(r.assignee) }),
+});
+
+const noteOf = (r: Raw): NoteRow => ({
+  context: String(r.context),
+  id: String(r.id),
+  kind: String(r.kind) as ContextNoteKind,
+  text: String(r.text),
+  by: JSON.parse(String(r.written_by)) as Sender,
+  at: Number(r.at),
 });
 
 /** 会話の表（conversations）がある SQLite を受ける。 */
@@ -123,6 +136,12 @@ export const createContextStore = (db: DatabaseSync) => {
         db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(updatedAt, context);
       }),
     tasks: (context: string): TaskRow[] => (db.prepare('SELECT * FROM context_tasks WHERE context = ? ORDER BY rowid').all(context) as Raw[]).map(taskOf),
+    addNote: (n: NoteRow): void =>
+      tx(() => {
+        db.prepare('INSERT INTO context_notes VALUES (?, ?, ?, ?, ?, ?)').run(n.id, n.context, n.kind, n.text, JSON.stringify(n.by), n.at);
+        db.prepare('UPDATE contexts SET updated_at = ? WHERE id = ?').run(n.at, n.context);
+      }),
+    notes: (context: string): NoteRow[] => (db.prepare('SELECT * FROM context_notes WHERE context = ? ORDER BY rowid').all(context) as Raw[]).map(noteOf),
     ref: (id: string): RefRow | undefined => {
       const r = db.prepare('SELECT * FROM context_refs WHERE id = ?').get(id) as Raw | undefined;
       return r && refOf(r);

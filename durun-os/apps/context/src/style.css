@@ -4,3 +4,5 @@
 .context-main .ui-list, .context-main .ui-tree { flex: 1; }
 .context-task-meta { margin-left: 8px; color: var(--text-disabled); }
 .context-empty { padding: 4px; color: var(--text-disabled); }
+.context-note { display: flex; gap: 4px; padding: 1px 3px; }
+.context-note-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }

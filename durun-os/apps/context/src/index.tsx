@@ -4,6 +4,7 @@ import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AppBoundary, type AppContext, type AppModule, type Context, type ContextSummary, type Conversation, defineApp, GroupBox, ListBox, Select, Tree, type TreeNode } from '@durun-os/sdk';
 import { applyContext, applyContexts, TASK_STATES, type TaskBranch, taskTree } from './model.ts';
+import { Notes } from './notes.tsx';
 import './style.css';
 
 const manifest = defineApp({ id: 'context', title: 'コンテキスト', icon: '🗂', capabilities: ['contexts', 'sessions', 'open'], stateVersion: 1, defaultSize: [360, 420] });
@@ -104,6 +105,7 @@ const View = ({ ctx }: { ctx: Ctx }) => {
         <>
           <Tasks context={context} titles={titles} />
           <Docs ctx={ctx} context={context} />
+          <Notes context={context} titles={titles} />
         </>
       ) : (
         <div class="context-empty">{selected ? '読み込み中' : 'コンテキストを選んでください'}</div>
