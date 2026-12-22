@@ -54,8 +54,8 @@ export const FailedList = ({ c, all, list, sessions, fill }: FailedListProps) =>
   // 送れたと分かってから消す。断られたときに本文を失わないため。
   const resend = (d: FailedSend): Promise<unknown> => sessions.send(c.id, { clientId: crypto.randomUUID(), text: d.failed.text }).then(() => dismiss(d));
   return (
-    <div class="session-chat-held">
-      <div class="session-chat-heldhead">届かなかった送信</div>
+    <details class="session-chat-held" open>
+      <summary class="session-chat-heldhead">届かなかった送信（{failed.length}）</summary>
       {failed.map((d) => (
         <Row
           key={d.clientId}
@@ -69,6 +69,6 @@ export const FailedList = ({ c, all, list, sessions, fill }: FailedListProps) =>
         />
       ))}
       {error && <div class="session-chat-error">{error}</div>}
-    </div>
+    </details>
   );
 };
