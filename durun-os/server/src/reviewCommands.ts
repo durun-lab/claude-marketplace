@@ -2,6 +2,7 @@
 // 命令は頼んだことを記録してすぐ返り、人間の答えは会話の発言として届く。
 import type { ChangeSet, DiffTarget } from '@durun-os/sdk/changes';
 import { type Caller, type Command, text, type ToolResult } from './commands.ts';
+import { parseCompare } from './changeRange.ts';
 import { str } from './contextCommands.ts';
 import type { Changes } from './changes.ts';
 import type { Reviews } from './reviews.ts';
@@ -12,17 +13,24 @@ const NOT_OWNED = 'durun-os が起動した会話からだけ呼べます。';
 /** 要対応の行と通知に出す文なので、長い説明は資料に分けさせる。 */
 const SUMMARY_MAX = 1000;
 
-type Deps = { reviews: Pick<Reviews, 'request' | 'cancel'>; changes: Pick<Changes, 'list' | 'range'> };
+type Deps = { reviews: Pick<Reviews, 'request' | 'cancel'>; changes: Pick<Changes, 'list' | 'range' | 'fork'> };
 
 const given = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
 
 /** 見てもらう範囲。省いたときは、GitHub の PR と同じく既定のブランチとの分岐点から見せる。 */
 const targetOf = async ({ changes }: Deps, conversation: string, args: Record<string, unknown>): Promise<DiffTarget> => {
-  for (const k of ['from', 'to', 'base']) if (given(args[k]) && typeof args[k] !== 'string') throw new Error(`${k} は文字列で渡してください。`);
+  for (const k of ['from', 'to', 'base', 'compare']) if (given(args[k]) && typeof args[k] !== 'string') throw new Error(`${k} は文字列で渡してください。`);
   const [from, to, base] = [str(args.from), str(args.to), str(args.base)];
+  const compare = str(args.compare);
+  if (compare && (base || from || to)) throw new Error('compare は、base・from・to と一緒に渡せません。');
   if (base && (from || to)) throw new Error('base と、from・to は一緒に渡せません。');
   if (base && base !== 'head' && base !== 'branch') throw new Error('base には head か branch を渡してください。');
   if (to && !from) throw new Error('to を渡すときは from も渡してください。');
+  if (compare) {
+    const names = parseCompare(compare);
+    if (!names) throw new Error('compare には、比較元...比較先（例: origin/main...HEAD）を渡してください。');
+    return changes.fork(conversation, names.from, names.to);
+  }
   if (from) return changes.range(conversation, from, to ?? 'HEAD');
   return base === 'head' ? 'head' : 'branch';
 };
@@ -65,7 +73,8 @@ export const reviewCommands = (deps: Deps): Command[] => [
       summary: `何を作り、どこを重点的に見てほしいか。${SUMMARY_MAX} 文字まで`,
       from: '見てほしいコミットのうち最も古いもの（例: abc1234、HEAD~2）。このコミットの変更も含める',
       to: '見てほしいコミットのうち最も新しいもの。省くと HEAD。from と一緒に渡す',
-      base: 'from を渡さないときの範囲。branch は既定のブランチとの分岐点から未コミットの変更まで、head は未コミットの変更だけ。省くと branch',
+      compare: '2 つのブランチの分岐点から後ろ側を見てほしいときに、比較元...比較先の形で渡す（例: origin/main...HEAD）。分岐点より後の比較先のコミットだけを、頼んだ時点のもので見せる。base・from・to と一緒には渡せない',
+      base: 'from も compare も渡さないときの範囲。branch は既定のブランチとの分岐点から未コミットの変更まで、head は未コミットの変更だけ。省くと branch',
     },
     run: request(deps),
   },
